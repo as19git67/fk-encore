@@ -20,6 +20,7 @@ Eine Datei je Modul, in der Reihenfolge des Hauptmenüs
 | `dokumente.md` | Dokumente | **geschrieben** |
 | `finanzen.md` | Finanzen | **geschrieben** |
 | `zaehler.md` | Zähler | **geschrieben**, E2E-Tests für alle 63 Aktionen |
+| `haus.md` | Haus (Anlagen, Ersatzteile) | **geschrieben** |
 | `assistent.md` | Assistent | **geschrieben** |
 | `label.md` | Label | **geschrieben** |
 | `reise.md` | Reise (Hotelpreise) | **geschrieben** |
@@ -35,7 +36,7 @@ einmal in `allgemein.md` beschrieben und aus den Modulen nur verlinkt.
 
 Jede Aktion hat eine Kennung aus drei Teilen: `MODUL-SEITE-NN`.
 
-- `MODUL`: `ALG` (Allgemein), `FOT`, `DOK`, `FIN`, `ZAE`, `ASS`, `LAB`,
+- `MODUL`: `ALG` (Allgemein), `FOT`, `DOK`, `FIN`, `ZAE`, `HAU`, `ASS`, `LAB`,
   `SAM`, `ADM`, `IOS`.
 - `SEITE`: drei Buchstaben für die Seite innerhalb des Moduls, in der
   Moduldatei definiert.
