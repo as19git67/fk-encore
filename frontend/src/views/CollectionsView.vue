@@ -240,7 +240,7 @@ const CREATE_TYPES = [
 // Meters and securities can fill themselves from the start; photos and
 // transactions get their rule from their list's filter ("Als Regel-Mappe").
 const createWithRule = ref(false)
-const ruleMeterTypes = ref<Array<'electricity' | 'water' | 'gas' | 'operating_hours'>>([])
+const ruleMeterTypes = ref<Array<'electricity' | 'water' | 'gas' | 'operating_hours' | 'other'>>([])
 const ruleLocation = ref('')
 const ruleDepots = ref<number[]>([])
 const depotOptions = ref<Array<{ id: number; label: string }>>([])
@@ -249,6 +249,7 @@ const METER_TYPE_OPTIONS = [
   { label: 'Wasser', value: 'water' },
   { label: 'Gas', value: 'gas' },
   { label: 'Betriebsstunden', value: 'operating_hours' },
+  { label: 'Sonstiges', value: 'other' },
 ]
 const ruleCapable = computed(() => createType.value === 'meter' || createType.value === 'security')
 watch(createType, async (type) => {

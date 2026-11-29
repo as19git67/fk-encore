@@ -19,6 +19,7 @@ import { dbAll } from "../db/adapter";
 import { meterReadings } from "../db/schema";
 import { createHash } from "node:crypto";
 import { resolveIngestKey, touchLastUsed } from "./api-keys.service";
+import { meterKindOf } from "./meter.service";
 import { checkRateLimit } from "../user/rateLimiter";
 
 function readJsonBody(req: IncomingMessage): Promise<any> {
@@ -150,8 +151,11 @@ export const ingestReading = api.raw(
       }
       const takenAtIso = takenAt.toISOString();
 
-      const startValue = parseFloat(device.start_value);
-      await assertMonotonicIngest(device.id, value, takenAtIso, startValue);
+      // A level (water hardness, pressure) moves up and down: no monotony.
+      if ((await meterKindOf(device.meter_id)) === "counter") {
+        const startValue = parseFloat(device.start_value);
+        await assertMonotonicIngest(device.id, value, takenAtIso, startValue);
+      }
 
       try {
         await db.insert(meterReadings).values({

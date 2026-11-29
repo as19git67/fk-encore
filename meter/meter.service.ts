@@ -23,10 +23,12 @@ import { dbAll } from "../db/adapter";
 import {
   groupMembers,
   groups,
+  homeSystems,
   meterDevices,
   meterReadings,
   meters,
   users,
+  type MeterKind,
   type MeterRole,
   type MeterType,
 } from "../db/schema";
@@ -37,7 +39,13 @@ export const METER_TYPES: readonly MeterType[] = [
   "water",
   "gas",
   "operating_hours",
+  "other",
 ];
+/**
+ * `counter` only grows; `level` is a maintenance value that moves around a
+ * target (water hardness, system pressure) and is in no consumption figure.
+ */
+export const METER_KINDS: readonly MeterKind[] = ["counter", "level"];
 /** Roles a water meter can take; the rest belong to the electricity picture. */
 export const WATER_METER_ROLES: readonly MeterRole[] = ["water_main", "water_garden"];
 export const METER_ROLES: readonly MeterRole[] = [
@@ -164,6 +172,38 @@ export function visibleMetersWhere(userId: number, groupIds: number[]): SQL {
   return or(ownerMatch, inArray(meters.group_id, groupIds))!;
 }
 
+/** The meters whose readings are consumption: every meter but a `level`. */
+export const countingMetersWhere: SQL = eq(meters.kind, "counter");
+
+/**
+ * Every visible meter whose readings are consumption. Every consumption
+ * query (reports, economics, anomalies, trends, costs) takes its meters from
+ * here or from `listConsumptionMeters`, so a water hardness never turns up
+ * as consumption (Haus › Anlagen, stage 4).
+ */
+export function consumptionMetersWhere(userId: number, groupIds: number[]): SQL {
+  return and(visibleMetersWhere(userId, groupIds), countingMetersWhere)!;
+}
+
+/** Is a reading outside the meter's target range? `false` without one. */
+export function outsideTarget(value: number, targetMin: number | null, targetMax: number | null): boolean {
+  if (targetMin !== null && value < targetMin) return true;
+  if (targetMax !== null && value > targetMax) return true;
+  return false;
+}
+
+/** The kind of a meter, for paths that hold only its id (ingest). */
+export async function meterKindOf(meterId: number): Promise<MeterKind> {
+  const [row] = await dbAll<{ kind: MeterKind }>(
+    db.select({ kind: meters.kind }).from(meters).where(eq(meters.id, meterId)),
+  );
+  return row?.kind ?? "counter";
+}
+
+function numberOrNull(value: string | null): number | null {
+  return value === null ? null : parseFloat(value);
+}
+
 export interface MeterListItem {
   id: number;
   name: string;
@@ -173,6 +213,14 @@ export interface MeterListItem {
   location: string | null;
   notes: string | null;
   decimals: number;
+  kind: MeterKind;
+  /** Target range of a `level` meter; null for counters and open ends. */
+  targetMin: number | null;
+  targetMax: number | null;
+  /** The house system the meter belongs to (Haus › Anlagen), if any. */
+  homeSystemId: number | null;
+  /** The latest reading lies outside the target range. */
+  lastReadingOutside: boolean;
   groupId: number | null;
   /** Name of the group the meter is shared with, if any. */
   groupName: string | null;
@@ -194,11 +242,15 @@ export interface MeterListItem {
 /** All meters visible to the user, with active device + latest reading. */
 export async function listMeters(
   userId: number,
-  opts: { collectionId?: number } = {},
+  opts: { collectionId?: number; consumption?: boolean; homeSystemId?: number } = {},
 ): Promise<MeterListItem[]> {
   const groupIds = await loadUserGroupIds(userId);
   const ownedGroupIds = await loadOwnedGroupIds(userId);
-  const visible = visibleMetersWhere(userId, groupIds);
+  const conditions: SQL[] = [
+    opts.consumption ? consumptionMetersWhere(userId, groupIds) : visibleMetersWhere(userId, groupIds),
+  ];
+  if (opts.homeSystemId !== undefined) conditions.push(eq(meters.home_system_id, opts.homeSystemId));
+  const visible = and(...conditions)!;
   const meterRows = await dbAll<MeterWithSharing>(
     db
       .select(meterWithSharingColumns)
@@ -267,6 +319,7 @@ export async function listMeters(
       location: m.location,
       notes: m.notes,
       decimals: m.decimals,
+      ...kindFields(m, activeLatest?.value ?? null),
       ...sharingFields(userId, m, ownedGroupIds),
       activeDeviceSerial: active?.serial_number ?? null,
       lastReadingValue: activeLatest?.value ?? null,
@@ -274,6 +327,29 @@ export async function listMeters(
       absoluteTotal,
     };
   });
+}
+
+/**
+ * The visible meters whose readings are consumption — what every report,
+ * evaluation and cost figure works on. A `level` meter is never in it.
+ */
+export async function listConsumptionMeters(userId: number): Promise<MeterListItem[]> {
+  return await listMeters(userId, { consumption: true });
+}
+
+function kindFields(
+  m: typeof meters.$inferSelect,
+  latest: number | null,
+): Pick<MeterListItem, "kind" | "targetMin" | "targetMax" | "homeSystemId" | "lastReadingOutside"> {
+  const targetMin = numberOrNull(m.target_min);
+  const targetMax = numberOrNull(m.target_max);
+  return {
+    kind: m.kind,
+    targetMin,
+    targetMax,
+    homeSystemId: m.home_system_id,
+    lastReadingOutside: latest !== null && m.kind === "level" && outsideTarget(latest, targetMin, targetMax),
+  };
 }
 
 type MeterWithSharing = typeof meters.$inferSelect & {
@@ -292,6 +368,10 @@ const meterWithSharingColumns = {
   photo_path: meters.photo_path,
   role: meters.role,
   decimals: meters.decimals,
+  kind: meters.kind,
+  target_min: meters.target_min,
+  target_max: meters.target_max,
+  home_system_id: meters.home_system_id,
   owner_user_id: meters.owner_user_id,
   group_id: meters.group_id,
   created_at: meters.created_at,
@@ -350,9 +430,20 @@ export interface InitialDeviceInput {
   startValue?: number;
 }
 
-export interface CreateMeterInput {
+/** Target range and system link, shared by create and update. */
+export interface MeterLevelInput {
+  /** Only for `level` meters; null clears an end of the range. */
+  targetMin?: number | null;
+  targetMax?: number | null;
+  /** The house system the meter belongs to; null removes the link. */
+  homeSystemId?: number | null;
+}
+
+export interface CreateMeterInput extends MeterLevelInput {
   name: string;
   type: MeterType;
+  /** Fixed at creation (default `counter`): a level never becomes consumption. */
+  kind?: MeterKind;
   role?: MeterRole | null;
   unit: string;
   location?: string;
@@ -362,7 +453,7 @@ export interface CreateMeterInput {
   device: InitialDeviceInput;
 }
 
-export interface UpdateMeterInput {
+export interface UpdateMeterInput extends MeterLevelInput {
   name: string;
   type: MeterType;
   role?: MeterRole | null;
@@ -414,6 +505,22 @@ export async function loadVisibleMeter(
 }
 
 /**
+ * A visible meter whose readings are consumption. A `level` meter has no
+ * consumption, so every consumption report refuses it instead of reading
+ * a water hardness as litres.
+ */
+export async function loadConsumptionMeter(
+  userId: number,
+  meterId: number,
+): Promise<typeof meters.$inferSelect> {
+  const row = await loadVisibleMeter(userId, meterId);
+  if (row.kind !== "counter") {
+    throw APIError.failedPrecondition("a level meter has no consumption; its readings are a value series");
+  }
+  return row;
+}
+
+/**
  * Load a meter the caller may change (see `mayManageMeter`). A meter the
  * caller cannot see stays `not_found`; one they see but may not change is
  * `permission_denied`.
@@ -448,6 +555,64 @@ function normalizeRole(role: MeterRole | null | undefined): MeterRole | null {
     );
   }
   return role;
+}
+
+function normalizeKind(kind: MeterKind | undefined): MeterKind {
+  if (kind === undefined) return "counter";
+  if (!METER_KINDS.includes(kind)) {
+    throw APIError.invalidArgument(`kind must be one of: ${METER_KINDS.join(", ")}`);
+  }
+  return kind;
+}
+
+function normalizeTarget(value: number | null | undefined, field: string): number | null {
+  if (value === undefined || value === null) return null;
+  if (!Number.isFinite(value) || Math.abs(value) >= 1e11) {
+    throw APIError.invalidArgument(`${field} must be a number`);
+  }
+  return value;
+}
+
+/** A level's target range; a counter has none. */
+function normalizeTargets(
+  kind: MeterKind,
+  input: MeterLevelInput,
+  existing?: { target_min: string | null; target_max: string | null },
+): { target_min: string | null; target_max: string | null } {
+  const min = "targetMin" in input ? normalizeTarget(input.targetMin, "targetMin") : numberOrNull(existing?.target_min ?? null);
+  const max = "targetMax" in input ? normalizeTarget(input.targetMax, "targetMax") : numberOrNull(existing?.target_max ?? null);
+  if (kind === "counter") {
+    if (min !== null || max !== null) {
+      throw APIError.invalidArgument("only a level meter has a target range");
+    }
+    return { target_min: null, target_max: null };
+  }
+  if (min !== null && max !== null && min > max) {
+    throw APIError.invalidArgument("targetMin must not be above targetMax");
+  }
+  return { target_min: min?.toFixed(3) ?? null, target_max: max?.toFixed(3) ?? null };
+}
+
+/** A level is no part of the energy picture, so it takes no role. */
+function roleForKind(kind: MeterKind, role: MeterRole | null): MeterRole | null {
+  if (kind === "level" && role !== null) {
+    throw APIError.invalidArgument("a level meter takes no role");
+  }
+  return role;
+}
+
+/** The house system must be one the caller sees (owner or a member of its group). */
+async function assertSystemLinkable(userId: number, systemId: number | null | undefined): Promise<number | null> {
+  if (systemId === undefined || systemId === null) return null;
+  const groupIds = await loadUserGroupIds(userId);
+  const visible = groupIds.length
+    ? or(eq(homeSystems.owner_user_id, userId), inArray(homeSystems.group_id, groupIds))!
+    : eq(homeSystems.owner_user_id, userId);
+  const [row] = await dbAll<{ id: number }>(
+    db.select({ id: homeSystems.id }).from(homeSystems).where(and(eq(homeSystems.id, systemId), visible)),
+  );
+  if (!row) throw APIError.notFound("house system not found");
+  return row.id;
 }
 
 function normalizeDecimals(decimals: number | undefined): number {
@@ -497,9 +662,12 @@ export async function createMeter(
 ): Promise<{ id: number }> {
   const name = normalizeName(input.name);
   const type = normalizeType(input.type);
-  const role = normalizeRole(input.role);
+  const kind = normalizeKind(input.kind);
+  const role = roleForKind(kind, normalizeRole(input.role));
   const unit = normalizeUnit(input.unit);
   const decimals = normalizeDecimals(input.decimals);
+  const targets = normalizeTargets(kind, input);
+  const homeSystemId = await assertSystemLinkable(userId, input.homeSystemId);
   // Without a choice a meter belongs to the household (#1647); an explicit
   // null keeps it private.
   const groupId =
@@ -511,7 +679,8 @@ export async function createMeter(
     throw APIError.invalidArgument("an initial device is required");
   }
   const installedAt = toIso(input.device.installedAt, "device.installedAt");
-  const startValue = input.device.startValue ?? 0;
+  // A level has no running total, so its one device starts at 0.
+  const startValue = kind === "level" ? 0 : input.device.startValue ?? 0;
   if (!Number.isFinite(startValue) || startValue < 0) {
     throw APIError.invalidArgument("device.startValue must be >= 0");
   }
@@ -527,6 +696,9 @@ export async function createMeter(
         location: input.location?.trim() || null,
         notes: input.notes?.trim() || null,
         decimals,
+        kind,
+        ...targets,
+        home_system_id: homeSystemId,
         owner_user_id: userId,
         group_id: groupId,
       })
@@ -550,10 +722,13 @@ export async function updateMeter(
   const existing = await loadManageableMeter(userId, meterId);
   const name = normalizeName(input.name);
   const type = normalizeType(input.type);
-  const role = "role" in input ? normalizeRole(input.role) : existing.role;
+  const role = roleForKind(existing.kind, "role" in input ? normalizeRole(input.role) : existing.role);
   const unit = normalizeUnit(input.unit);
   const decimals = normalizeDecimals(input.decimals);
   const groupId = await assertGroupAssignable(userId, input.groupId);
+  const targets = normalizeTargets(existing.kind, input, existing);
+  const homeSystemId =
+    "homeSystemId" in input ? await assertSystemLinkable(userId, input.homeSystemId) : existing.home_system_id;
 
   await db
     .update(meters)
@@ -565,6 +740,8 @@ export async function updateMeter(
       location: input.location?.trim() || null,
       notes: input.notes?.trim() || null,
       decimals,
+      ...targets,
+      home_system_id: homeSystemId,
       group_id: groupId,
       updated_at: new Date().toISOString(),
     })
@@ -651,6 +828,7 @@ export async function getMeterDetail(
     location: m.location,
     notes: m.notes,
     decimals: m.decimals,
+    ...kindFields(m, activeLatest?.value ?? null),
     ...sharingFields(userId, m, ownedGroupIds),
     photoPath: m.photo_path,
     createdAt: m.created_at,
@@ -773,7 +951,11 @@ export async function replaceDevice(
   meterId: number,
   input: ReplaceDeviceInput,
 ): Promise<{ newDeviceId: number }> {
-  await loadManageableMeter(userId, meterId);
+  const meter = await loadManageableMeter(userId, meterId);
+  if (meter.kind === "level") {
+    // Nobody swaps a hardness test kit; a level keeps one device for life.
+    throw APIError.failedPrecondition("a level meter keeps its one device");
+  }
 
   const swapAt = toIso(input.swapAt, "swapAt");
   const finalValue = input.finalValue;

@@ -3273,7 +3273,9 @@ export const scheduledJobState = pgTable("scheduled_job_state", {
 
 // ========== Utility meters (meter service, migration 0122) ==========
 
-export type MeterType = "electricity" | "water" | "gas" | "operating_hours";
+export type MeterType = "electricity" | "water" | "gas" | "operating_hours" | "other";
+/** `counter` only grows (consumption = difference); `level` moves around a target (Haus › Anlagen, stage 4). */
+export type MeterKind = "counter" | "level";
 export type MeterRole =
   | "grid_import"
   | "grid_export"
@@ -3358,6 +3360,11 @@ export const meters = pgTable(
     role: text("role").$type<MeterRole>(),
     // Decimal places offered in entry forms / display (0..3, DB CHECK).
     decimals: integer("decimals").notNull().default(1),
+    // A `level` meter has no role, no consumption and may carry a target range (DB CHECKs).
+    kind: text("kind").$type<MeterKind>().notNull().default("counter"),
+    target_min: numeric("target_min", { precision: 14, scale: 3 }),
+    target_max: numeric("target_max", { precision: 14, scale: 3 }),
+    home_system_id: integer("home_system_id").references((): AnyPgColumn => homeSystems.id, { onDelete: "set null" }),
     owner_user_id: integer("owner_user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
@@ -3368,6 +3375,7 @@ export const meters = pgTable(
   (table) => [
     index("meters_owner_idx").on(table.owner_user_id),
     index("meters_group_idx").on(table.group_id),
+    index("meters_home_system_idx").on(table.home_system_id),
   ]
 );
 
@@ -6036,6 +6044,27 @@ export const homeSystemParts = pgTable(
   (table) => [
     primaryKey({ columns: [table.system_id, table.part_id] }),
     index("home_system_parts_part_idx").on(table.part_id),
+  ],
+);
+
+export type HomeSystemDocumentRole = "manual" | "invoice" | "service_report" | "other";
+
+// Documents of the documents module that belong to a system (stage 4).
+export const homeSystemDocuments = pgTable(
+  "home_system_documents",
+  {
+    system_id: integer("system_id")
+      .notNull()
+      .references(() => homeSystems.id, { onDelete: "cascade" }),
+    document_id: integer("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    role: text("role").$type<HomeSystemDocumentRole>().notNull().default("other"),
+    created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.system_id, table.document_id] }),
+    index("home_system_documents_document_idx").on(table.document_id),
   ],
 );
 

@@ -21,6 +21,11 @@ const MOCK_METER_DETAIL = {
   lastReadingValue: 6461.69,
   lastReadingAt: '2026-08-01T00:00:00Z',
   absoluteTotal: 6461.69,
+  kind: 'counter',
+  targetMin: null,
+  targetMax: null,
+  homeSystemId: null,
+  lastReadingOutside: false,
   photoPath: null,
   createdAt: '2022-02-01T00:00:00Z',
   updatedAt: '2026-08-01T00:00:00Z',
@@ -49,6 +54,7 @@ const MOCK_READINGS = [
     notes: null,
     enteredBy: 1,
     linkedTransactions: 0,
+    outsideTarget: false,
     absoluteValue: 6461.69,
   },
   {
@@ -61,6 +67,7 @@ const MOCK_READINGS = [
     notes: 'Ablesung nach dem Urlaub kontrolliert',
     enteredBy: 1,
     linkedTransactions: 0,
+    outsideTarget: false,
     absoluteValue: 6330.48,
   },
   {
@@ -73,6 +80,7 @@ const MOCK_READINGS = [
     notes: null,
     enteredBy: 1,
     linkedTransactions: 0,
+    outsideTarget: false,
     absoluteValue: 6100.12,
   },
 ]
@@ -171,5 +179,56 @@ export const DetailMobil: Story = {
   name: 'Zählerdetail (Handy)',
   parameters: {
     testViewport: { width: 390, height: 1400 },
+  },
+}
+
+/** A level meter: an invented water hardness with its 4–8 °dH target. */
+const HARDNESS_METER = {
+  ...MOCK_METER_DETAIL,
+  id: 2,
+  name: 'Wasserhärte nach Enthärtung',
+  type: 'water',
+  kind: 'level',
+  unit: '°dH',
+  decimals: 1,
+  location: 'Keller',
+  activeDeviceSerial: null,
+  lastReadingValue: 9.2,
+  lastReadingAt: '2026-11-15T18:00:00Z',
+  absoluteTotal: 9.2,
+  targetMin: 4,
+  targetMax: 8,
+  lastReadingOutside: true,
+}
+
+const HARDNESS_READINGS = [6.1, 5.4, 7.2, 8.6, 6.8, 5.9, 3.6, 6.4, 7.1, 9.2]
+  .map((value, i) => ({
+    id: 900 + i,
+    deviceId: 1,
+    deviceSerial: null,
+    value,
+    takenAt: `2026-${String(i + 2).padStart(2, '0')}-15T18:00:00Z`,
+    source: 'manual',
+    notes: null,
+    enteredBy: 1,
+    absoluteValue: value,
+    linkedTransactions: 0,
+    outsideTarget: value < 4 || value > 8,
+  }))
+  .reverse()
+
+export const Messwert: Story = {
+  name: 'Messwert mit Zielbereich',
+  parameters: {
+    msw: {
+      handlers: [
+        http.get('/api/meters/:id/readings', () =>
+          HttpResponse.json({ readings: HARDNESS_READINGS, total: HARDNESS_READINGS.length }),
+        ),
+        http.get('/api/meters/:id/api-keys', () => HttpResponse.json({ keys: [] })),
+        http.get('/api/meters/:id', () => HttpResponse.json(HARDNESS_METER)),
+        ...meterHandlers,
+      ],
+    },
   },
 }

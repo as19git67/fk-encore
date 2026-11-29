@@ -130,6 +130,43 @@ export interface HomeSystemDetail extends Sharing {
   media: HomeMedia[]
   /** Spare parts that fit, among the parts the caller sees. */
   parts: HomeSystemPart[]
+  /** Its meters the caller sees; null without access to the meters. */
+  meters: HomeSystemMeter[] | null
+  /** Its documents the caller sees; null without access to the documents. */
+  documents: HomeSystemDocument[] | null
+}
+
+/** A meter of a system: a counter or a level (water hardness, pressure). */
+export interface HomeSystemMeter {
+  id: number
+  name: string
+  kind: 'counter' | 'level'
+  unit: string
+  decimals: number
+  targetMin: number | null
+  targetMax: number | null
+  lastReadingValue: number | null
+  lastReadingAt: string | null
+  /** A level's latest reading lies outside its target range. */
+  lastReadingOutside: boolean
+}
+
+export type HomeDocumentRole = 'manual' | 'invoice' | 'service_report' | 'other'
+
+export const HOME_DOCUMENT_ROLE_LABELS: Record<HomeDocumentRole, string> = {
+  manual: 'Anleitung',
+  invoice: 'Rechnung',
+  service_report: 'Wartungsbericht',
+  other: 'Sonstiges',
+}
+
+/** A document of the documents module linked to a system. */
+export interface HomeSystemDocument {
+  documentId: number
+  role: HomeDocumentRole
+  title: string | null
+  originalFilename: string
+  docDate: string | null
 }
 
 /** A part as the system page lists it. */
@@ -398,6 +435,17 @@ export function deleteHomePart(id: number) {
 /** Which parts fit a system (parts the caller cannot see stay linked). */
 export function setHomeSystemParts(systemId: number, partIds: number[]) {
   return apiFetch<void>(`/home/systems/${systemId}/parts`, { method: 'PUT', body: JSON.stringify({ partIds }) })
+}
+
+/** Every document the system should have, among those the caller sees. */
+export function setHomeSystemDocuments(
+  systemId: number,
+  documents: Array<{ documentId: number; role: HomeDocumentRole }>,
+) {
+  return apiFetch<HomeSystemDetail>(`/home/systems/${systemId}/documents`, {
+    method: 'PUT',
+    body: JSON.stringify({ documents }),
+  })
 }
 
 /** "4 Stück", "keins mehr da", or "nicht gezählt" when nobody counts. */

@@ -17,8 +17,8 @@ import { and, asc, count, desc, eq, gt, isNull, lt, ne } from "drizzle-orm";
 import { APIError } from "encore.dev/api";
 import db from "../db/database";
 import { dbAll, dbFirst } from "../db/adapter";
-import { meterDevices, meterReadings } from "../db/schema";
-import { loadDeviceOffsets, loadVisibleMeter } from "./meter.service";
+import { meterDevices, meterReadings, type MeterKind } from "../db/schema";
+import { loadDeviceOffsets, loadVisibleMeter, outsideTarget } from "./meter.service";
 import { countLinkedTransactions } from "./reading-transactions.service";
 
 export interface ReadingDto {
@@ -34,6 +34,8 @@ export interface ReadingDto {
   absoluteValue: number;
   /** Finance transactions linked to this reading (Etappe 8). */
   linkedTransactions: number;
+  /** A level meter's reading outside its target range (Haus › Anlagen, stage 4). */
+  outsideTarget: boolean;
 }
 
 export interface AddReadingInput {
@@ -90,7 +92,10 @@ async function assertMonotonic(
   value: number,
   takenAt: string,
   excludeId?: number,
+  kind: MeterKind = "counter",
 ): Promise<void> {
+  // A level moves up and down (water hardness, pressure): any value goes.
+  if (kind === "level") return;
   const startValue = parseFloat(device.start_value);
   if (value < startValue) {
     throw APIError.invalidArgument(
@@ -146,13 +151,13 @@ export async function addReading(
   meterId: number,
   input: AddReadingInput,
 ): Promise<{ id: number }> {
-  await loadVisibleMeter(userId, meterId);
-  if (!Number.isFinite(input.value)) {
+  const meter = await loadVisibleMeter(userId, meterId);
+  if (!Number.isFinite(input.value) || Math.abs(input.value) >= 1e11) {
     throw APIError.invalidArgument("value must be a number");
   }
   const takenAt = input.takenAt ? toIso(input.takenAt, "takenAt") : new Date().toISOString();
   const device = await activeDevice(meterId);
-  await assertMonotonic(device, input.value, takenAt);
+  await assertMonotonic(device, input.value, takenAt, undefined, meter.kind);
 
   try {
     const [row] = await db
@@ -186,8 +191,10 @@ export async function listReadings(
   limit = 100,
   offset = 0,
 ): Promise<{ readings: ReadingDto[]; total: number }> {
-  await loadVisibleMeter(userId, meterId);
+  const meter = await loadVisibleMeter(userId, meterId);
   const offsets = await deviceBaseOffsets(meterId);
+  const targetMin = meter.target_min === null ? null : parseFloat(meter.target_min);
+  const targetMax = meter.target_max === null ? null : parseFloat(meter.target_max);
 
   const boundedLimit = Math.min(Math.max(1, Math.floor(limit)), 500);
   const boundedOffset = Math.max(0, Math.floor(offset));
@@ -229,6 +236,7 @@ export async function listReadings(
       enteredBy: r.entered_by,
       absoluteValue,
       linkedTransactions: linkCounts.get(Number(r.id)) ?? 0,
+      outsideTarget: meter.kind === "level" && outsideTarget(value, targetMin, targetMax),
     };
   });
 
@@ -240,7 +248,11 @@ async function loadEditableReading(
   userId: number,
   hasManage: boolean,
   readingId: number,
-): Promise<{ reading: typeof meterReadings.$inferSelect; device: typeof meterDevices.$inferSelect }> {
+): Promise<{
+  reading: typeof meterReadings.$inferSelect;
+  device: typeof meterDevices.$inferSelect;
+  kind: MeterKind;
+}> {
   const reading = await dbFirst<typeof meterReadings.$inferSelect>(
     db.select().from(meterReadings).where(eq(meterReadings.id, readingId)),
   );
@@ -252,13 +264,13 @@ async function loadEditableReading(
   if (!device) throw APIError.notFound("reading not found");
 
   // Enforces visibility (owner/group) — throws not_found otherwise.
-  await loadVisibleMeter(userId, device.meter_id);
+  const meter = await loadVisibleMeter(userId, device.meter_id);
 
   // Editing someone else's reading requires the manage permission.
   if (reading.entered_by !== userId && !hasManage) {
     throw APIError.permissionDenied("editing another user's reading requires meters.manage");
   }
-  return { reading, device };
+  return { reading, device, kind: meter.kind };
 }
 
 export async function updateReading(
@@ -267,12 +279,12 @@ export async function updateReading(
   readingId: number,
   input: UpdateReadingInput,
 ): Promise<void> {
-  const { reading, device } = await loadEditableReading(userId, hasManage, readingId);
-  if (!Number.isFinite(input.value)) {
+  const { reading, device, kind } = await loadEditableReading(userId, hasManage, readingId);
+  if (!Number.isFinite(input.value) || Math.abs(input.value) >= 1e11) {
     throw APIError.invalidArgument("value must be a number");
   }
   const takenAt = toIso(input.takenAt, "takenAt");
-  await assertMonotonic(device, input.value, takenAt, reading.id);
+  await assertMonotonic(device, input.value, takenAt, reading.id, kind);
 
   try {
     await db

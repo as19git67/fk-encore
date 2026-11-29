@@ -77,7 +77,30 @@ const SYSTEM: HomeSystemDetail = {
     { id: 62, name: 'Dichtung für Perlator', manufacturer: null, partNumber: null, specification: 'Gummi, 20 × 15 mm', storageLocation: 'Teileschrank, Schublade 2', stock: 6 },
     { id: 61, name: 'Perlator M24×1', manufacturer: 'Beispielwerk', partNumber: 'PL-24', specification: null, storageLocation: 'Teileschrank, Schublade 2', stock: 0 },
   ],
+  meters: [
+    { id: 81, name: 'Wasserhärte Küche', kind: 'level', unit: '°dH', decimals: 1, targetMin: 4, targetMax: 8, lastReadingValue: 9.2, lastReadingAt: '2026-11-15T18:00:00Z', lastReadingOutside: true },
+    { id: 82, name: 'Kaltwasser Küche', kind: 'counter', unit: 'm³', decimals: 2, targetMin: null, targetMax: null, lastReadingValue: 412.36, lastReadingAt: '2026-11-01T08:00:00Z', lastReadingOutside: false },
+  ],
+  documents: [
+    { documentId: 91, role: 'manual', title: 'Montageanleitung Strahlregler', originalFilename: 'anleitung.pdf', docDate: '2021-03-20' },
+    { documentId: 92, role: 'invoice', title: 'Rechnung Sanitär', originalFilename: 'rechnung.pdf', docDate: '2021-04-02' },
+  ],
 }
+
+/** Monthly hardness values around the 4–8 °dH target, invented. */
+const HARDNESS = [6.1, 5.4, 7.2, 8.6, 6.8, 5.9, 3.6, 6.4, 7.1, 9.2].map((value, i) => ({
+  id: 900 + i,
+  deviceId: 1,
+  deviceSerial: null,
+  value,
+  takenAt: `2026-${String(i + 2).padStart(2, '0')}-15T18:00:00Z`,
+  source: 'manual',
+  notes: null,
+  enteredBy: 1,
+  absoluteValue: value,
+  linkedTransactions: 0,
+  outsideTarget: value < 4 || value > 8,
+})).reverse()
 
 /** A drawn stand-in for a photo: a tap aerator on a plain background. */
 function drawing(id: string): string {
@@ -103,6 +126,7 @@ const handlers = [
     }),
   ),
   http.get('/api/home/parts', () => HttpResponse.json({ parts: [] })),
+  http.get('/api/meters/:id/readings', () => HttpResponse.json({ readings: HARDNESS, total: HARDNESS.length })),
   http.get('/api/home/share-groups', () => HttpResponse.json({ householdId: 7, groups: [{ id: 7, name: 'Familie', household: true }] })),
   ...defaultHandlers,
 ]
@@ -117,7 +141,7 @@ const meta: Meta<typeof HomeSystemDetailView> = {
 export default meta
 type Story = StoryObj<typeof HomeSystemDetailView>
 
-export const Anlage: Story = { name: 'Anlage mit Anleitung, Einzelteilen und Notizen' }
+export const Anlage: Story = { name: 'Anlage mit Anleitung, Einzelteilen, Messwerten und Notizen' }
 
 export const Telefon: Story = {
   name: 'Auf dem Telefon',

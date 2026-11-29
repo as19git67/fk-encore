@@ -15,11 +15,11 @@
  * paid at its own station — that is why a hand-entered row always wins.
  */
 
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import db from "../db/database";
 import { dbAll, dbFirst } from "../db/adapter";
 import { meters, meterDevices, meterReadings } from "../db/schema";
-import { listMeters } from "./meter.service";
+import { countingMetersWhere, listConsumptionMeters } from "./meter.service";
 import { importTariffEntries, listElectricityTariffs } from "./tariffs.service";
 import { oneUserPerScope } from "./household.service";
 import {
@@ -96,7 +96,7 @@ export function monthRange(from: string, to: string): string[] {
 
 /** Month of the earliest reading on the wallbox meter — before that there is nothing to compare. */
 async function firstChargingMonth(userId: number): Promise<string | null> {
-  const meter = (await listMeters(userId)).find((m) => m.role === "ev_charger_total");
+  const meter = (await listConsumptionMeters(userId)).find((m) => m.role === "ev_charger_total");
   if (!meter) return null;
   const row = await dbFirst<{ taken_at: string }>(
     db
@@ -203,7 +203,7 @@ export async function userIdsWithChargingMeter(): Promise<number[]> {
     db
       .selectDistinct({ owner_user_id: meters.owner_user_id })
       .from(meters)
-      .where(eq(meters.role, "ev_charger_total")),
+      .where(and(eq(meters.role, "ev_charger_total"), countingMetersWhere)),
   );
   return await oneUserPerScope(rows.map((row) => row.owner_user_id));
 }

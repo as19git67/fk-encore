@@ -12,7 +12,7 @@
  */
 
 import { APIError } from "encore.dev/api";
-import { listMeters } from "./meter.service";
+import { listConsumptionMeters } from "./meter.service";
 import {
   getEnergyReportForUser,
   getMeterReportForUser,
@@ -574,7 +574,7 @@ export async function getEconomicsReportForUser(
     timeline.amountOf("water_base_price") !== null;
   const water: WaterCostReport[] = [];
   if (hasWaterTariffs) {
-    const waterMeters = (await listMeters(userId)).filter((meter) => meter.type === "water");
+    const waterMeters = (await listConsumptionMeters(userId)).filter((meter) => meter.type === "water");
     // The standing charge is billed once per connection: on the meter with
     // the role `water_main`, or on the first water meter if no role is set.
     // A garden meter (`water_garden`) pays neither the charge nor sewage.

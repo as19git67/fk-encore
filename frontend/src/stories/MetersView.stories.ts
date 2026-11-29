@@ -22,6 +22,11 @@ const MOCK_METERS = [
     lastReadingValue: 45,
     lastReadingAt: '2026-01-01T08:00:00Z',
     absoluteTotal: 674,
+    kind: 'counter',
+    targetMin: null,
+    targetMax: null,
+    homeSystemId: null,
+    lastReadingOutside: false,
   },
   {
     id: 2,
@@ -41,6 +46,11 @@ const MOCK_METERS = [
     lastReadingValue: 12345.6,
     lastReadingAt: '2026-02-15T09:30:00Z',
     absoluteTotal: 12345.6,
+    kind: 'counter',
+    targetMin: null,
+    targetMax: null,
+    homeSystemId: null,
+    lastReadingOutside: false,
   },
 ]
 

@@ -511,13 +511,13 @@ export type MemberRule =
       excluded_ids?: number[]
     }
   | { type: 'security'; criteria: { account_ids?: number[]; statuses?: Array<'confirmed' | 'proposed' | 'ignored'> }; excluded_ids?: number[] }
-  | { type: 'meter'; criteria: { meter_types?: Array<'electricity' | 'water' | 'gas' | 'operating_hours'>; location?: string }; excluded_ids?: number[] }
+  | { type: 'meter'; criteria: { meter_types?: Array<'electricity' | 'water' | 'gas' | 'operating_hours' | 'other'>; location?: string }; excluded_ids?: number[] }
 
 export type MemberRuleInput =
   | { type: 'photo'; filter: Record<string, string | number | boolean> }
   | { type: 'transaction'; criteria: TransactionRuleCriteria }
   | { type: 'security'; criteria: { account_ids?: number[]; statuses?: Array<'confirmed' | 'proposed' | 'ignored'> } }
-  | { type: 'meter'; criteria: { meter_types?: Array<'electricity' | 'water' | 'gas' | 'operating_hours'>; location?: string } }
+  | { type: 'meter'; criteria: { meter_types?: Array<'electricity' | 'water' | 'gas' | 'operating_hours' | 'other'>; location?: string } }
 
 export interface RuleCollectionResponse {
   collection: CollectionDetail

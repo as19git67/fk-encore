@@ -16,6 +16,10 @@
  *   PATCH  /home/systems/:id/items/:itemId / DELETE                              home.manage
  *   POST   /home/systems/:id/notes             dated note                        home.manage
  *   PATCH  /home/systems/:id/notes/:noteId / DELETE                              home.manage
+ *   PUT    /home/systems/:id/documents         set linked documents              home.manage + documents.view
+ *
+ * The detail carries the system's meters only for a caller with
+ * `meters.view`, its documents only with `documents.view` (stage 4).
  *
  * The spare parts (stage 3) are in parts.ts. Who may change what is decided
  * in systems.service.ts.
@@ -39,6 +43,7 @@ import {
   listGuideRevisions,
   listSystems,
   restoreGuideRevision,
+  setSystemDocuments,
   updateGuide,
   updateItem,
   updateNote,
@@ -46,13 +51,21 @@ import {
   type GuideRevision,
   type HomeSystemDetail,
   type HomeSystemListItem,
+  type LinkedModules,
 } from "./systems.service";
+import type { SystemDocumentLink } from "./links.service";
 
 function requireUser(permission: string): number {
   const auth = getAuthData();
   if (!auth) throw APIError.unauthenticated("Unauthorized");
   requirePermission(auth, permission);
   return parseInt(auth.userID, 10);
+}
+
+/** The meters and documents of a system show only to whom may read them. */
+function linkedModules(): LinkedModules {
+  const permissions = getAuthData()?.permissions ?? [];
+  return { meters: permissions.includes("meters.view"), documents: permissions.includes("documents.view") };
 }
 
 // ── Systems ─────────────────────────────────────────────────────────────────
@@ -118,7 +131,7 @@ export const getHomeSystem = api(
   { expose: true, method: "GET", path: "/home/systems/:id", auth: true },
   async ({ id }: { id: number }): Promise<HomeSystemDetail> => {
     const userId = requireUser("home.view");
-    return await getSystemDetail(userId, id);
+    return await getSystemDetail(userId, id, linkedModules());
   },
 );
 
@@ -140,7 +153,7 @@ export const updateHomeSystem = api(
   async ({ id, ...patch }: UpdateSystemRequest): Promise<HomeSystemDetail> => {
     const userId = requireUser("home.manage");
     await updateSystem(userId, id, patch);
-    return await getSystemDetail(userId, id);
+    return await getSystemDetail(userId, id, linkedModules());
   },
 );
 
@@ -294,5 +307,23 @@ export const deleteHomeNote = api(
   async ({ id, noteId }: { id: number; noteId: number }): Promise<void> => {
     const userId = requireUser("home.manage");
     await deleteNote(userId, id, noteId);
+  },
+);
+
+// ── Documents (stage 4) ─────────────────────────────────────────────────────
+
+interface SetSystemDocumentsRequest {
+  id: number;
+  /** Every document the system should have among those the caller sees. */
+  documents: SystemDocumentLink[];
+}
+
+export const setHomeSystemDocuments = api(
+  { expose: true, method: "PUT", path: "/home/systems/:id/documents", auth: true },
+  async ({ id, documents }: SetSystemDocumentsRequest): Promise<HomeSystemDetail> => {
+    const userId = requireUser("home.manage");
+    requirePermission(getAuthData()!, "documents.view");
+    await setSystemDocuments(userId, id, documents ?? []);
+    return await getSystemDetail(userId, id, linkedModules());
   },
 );

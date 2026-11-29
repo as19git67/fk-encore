@@ -23,7 +23,7 @@
  */
 
 import { APIError } from "encore.dev/api";
-import { listMeters, type MeterListItem } from "./meter.service";
+import { listConsumptionMeters, type MeterListItem } from "./meter.service";
 import {
   bucketEndIso,
   bucketKey,
@@ -492,7 +492,7 @@ export async function getEquipmentReportForUser(
     throw APIError.invalidArgument("from must be before to");
   }
 
-  const visibleMeters = await listMeters(userId);
+  const visibleMeters = await listConsumptionMeters(userId);
   const { roleMeters, duplicateRoles } = await resolveRoleMeters(userId);
   // One load per meter and granularity, however many figures ask for it.
   const cache = new Map<string, Promise<MeterReport>>();

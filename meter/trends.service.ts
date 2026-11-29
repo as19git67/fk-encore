@@ -8,7 +8,7 @@
  * **rolling 12-month sum**, in which the seasons cancel out.
  */
 
-import { listMeters } from "./meter.service";
+import { listConsumptionMeters } from "./meter.service";
 import {
   buildEnergyReportFromMeterReports,
   getMeterReportForUser,
@@ -297,7 +297,7 @@ const ROLE_TRENDS: Array<{ role: EnergyReportRole; key: string; label: string }>
 export async function getConsumptionTrendsForUser(
   userId: number,
 ): Promise<ConsumptionTrendsReport> {
-  const visibleMeters = await listMeters(userId);
+  const visibleMeters = await listConsumptionMeters(userId);
   const { roleMeters } = await resolveRoleMeters(userId);
 
   // One report per meter, whatever role or type asks for it.

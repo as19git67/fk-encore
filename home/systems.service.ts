@@ -53,6 +53,14 @@ import {
 } from "../lib/household";
 import { likePattern, MAX_TEXT, optionalText, requiredText } from "./input";
 import {
+  setSystemDocumentLinks,
+  systemDocuments,
+  systemMeters,
+  type HomeSystemDocument,
+  type HomeSystemMeter,
+  type SystemDocumentLink,
+} from "./links.service";
+import {
   linkPart,
   loadVisiblePart,
   partsOfSystem,
@@ -500,9 +508,23 @@ export interface HomeSystemDetail extends Sharing {
   media: HomeMedia[];
   /** Spare parts that fit, among the parts the caller sees. */
   parts: HomeSystemPart[];
+  /** Its meters the caller sees, or null without access to the meters. */
+  meters: HomeSystemMeter[] | null;
+  /** Its documents the caller sees, or null without access to the documents. */
+  documents: HomeSystemDocument[] | null;
 }
 
-export async function getSystemDetail(userId: number, systemId: number): Promise<HomeSystemDetail> {
+/** Which other modules the caller may read, decided from their permissions. */
+export interface LinkedModules {
+  meters?: boolean;
+  documents?: boolean;
+}
+
+export async function getSystemDetail(
+  userId: number,
+  systemId: number,
+  linked: LinkedModules = {},
+): Promise<HomeSystemDetail> {
   await loadVisibleSystem(userId, systemId);
   const row = await dbFirst<SystemWithSharing>(
     db
@@ -515,7 +537,7 @@ export async function getSystemDetail(userId: number, systemId: number): Promise
   if (!row) throw APIError.notFound("system not found");
   const ownedGroupIds = await loadOwnedGroupIds(userId);
 
-  const [guides, items, notes, media, parts] = await Promise.all([
+  const [guides, items, notes, media, parts, meters, linkedDocuments] = await Promise.all([
     dbAll<{
       id: number;
       title: string;
@@ -567,6 +589,8 @@ export async function getSystemDetail(userId: number, systemId: number): Promise
     ),
     listSystemMedia(systemId),
     partsOfSystem(userId, systemId),
+    linked.meters ? systemMeters(userId, systemId) : Promise.resolve(null),
+    linked.documents ? systemDocuments(userId, systemId) : Promise.resolve(null),
   ]);
   const partNames = await visiblePartNames(
     userId,
@@ -615,6 +639,8 @@ export async function getSystemDetail(userId: number, systemId: number): Promise
     })),
     media,
     parts,
+    meters,
+    documents: linkedDocuments,
   };
 }
 
@@ -998,6 +1024,17 @@ export async function deleteNote(userId: number, systemId: number, noteId: numbe
 // ── Spare parts ─────────────────────────────────────────────────────────────
 
 /** Set which parts fit the system (only parts the caller sees change). */
+/** Set the documents of a system (stage 4); see `setSystemDocumentLinks`. */
+export async function setSystemDocuments(
+  userId: number,
+  systemId: number,
+  links: SystemDocumentLink[],
+): Promise<void> {
+  await loadVisibleSystem(userId, systemId);
+  await setSystemDocumentLinks(userId, systemId, links);
+  await touchSystem(systemId);
+}
+
 export async function setSystemParts(userId: number, systemId: number, partIds: number[]): Promise<void> {
   await loadVisibleSystem(userId, systemId);
   await setSystemPartLinks(userId, systemId, partIds);

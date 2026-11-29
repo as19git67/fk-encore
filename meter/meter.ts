@@ -17,7 +17,7 @@ import { api, APIError, type Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { requirePermission } from "../user/auth-handler";
 import * as svc from "./meter.service";
-import type { MeterRole, MeterType } from "../db/schema";
+import type { MeterKind, MeterRole, MeterType } from "../db/schema";
 
 function requireUser(permission: string): number {
   const auth = getAuthData();
@@ -60,6 +60,13 @@ interface CreateMeterRequest {
   notes?: string;
   decimals?: number;
   groupId?: number | null;
+  /** `counter` (default) or `level`; fixed once the meter exists. */
+  kind?: MeterKind;
+  /** Target range of a level meter. */
+  targetMin?: number | null;
+  targetMax?: number | null;
+  /** The house system the meter belongs to (Haus › Anlagen). */
+  homeSystemId?: number | null;
   device: svc.InitialDeviceInput;
 }
 
@@ -85,6 +92,11 @@ interface UpdateMeterRequest {
   notes?: string;
   decimals?: number;
   groupId?: number | null;
+  /** Target range of a level meter; a missing field keeps the stored value. */
+  targetMin?: number | null;
+  targetMax?: number | null;
+  /** The house system the meter belongs to; a missing field keeps the link. */
+  homeSystemId?: number | null;
 }
 
 export const updateMeter = api(

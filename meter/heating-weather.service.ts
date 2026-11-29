@@ -26,7 +26,7 @@
  */
 
 import { APIError } from "encore.dev/api";
-import { listMeters } from "./meter.service";
+import { listConsumptionMeters } from "./meter.service";
 import {
   getMeterReportForUser,
   COMPLETE_COVERAGE_THRESHOLD,
@@ -301,7 +301,7 @@ export async function getHeatingWeatherReportForUser(
   if (fromDate && toDate && fromDate >= toDate) {
     throw APIError.invalidArgument("from must be before to");
   }
-  const visible = await listMeters(userId);
+  const visible = await listConsumptionMeters(userId);
   // Heating-only meter first; the whole heat pump (heating + hot water) is
   // still mostly weather-driven and serves as the fallback.
   const meter =

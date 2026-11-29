@@ -1,6 +1,8 @@
 import { apiFetch } from './client'
 
-export type MeterType = 'electricity' | 'water' | 'gas' | 'operating_hours'
+export type MeterType = 'electricity' | 'water' | 'gas' | 'operating_hours' | 'other'
+/** `counter` only grows; `level` is a maintenance value that moves around a target (Haus › Anlagen). */
+export type MeterKind = 'counter' | 'level'
 export type MeterRole =
   | 'grid_import'
   | 'grid_export'
@@ -25,6 +27,14 @@ export interface MeterListItem {
   location: string | null
   notes: string | null
   decimals: number
+  kind: MeterKind
+  /** Target range of a level meter; null for counters and open ends. */
+  targetMin: number | null
+  targetMax: number | null
+  /** The house system the meter belongs to, if any. */
+  homeSystemId: number | null
+  /** A level's latest reading lies outside its target range. */
+  lastReadingOutside: boolean
   groupId: number | null
   /** Name of the group the meter is shared with, if any. */
   groupName: string | null
@@ -75,6 +85,11 @@ export interface CreateMeterRequest {
   notes?: string
   decimals?: number
   groupId?: number | null
+  /** Fixed once the meter exists. */
+  kind?: MeterKind
+  targetMin?: number | null
+  targetMax?: number | null
+  homeSystemId?: number | null
   device: InitialDeviceInput
 }
 
@@ -87,6 +102,9 @@ export interface UpdateMeterRequest {
   notes?: string
   decimals?: number
   groupId?: number | null
+  targetMin?: number | null
+  targetMax?: number | null
+  homeSystemId?: number | null
 }
 
 export interface ReplaceDeviceRequest {
@@ -168,6 +186,8 @@ export interface Reading {
   absoluteValue: number
   /** Finance transactions linked to this reading (Etappe 8). */
   linkedTransactions: number
+  /** A level meter's reading outside its target range. */
+  outsideTarget: boolean
 }
 
 export interface AddReadingRequest {
@@ -1055,6 +1075,13 @@ export const METER_TYPE_LABELS: Record<MeterType, string> = {
   water: 'Wasser',
   gas: 'Gas',
   operating_hours: 'Betriebsstunden',
+  other: 'Sonstiges',
+}
+
+/** German labels for the meter kinds. */
+export const METER_KIND_LABELS: Record<MeterKind, string> = {
+  counter: 'Zählerstand (steigt, Verbrauch)',
+  level: 'Messwert (schwankt, Zielbereich)',
 }
 
 /** PrimeIcons class per meter type, for list/detail rendering. */
@@ -1063,6 +1090,7 @@ export const METER_TYPE_ICONS: Record<MeterType, string> = {
   water: 'pi pi-cloud',
   gas: 'pi pi-cloud',
   operating_hours: 'pi pi-clock',
+  other: 'pi pi-sliders-h',
 }
 
 /** Human-readable German labels for optional energy report roles. */

@@ -389,6 +389,24 @@ clients come after the in-app assistant can already take dictation.
    "Record reading", `home_system_documents` with the documents section.
    Tests: a level meter accepts falling values, appears in no report or
    evaluation, marks a reading outside the band.
+   *Implemented:* migration 0325 adds `meters.kind`, `target_min`,
+   `target_max`, `home_system_id` (set to null when the system goes) and
+   `home_system_documents`; the database refuses targets on a counter and a
+   role on a level. Rules in `meter/meter.service.ts`: the kind is fixed at
+   creation, a level has one device starting at 0 (no swap), and
+   `listConsumptionMeters` / `consumptionMetersWhere` /
+   `loadConsumptionMeter` (which refuses a level) are what every report,
+   evaluation, cost figure and the anomaly job use. `meter/level.test.ts`
+   runs every report over a level meter and fails when a new file in the
+   meters module takes the unfiltered list without saying why. Readings of
+   a level skip the monotony check and carry `outsideTarget`. Links in
+   `home/links.service.ts`: the system detail carries `meters` and
+   `documents` only with `meters.view` / `documents.view` (else `null`),
+   each by the visibility of its own module; `PUT /home/systems/:id/documents`
+   sets the links among the visible documents and keeps the others. Meter
+   page: "Verlauf" with the target band (`MeterLevelChart.vue`) instead of
+   consumption; the system page has "Messwerte" (last value, small chart,
+   record a reading, "Messwert anlegen") and "Dokumente" (role, link, unlink).
 5. **Assistant, collections, handbook.** Area `home` with the read tools
    and the write proposals (note, reading, stock) — dictation in the app;
    collection member types for systems and parts with a PDF exporter (the

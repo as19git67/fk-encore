@@ -71,7 +71,7 @@ export type MemberRule =
 
 export const RULE_TYPES: readonly CollectionMemberType[] = ["photo", "transaction", "security", "meter"];
 
-const METER_TYPES: readonly MeterType[] = ["electricity", "water", "gas", "operating_hours"];
+const METER_TYPES: readonly MeterType[] = ["electricity", "water", "gas", "operating_hours", "other"];
 const SECURITY_STATUSES: readonly SecurityStatus[] = ["confirmed", "proposed", "ignored"];
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
