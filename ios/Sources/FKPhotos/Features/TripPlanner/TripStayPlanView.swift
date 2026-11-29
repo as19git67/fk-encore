@@ -68,6 +68,9 @@ struct TripStayPlanView: View {
     /// Cards ticked by hand whose tick is on its way: they show the
     /// green check at once and move to the visited ones a moment later.
     @State private var ticking: Set<Int> = []
+    /// Of those, the ticks not sent yet, which a second tap or
+    /// "Rückgängig" still takes back (Anton, 29.11.).
+    @State private var undoableTicks: [Int: Task<Void, Never>] = [:]
     /// Bumped on every tick by hand, for the tap to be felt.
     @State private var tickFeedback = 0
     /// Missed stops already answered ("Lassen"), by row id, so the
@@ -1397,6 +1400,18 @@ struct TripStayPlanView: View {
                     .controlSize(.small)
                 }
             }
+            if undoableTicks[stop.rowId] != nil {
+                HStack(spacing: 8) {
+                    Label("Abgehakt", systemImage: "checkmark")
+                        .foregroundStyle(.green)
+                    Spacer()
+                    Button("Rückgängig") { untick(stop) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                .font(.caption.weight(.semibold))
+                .transition(.opacity)
+            }
             if viewModel.queuedStopIds.contains(stop.rowId) {
                 Label("Wird gesendet, sobald wieder Netz da ist", systemImage: "clock.arrow.circlepath")
                     .font(.caption)
@@ -1445,7 +1460,7 @@ struct TripStayPlanView: View {
             if canCheck {
                 let isTicking = ticking.contains(stop.rowId)
                 Button {
-                    tick(stop)
+                    if undoableTicks[stop.rowId] != nil { untick(stop) } else { tick(stop) }
                 } label: {
                     Image(systemName: isTicking ? "checkmark.circle.fill" : "circle")
                         .font(.title2)
@@ -1457,7 +1472,7 @@ struct TripStayPlanView: View {
                 }
                 .buttonStyle(.plain)
                 .sensoryFeedback(.success, trigger: tickFeedback)
-                .accessibilityLabel(isTicking ? "\(stop.displayName) abgehakt"
+                .accessibilityLabel(isTicking ? "\(stop.displayName) abgehakt, antippen für „Rückgängig“"
                                               : "\(stop.displayName) abhaken")
             }
         case .settled:
@@ -1485,17 +1500,35 @@ struct TripStayPlanView: View {
         }
     }
 
+    /// How long a tick by hand waits before it is sent, while the card
+    /// stays where it is with "Rückgängig".
+    private static let undoWindow: Duration = .seconds(4)
+
     /// Ticks a card off by hand: green at once, felt in the hand, and
     /// only after a moment up to the visited ones (Anton, 29.11.: the
-    /// tap was not seen to land while the request was on its way).
+    /// tap was not seen to land while the request was on its way, and
+    /// a slip of the finger should be easy to take back). The tick is
+    /// sent once the window is over, so taking it back writes nothing.
+    /// The task is not tied to the screen: leaving it does not lose
+    /// the tick.
     private func tick(_ stop: TripStop) {
         guard !ticking.contains(stop.rowId) else { return }
-        ticking.insert(stop.rowId)
+        withAnimation(.snappy) { _ = ticking.insert(stop.rowId) }
         tickFeedback += 1
-        Task {
-            await viewModel.mark(stop, as: .done, settleAfter: .milliseconds(700))
+        undoableTicks[stop.rowId] = Task {
+            try? await Task.sleep(for: Self.undoWindow)
+            guard !Task.isCancelled else { return }
+            withAnimation(.snappy) { _ = undoableTicks.removeValue(forKey: stop.rowId) }
+            await viewModel.mark(stop, as: .done, settleAfter: .milliseconds(300))
             ticking.remove(stop.rowId)
         }
+    }
+
+    /// Takes a tick back while it has not been sent.
+    private func untick(_ stop: TripStop) {
+        guard let pending = undoableTicks.removeValue(forKey: stop.rowId) else { return }
+        pending.cancel()
+        withAnimation(.snappy) { _ = ticking.remove(stop.rowId) }
     }
 
     /// "10:42 · 18° · 4 Fotos" on a visited card.
