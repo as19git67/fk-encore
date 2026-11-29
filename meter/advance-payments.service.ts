@@ -31,7 +31,7 @@ import {
   meters,
   type MeterType,
 } from "../db/schema";
-import { loadUserGroupIds, visibleMetersWhere } from "./meter.service";
+import { consumptionMetersWhere, loadUserGroupIds } from "./meter.service";
 import { getEnergyReportForUser } from "./reports.service";
 import { getEconomicsReportForUser } from "./economics.service";
 import { readableTransactionIds, type AuthContext } from "./reading-transactions.service";
@@ -125,7 +125,7 @@ export async function getAdvancePaymentsReportForUser(auth: AuthContext): Promis
     db
       .select({ id: meters.id, name: meters.name, type: meters.type })
       .from(meters)
-      .where(visibleMetersWhere(auth.userId, groupIds))
+      .where(consumptionMetersWhere(auth.userId, groupIds))
       .orderBy(meters.name),
   );
   if (meterRows.length === 0) return { currency: "EUR", meters: [] };

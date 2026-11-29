@@ -25,12 +25,15 @@ import {
   METER_TYPE_LABELS,
   METER_TYPE_ICONS,
   METER_ROLE_LABELS,
+  METER_KIND_LABELS,
   type MeterHouseholdState,
+  type MeterKind,
   type MeterListItem,
   type MeterRole,
   type MeterType,
 } from '../api/meters'
 import { listGroups, type GroupSummary } from '../api/documents'
+import { listHomeSystems, type HomeSystemListItem } from '../api/home'
 import { useAuthStore } from '../stores/auth'
 import { toLocalIsoDateTime } from '../utils/dateFormat'
 import { decimalInputPt } from '../utils/inputNumberPt'
@@ -80,6 +83,28 @@ const DEFAULT_UNIT: Record<MeterType, string> = {
   water: 'm³',
   gas: 'm³',
   operating_hours: 'h',
+  other: '',
+}
+
+const kindOptions = (Object.keys(METER_KIND_LABELS) as MeterKind[]).map((value) => ({
+  label: METER_KIND_LABELS[value],
+  value,
+}))
+
+/** House systems a meter can belong to (Haus › Anlagen), for whoever sees them. */
+const homeSystems = ref<HomeSystemListItem[]>([])
+const canSeeHome = computed(() => auth.hasPermission('home.view'))
+const systemOptions = computed(() => [
+  { label: 'Keine Anlage', value: null as number | null },
+  ...homeSystems.value.map((s) => ({ label: s.name, value: s.id as number | null })),
+])
+async function loadHomeSystems() {
+  if (!canSeeHome.value) return
+  try {
+    homeSystems.value = (await listHomeSystems()).systems
+  } catch {
+    homeSystems.value = []
+  }
 }
 
 watch(collectionScope, () => void load())
@@ -154,6 +179,16 @@ function fmtDateTime(iso: string | null) {
   if (!iso) return '–'
   return new Date(iso).toLocaleString('de-DE')
 }
+/** The target range as text, e.g. "4 – 8 °dH" or "ab 1,2 bar". */
+function targetLabel(m: Pick<MeterListItem, 'targetMin' | 'targetMax' | 'unit' | 'decimals'>): string | null {
+  const unit = m.unit ? ` ${m.unit}` : ''
+  if (m.targetMin !== null && m.targetMax !== null) {
+    return `${fmt(m.targetMin, m.decimals)} – ${fmt(m.targetMax, m.decimals)}${unit}`
+  }
+  if (m.targetMin !== null) return `ab ${fmt(m.targetMin, m.decimals)}${unit}`
+  if (m.targetMax !== null) return `bis ${fmt(m.targetMax, m.decimals)}${unit}`
+  return null
+}
 function openDetail(m: MeterListItem) {
   // Remember the card, not just the offset: a new reading changes the card's
   // height, so the way back would otherwise land next to it.
@@ -171,6 +206,10 @@ interface MeterForm {
   notes: string
   decimals: number
   groupId: number | null
+  kind: MeterKind
+  targetMin: number | null
+  targetMax: number | null
+  homeSystemId: number | null
   deviceSerial: string
   deviceInstalledAt: Date
   deviceStartValue: number
@@ -192,6 +231,10 @@ function emptyForm(): MeterForm {
     decimals: 1,
     // A new meter belongs to the household unless the user picks otherwise.
     groupId: householdId.value,
+    kind: 'counter',
+    targetMin: null,
+    targetMax: null,
+    homeSystemId: null,
     deviceSerial: '',
     deviceInstalledAt: new Date(),
     deviceStartValue: 0,
@@ -214,6 +257,10 @@ function openEdit(m: MeterListItem) {
     notes: m.notes ?? '',
     decimals: m.decimals,
     groupId: m.groupId,
+    kind: m.kind,
+    targetMin: m.targetMin,
+    targetMax: m.targetMax,
+    homeSystemId: m.homeSystemId,
     deviceSerial: '',
     deviceInstalledAt: new Date(),
     deviceStartValue: 0,
@@ -224,6 +271,26 @@ function openEdit(m: MeterListItem) {
 function onTypeChange() {
   if (form.value.id === null) {
     form.value.unit = DEFAULT_UNIT[form.value.type]
+  }
+}
+
+function onKindChange() {
+  // A level has no role and no running total; a counter no target range.
+  if (form.value.kind === 'level') {
+    form.value.role = null
+    form.value.deviceStartValue = 0
+  } else {
+    form.value.targetMin = null
+    form.value.targetMax = null
+  }
+}
+
+/** The level fields, sent the same way on create and update. */
+function levelFields() {
+  return {
+    targetMin: form.value.kind === 'level' ? form.value.targetMin : null,
+    targetMax: form.value.kind === 'level' ? form.value.targetMax : null,
+    ...(canSeeHome.value ? { homeSystemId: form.value.homeSystemId } : {}),
   }
 }
 
@@ -245,6 +312,8 @@ async function handleSave() {
         notes: form.value.notes.trim() || undefined,
         decimals: form.value.decimals,
         groupId: form.value.groupId,
+        kind: form.value.kind,
+        ...levelFields(),
         device: {
           serialNumber: form.value.deviceSerial.trim() || undefined,
           installedAt: toLocalIsoDateTime(form.value.deviceInstalledAt),
@@ -261,6 +330,7 @@ async function handleSave() {
         notes: form.value.notes.trim() || undefined,
         decimals: form.value.decimals,
         groupId: form.value.groupId,
+        ...levelFields(),
       })
     }
     showForm.value = false
@@ -347,7 +417,29 @@ async function shareAllWithHousehold() {
   }
 }
 
-onMounted(load)
+/**
+ * `?create=level&system=<id>` opens the new-meter dialog for a level of that
+ * house system — the way in from Haus › Anlagen.
+ */
+function openCreateFromQuery() {
+  if (!canManage.value || route.query.create === undefined) return
+  form.value = emptyForm()
+  if (route.query.create === 'level') {
+    form.value.kind = 'level'
+    form.value.type = 'other'
+    form.value.unit = ''
+  }
+  const system = Number(route.query.system)
+  if (Number.isInteger(system) && system > 0) form.value.homeSystemId = system
+  showForm.value = true
+  const { create: _create, system: _system, ...rest } = route.query
+  void router.replace({ query: rest })
+}
+
+onMounted(async () => {
+  await Promise.all([load(), loadHomeSystems()])
+  openCreateFromQuery()
+})
 </script>
 
 <template>
@@ -431,11 +523,18 @@ onMounted(load)
         </div>
         <div class="meter-figures">
           <div class="figure">
-            <span class="figure-label">Letzter Stand</span>
-            <span class="figure-value">{{ fmt(m.lastReadingValue, m.decimals) }} {{ m.unit }}</span>
+            <span class="figure-label">{{ m.kind === 'level' ? 'Letzter Wert' : 'Letzter Stand' }}</span>
+            <span class="figure-value">
+              {{ fmt(m.lastReadingValue, m.decimals) }} {{ m.unit }}
+              <Tag v-if="m.lastReadingOutside" severity="warn" value="außerhalb" icon="pi pi-exclamation-circle" />
+            </span>
             <span class="figure-sub">{{ fmtDateTime(m.lastReadingAt) }}</span>
           </div>
-          <div class="figure">
+          <div v-if="m.kind === 'level'" class="figure">
+            <span class="figure-label">Zielbereich</span>
+            <span class="figure-value">{{ targetLabel(m) ?? '–' }}</span>
+          </div>
+          <div v-else class="figure">
             <span class="figure-label">Gesamt (absolut)</span>
             <span class="figure-value">{{ fmt(m.absoluteTotal, m.decimals) }} {{ m.unit }}</span>
           </div>
@@ -462,12 +561,30 @@ onMounted(load)
         <label>Name
           <InputText v-model="form.name" autofocus />
         </label>
+        <label>Art
+          <Select
+            v-model="form.kind"
+            :options="kindOptions"
+            option-label="label"
+            option-value="value"
+            :disabled="form.id !== null"
+            @change="onKindChange"
+          />
+        </label>
         <label>Typ
           <Select v-model="form.type" :options="typeOptions" option-label="label" option-value="value" @change="onTypeChange" />
         </label>
-        <label>Report-Rolle
+        <label v-if="form.kind === 'counter'">Report-Rolle
           <Select v-model="form.role" :options="roleOptions" option-label="label" option-value="value" />
         </label>
+        <template v-else>
+          <label>Ziel von
+            <InputNumber v-model="form.targetMin" :min-fraction-digits="0" :max-fraction-digits="3" :pt="decimalInputPt" placeholder="offen" />
+          </label>
+          <label>Ziel bis
+            <InputNumber v-model="form.targetMax" :min-fraction-digits="0" :max-fraction-digits="3" :pt="decimalInputPt" placeholder="offen" />
+          </label>
+        </template>
         <label>Einheit
           <InputText v-model="form.unit" />
         </label>
@@ -479,6 +596,9 @@ onMounted(load)
         </label>
         <label>Sichtbarkeit
           <Select v-model="form.groupId" :options="groupOptions" option-label="label" option-value="value" />
+        </label>
+        <label v-if="canSeeHome && homeSystems.length">Anlage
+          <Select v-model="form.homeSystemId" :options="systemOptions" option-label="label" option-value="value" />
         </label>
         <label class="full">Notizen
           <Textarea v-model="form.notes" rows="2" auto-resize />
@@ -492,7 +612,7 @@ onMounted(load)
           <label>Eingebaut am
             <DatePicker v-model="form.deviceInstalledAt" show-time hour-format="24" date-format="dd.mm.yy" />
           </label>
-          <label>Startwert
+          <label v-if="form.kind === 'counter'">Startwert
             <InputNumber v-model="form.deviceStartValue" :min-fraction-digits="0" :max-fraction-digits="3" :pt="decimalInputPt" />
           </label>
         </template>

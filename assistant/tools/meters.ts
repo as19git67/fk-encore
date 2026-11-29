@@ -9,7 +9,7 @@ import type { ToolSpec } from "../types";
 
 const METERS = ["module.meters", "meters.view"];
 
-interface MeterItem { id: number; name: string; type: string; unit: string; location?: string | null; lastReadingValue: number | null; lastReadingAt: string | null }
+interface MeterItem { id: number; name: string; type: string; kind?: string; unit: string; location?: string | null; lastReadingValue: number | null; lastReadingAt: string | null }
 interface Reading { id: number; value: number; takenAt: string; source: string }
 interface Bucket { label: string; periodStart: string; periodEnd: string; consumption: number; coverage: number }
 interface Report { meterId: number; name: string; unit: string; from: string | null; to: string | null; buckets: Bucket[]; totalConsumption: number }
@@ -17,7 +17,7 @@ interface Report { meterId: number; name: string; unit: string; from: string | n
 export const listMeters: ToolSpec = {
   name: "list_meters",
   kind: "read",
-  summary: "Utility meters (electricity, water, gas, heat) with id, unit and the latest reading.",
+  summary: "Utility meters (electricity, water, gas, heat) with id, unit and the latest reading. kind \"level\" is a maintenance value (water hardness, pressure) with no consumption: read it with latest_readings, never with consumption_report.",
   permissions: METERS,
   source: "hand",
   parameters: { type: "object", properties: {} },
@@ -26,8 +26,8 @@ export const listMeters: ToolSpec = {
     const rows = res.meters;
     return {
       text: table(
-        ["id", "name", "type", "unit", "location", "last_value", "last_read"],
-        rows.map((m) => [m.id, m.name, m.type, m.unit, m.location, m.lastReadingValue, m.lastReadingAt?.slice(0, 10)]),
+        ["id", "name", "type", "kind", "unit", "location", "last_value", "last_read"],
+        rows.map((m) => [m.id, m.name, m.type, m.kind ?? "counter", m.unit, m.location, m.lastReadingValue, m.lastReadingAt?.slice(0, 10)]),
         { cap: 40, note: rows.length ? undefined : "No meter is registered in the system; the user can add one under Zähler. Say that no meters exist — never name meters a household usually has." },
       ),
       digest: digestOf("list_meters", rows.length, rows.map((m) => m.id)),

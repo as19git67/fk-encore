@@ -33,6 +33,11 @@ Zähler und dürfen ablesen.
   Einspeisung, PV-Produktion, Wärmepumpe gesamt, Heizung gesamt, Heizung PV,
   Warmwasser gesamt, Warmwasser PV, E-Auto/Wallbox gesamt, E-Auto/Wallbox PV,
   Verdichter-Betriebsstunden, Wasser Hausanschluss).
+- **Messwert** ist ein Zähler der Art „Messwert (schwankt, Zielbereich)“,
+  etwa Wasserhärte oder Anlagendruck. Seine Werte dürfen steigen und fallen,
+  er hat einen optionalen Zielbereich (Ziel von/bis), genau ein Gerät, keine
+  Report-Rolle und taucht in keinem Verbrauchsbericht auf. Er kann zu einer
+  Anlage unter Haus › Anlagen gehören.
 - **Haushalt** ist die eine Gruppe, mit der neue Zähler automatisch geteilt
   werden und deren Tarife und Wohnort für alle Mitglieder gelten.
 
@@ -91,14 +96,19 @@ Typ-Chip, Rollen-Chip (falls gesetzt), Standort, Sichtbarkeit
   1. Knopf drücken; Dialog „Neuer Zähler“ öffnet sich, der Fokus liegt im
      Feld „Name“.
   2. Name eingeben (zum Beispiel `Strom Haus`).
-  3. Typ wählen: Strom, Wasser, Gas oder Betriebsstunden. Beim Wechsel wird
-     die Einheit passend vorbelegt (kWh, m³, h).
-  4. Optional Report-Rolle, Einheit, Standort, Nachkommastellen (0 bis 3),
+  3. Art wählen: „Zählerstand (steigt, Verbrauch)“ oder „Messwert (schwankt,
+     Zielbereich)“. Die Art lässt sich später nicht ändern.
+  4. Typ wählen: Strom, Wasser, Gas, Betriebsstunden oder Sonstiges. Beim
+     Wechsel wird die Einheit passend vorbelegt (kWh, m³, h).
+  5. Bei einem Messwert optional „Ziel von“ und „Ziel bis“ statt
+     Report-Rolle und Startwert. Mit Recht für Haus optional die „Anlage“,
+     zu der der Zähler gehört.
+  6. Optional Report-Rolle, Einheit, Standort, Nachkommastellen (0 bis 3),
      Sichtbarkeit (Privat oder eine Gruppe; vorbelegt ist der Haushalt,
      falls einer festgelegt ist) und Notizen.
-  5. Unter „Erstes Gerät“ Seriennummer, „Eingebaut am“ (Datum mit Uhrzeit)
-     und Startwert eintragen.
-  6. „Speichern“.
+  7. Unter „Erstes Gerät“ Seriennummer, „Eingebaut am“ (Datum mit Uhrzeit)
+     und (nur beim Zählerstand) Startwert eintragen.
+  8. „Speichern“.
 - **Ergebnis:** Dialog schließt, neue Kachel erscheint in der Liste, der
   Zähler hat ein aktives Gerät mit dem angegebenen Startwert.
 - **Fehler und Grenzfälle:** Ein leerer Name wird abgewiesen: rotes Banner
@@ -204,6 +214,12 @@ Recht). Darunter Typ, Rolle, Standort und Sichtbarkeit, dann drei Kennzahlen:
 „Letzter Stand“, „Gesamt (absolut)“ und „Aktives Gerät“ (Seriennummer).
 Dann die Abschnitte Verbrauch, Gerätehistorie, Ablesungen und (nur mit
 Besitzerrecht) API-Keys.
+
+Ein Messwert zeigt stattdessen „Letzter Wert“ (mit „außerhalb“, wenn er den
+Zielbereich verlässt) und „Zielbereich“, dann den Abschnitt „Verlauf“ mit den
+Werten als Linie und dem Zielbereich als grünem Band; Werte außerhalb sind
+orange. Verbrauch, Gerätehistorie und die Spalte „Absolut“ fehlen. Gehört
+der Zähler zu einer Anlage, führt ein Link dorthin.
 
 ### ZAE-DET-01 Zurück
 

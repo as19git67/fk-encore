@@ -24,7 +24,7 @@ import db from "../db/database";
 import { dbAll, dbFirst } from "../db/adapter";
 import { meterDevices, meterHomeLocations, meterReadings } from "../db/schema";
 import { roundToGrid } from "../trip-planner/weather-client";
-import { listMeters } from "./meter.service";
+import { listConsumptionMeters } from "./meter.service";
 import { importTariffEntries, listElectricityTariffs } from "./tariffs.service";
 import { actingUserForScope, homeScopeWhere, resolveSettingsScope } from "./household.service";
 import {
@@ -195,7 +195,7 @@ export async function searchPlaces(query: string): Promise<GeocodeCandidate[]> {
 
 /** Month of the earliest reading on the household's heating meter, or null. */
 async function firstHeatingMonth(userId: number): Promise<string | null> {
-  const visible = await listMeters(userId);
+  const visible = await listConsumptionMeters(userId);
   const meter =
     visible.find((m) => m.role === "heat_heating_total") ??
     visible.find((m) => m.role === "heat_pump_total");

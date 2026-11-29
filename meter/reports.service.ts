@@ -3,7 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import db from "../db/database";
 import { dbAll } from "../db/adapter";
 import { meterDevices, meterReadings } from "../db/schema";
-import { listMeters, loadDeviceOffsets, loadVisibleMeter, type MeterListItem } from "./meter.service";
+import { listConsumptionMeters, loadConsumptionMeter, loadDeviceOffsets, type MeterListItem } from "./meter.service";
 import {
   EnergyTariffTimeline,
   loadEnergyTariffTimeline,
@@ -589,7 +589,7 @@ export async function loadAbsoluteReadingSeries(
   userId: number,
   meterId: number,
 ): Promise<AbsoluteReadingPoint[]> {
-  await loadVisibleMeter(userId, meterId);
+  await loadConsumptionMeter(userId, meterId);
   const { devices, offsets } = await loadDeviceOffsets(meterId);
   if (devices.length === 0) return [];
 
@@ -628,7 +628,7 @@ export async function getMeterReportForUser(
     throw APIError.invalidArgument("from must be before to");
   }
 
-  const meter = await loadVisibleMeter(userId, meterId);
+  const meter = await loadConsumptionMeter(userId, meterId);
   const readings = await loadAbsoluteReadingSeries(userId, meterId);
   const buckets = buildMeterReportBuckets(readings, granularity, {
     from: fromDate,
@@ -918,7 +918,7 @@ export async function resolveRoleMeters(
 ): Promise<{ roleMeters: Map<EnergyReportRole, MeterListItem>; duplicateRoles: EnergyReportRole[] }> {
   const roleMeters = new Map<EnergyReportRole, MeterListItem>();
   const duplicates = new Set<EnergyReportRole>();
-  for (const meter of await listMeters(userId)) {
+  for (const meter of await listConsumptionMeters(userId)) {
     const role = meter.role as EnergyReportRole | null;
     if (!role || !ENERGY_REPORT_ROLES.includes(role)) continue;
     if (roleMeters.has(role)) duplicates.add(role);

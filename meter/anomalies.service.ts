@@ -36,7 +36,7 @@ import {
   type MeterAnomalyType,
   type MeterType,
 } from "../db/schema";
-import { loadDeviceOffsets } from "./meter.service";
+import { countingMetersWhere, loadDeviceOffsets } from "./meter.service";
 
 // -----------------------------------------------------------------------
 // Tunables
@@ -269,7 +269,7 @@ export interface AnomalyRunResult {
 /** Evaluate every metering point and upsert the findings. */
 export async function runMeterAnomalyDetection(now: Date = new Date()): Promise<AnomalyRunResult> {
   const meterRows = await dbAll<{ id: number; type: MeterType }>(
-    db.select({ id: meters.id, type: meters.type }).from(meters),
+    db.select({ id: meters.id, type: meters.type }).from(meters).where(countingMetersWhere),
   );
   const result: AnomalyRunResult = {
     meters: meterRows.length,

@@ -11,7 +11,7 @@
  * with its owner and the owners of its group (`canManage`).
  */
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import DatePicker from 'primevue/datepicker'
 import Dialog from 'primevue/dialog'
@@ -33,9 +33,15 @@ import MarkdownEditor from '../components/documents/MarkdownEditor.vue'
 import HomeSystemDialog from '../components/home/HomeSystemDialog.vue'
 import HomePhotos from '../components/home/HomePhotos.vue'
 import HomePartDialog from '../components/home/HomePartDialog.vue'
+import MeterLevelChart from '../components/MeterLevelChart.vue'
+import InputNumber from 'primevue/inputnumber'
+import { addReading } from '../api/meters'
+import { searchDocuments, type SearchDocumentSummary } from '../api/documents'
+import { decimalInputPt } from '../utils/inputNumberPt'
+import { searchInputAttrs } from '../utils/searchInputAttrs'
 import { useModuleBack } from '../composables/useModuleBack'
 import { useAuthStore } from '../stores/auth'
-import { parseLocalDate, toLocalIsoDate } from '../utils/dateFormat'
+import { parseLocalDate, toLocalIsoDate, toLocalIsoDateTime } from '../utils/dateFormat'
 import { mediaImageMarkdown } from '../utils/markdown'
 import {
   HOME_CATEGORY_ICONS,
@@ -52,7 +58,9 @@ import {
   listHomeGuideRevisions,
   listHomeParts,
   setHomeSystemParts,
+  setHomeSystemDocuments,
   stockLabel,
+  HOME_DOCUMENT_ROLE_LABELS,
   restoreHomeGuideRevision,
   updateHomeGuide,
   updateHomeItem,
@@ -68,6 +76,9 @@ import {
   type HomeNote,
   type HomePartListItem,
   type HomeSystemDetail,
+  type HomeSystemDocument,
+  type HomeSystemMeter,
+  type HomeDocumentRole,
 } from '../api/home'
 
 const route = useRoute()
@@ -103,6 +114,155 @@ watch(systemId, () => {
   system.value = null
   void load()
 }, { immediate: true })
+
+// ── Readings (stage 4) ─────────────────────────────────────────────────────
+
+const router = useRouter()
+const canEnterReading = computed(() => auth.hasPermission('meters.read_entry'))
+const canCreateMeter = computed(() => auth.hasPermission('meters.manage'))
+/** Bumped after a reading, so the small charts reload. */
+const readingVersion = ref(0)
+
+function fmtValue(m: HomeSystemMeter, value: number | null): string {
+  if (value === null) return '–'
+  return value.toLocaleString('de-DE', { minimumFractionDigits: m.decimals, maximumFractionDigits: m.decimals })
+}
+
+function targetText(m: HomeSystemMeter): string | null {
+  if (m.targetMin !== null && m.targetMax !== null) return `Ziel ${fmtValue(m, m.targetMin)} – ${fmtValue(m, m.targetMax)} ${m.unit}`
+  if (m.targetMin !== null) return `Ziel ab ${fmtValue(m, m.targetMin)} ${m.unit}`
+  if (m.targetMax !== null) return `Ziel bis ${fmtValue(m, m.targetMax)} ${m.unit}`
+  return null
+}
+
+function newLevelMeter() {
+  void router.push({ name: 'zaehler-list', query: { create: 'level', system: String(systemId.value) } })
+}
+
+const readingOpen = ref(false)
+const readingMeter = ref<HomeSystemMeter | null>(null)
+const readingValue = ref<number | null>(null)
+const readingAt = ref<Date>(new Date())
+const readingNote = ref('')
+const readingSaving = ref(false)
+const readingError = ref('')
+
+function openReading(m: HomeSystemMeter) {
+  readingMeter.value = m
+  readingValue.value = null
+  readingAt.value = new Date()
+  readingNote.value = ''
+  readingError.value = ''
+  readingOpen.value = true
+}
+
+async function saveReading() {
+  const m = readingMeter.value
+  if (!m || readingValue.value === null || readingSaving.value) return
+  readingSaving.value = true
+  readingError.value = ''
+  try {
+    await addReading(m.id, {
+      value: readingValue.value,
+      takenAt: toLocalIsoDateTime(readingAt.value),
+      notes: readingNote.value.trim() || undefined,
+    })
+    readingOpen.value = false
+    readingVersion.value += 1
+    await load()
+  } catch (err: any) {
+    readingError.value = err?.message ?? 'Der Wert konnte nicht gespeichert werden.'
+  } finally {
+    readingSaving.value = false
+  }
+}
+
+// ── Documents (stage 4) ────────────────────────────────────────────────────
+
+const roleOptions = (Object.keys(HOME_DOCUMENT_ROLE_LABELS) as HomeDocumentRole[]).map((value) => ({
+  label: HOME_DOCUMENT_ROLE_LABELS[value],
+  value,
+}))
+
+function documentTitle(d: HomeSystemDocument): string {
+  return d.title ?? d.originalFilename
+}
+
+const docOpen = ref(false)
+const docQuery = ref('')
+const docRole = ref<HomeDocumentRole>('manual')
+const docResults = ref<SearchDocumentSummary[]>([])
+const docSearching = ref(false)
+const docError = ref('')
+const docSaving = ref(false)
+let docTimer: ReturnType<typeof setTimeout> | null = null
+
+function openDocuments() {
+  docQuery.value = ''
+  docRole.value = 'manual'
+  docResults.value = []
+  docError.value = ''
+  docOpen.value = true
+  void searchDocs()
+}
+
+async function searchDocs() {
+  docSearching.value = true
+  try {
+    docResults.value = (await searchDocuments(docQuery.value.trim(), 'hybrid', 20)).items
+  } catch (err: any) {
+    docError.value = err?.message ?? 'Die Suche ist fehlgeschlagen.'
+  } finally {
+    docSearching.value = false
+  }
+}
+
+function onDocQuery() {
+  if (docTimer) clearTimeout(docTimer)
+  docTimer = setTimeout(() => void searchDocs(), 300)
+}
+
+function isLinked(id: number): boolean {
+  return (system.value?.documents ?? []).some((d) => d.documentId === id)
+}
+
+/** The links as they stand, for a PUT that changes one of them. */
+function currentLinks(): Array<{ documentId: number; role: HomeDocumentRole }> {
+  return (system.value?.documents ?? []).map((d) => ({ documentId: d.documentId, role: d.role }))
+}
+
+async function linkDocument(d: SearchDocumentSummary) {
+  if (docSaving.value) return
+  docSaving.value = true
+  docError.value = ''
+  try {
+    system.value = await setHomeSystemDocuments(systemId.value, [
+      ...currentLinks().filter((l) => l.documentId !== d.id),
+      { documentId: d.id, role: docRole.value },
+    ])
+    docOpen.value = false
+  } catch (err: any) {
+    docError.value = err?.message ?? 'Das Dokument konnte nicht verknüpft werden.'
+  } finally {
+    docSaving.value = false
+  }
+}
+
+function confirmUnlink(d: HomeSystemDocument) {
+  confirm.require({
+    header: 'Verknüpfung lösen',
+    message: `„${documentTitle(d)}“ von der Anlage lösen? Das Dokument selbst bleibt erhalten.`,
+    icon: 'pi pi-exclamation-triangle',
+    rejectLabel: 'Abbrechen',
+    acceptLabel: 'Lösen',
+    acceptClass: 'p-button-danger',
+    accept: () =>
+      void run(
+        () => setHomeSystemDocuments(systemId.value, currentLinks().filter((l) => l.documentId !== d.documentId)),
+        'Die Verknüpfung konnte nicht gelöst werden.',
+      ),
+  })
+}
 
 async function run(action: () => Promise<unknown>, failure: string): Promise<boolean> {
   error.value = ''
@@ -711,6 +871,81 @@ function confirmDeleteNote(note: HomeNote) {
         </ul>
       </section>
 
+      <section v-if="system.meters !== null" class="hs-card" aria-labelledby="hs-meters">
+        <div class="hs-section-head">
+          <h2 id="hs-meters" class="hs-heading">Messwerte</h2>
+          <Button v-if="canCreateMeter" label="Messwert anlegen" icon="pi pi-plus" size="small" text @click="newLevelMeter" />
+        </div>
+        <p v-if="system.meters.length === 0" class="hs-empty">
+          Werte, die hier regelmäßig gemessen werden, etwa die Wasserhärte oder der Anlagendruck, mit Zielbereich.
+          Ein Zähler gehört zur Anlage, wenn sie in seinen Einstellungen gewählt ist.
+        </p>
+        <ul v-else class="hs-parts">
+          <li v-for="m in system.meters" :key="m.id" class="hs-part">
+            <div class="hs-meter-head">
+              <RouterLink :to="{ name: 'zaehler-detail', params: { id: m.id } }" class="hs-part-name">{{ m.name }}</RouterLink>
+              <Button
+                v-if="canEnterReading"
+                :label="m.kind === 'level' ? 'Messen' : 'Ablesen'"
+                icon="pi pi-pencil"
+                size="small"
+                severity="secondary"
+                :aria-label="`${m.name}: Wert eintragen`"
+                @click="openReading(m)"
+              />
+            </div>
+            <span class="hs-part-where">
+              <span>
+                {{ m.kind === 'level' ? 'Zuletzt' : 'Stand' }} {{ fmtValue(m, m.lastReadingValue) }} {{ m.unit }}
+                <template v-if="m.lastReadingAt">am {{ new Date(m.lastReadingAt).toLocaleDateString('de-DE') }}</template>
+              </span>
+              <Tag v-if="m.lastReadingOutside" severity="warn" icon="pi pi-exclamation-circle" value="außerhalb des Zielbereichs" />
+              <span v-if="targetText(m)" class="hs-meta">{{ targetText(m) }}</span>
+            </span>
+            <MeterLevelChart
+              v-if="m.kind === 'level' && m.lastReadingValue !== null"
+              :meter-id="m.id"
+              :unit="m.unit"
+              :decimals="m.decimals"
+              :target-min="m.targetMin"
+              :target-max="m.targetMax"
+              :version="readingVersion"
+              compact
+            />
+          </li>
+        </ul>
+      </section>
+
+      <section v-if="system.documents !== null" class="hs-card" aria-labelledby="hs-documents">
+        <div class="hs-section-head">
+          <h2 id="hs-documents" class="hs-heading">Dokumente</h2>
+          <Button v-if="canWrite" label="Verknüpfen" icon="pi pi-link" size="small" text @click="openDocuments" />
+        </div>
+        <p v-if="system.documents.length === 0" class="hs-empty">
+          Bedienungsanleitung, Rechnung und Wartungsberichte aus den Dokumenten.
+        </p>
+        <ul v-else class="hs-parts">
+          <li v-for="d in system.documents" :key="d.documentId" class="hs-part hs-doc">
+            <span class="hs-doc-main">
+              <Tag :value="HOME_DOCUMENT_ROLE_LABELS[d.role]" severity="secondary" />
+              <RouterLink :to="`/dokumente/${d.documentId}`" class="hs-part-name">{{ documentTitle(d) }}</RouterLink>
+              <span v-if="d.docDate" class="hs-meta">{{ fmtDate(d.docDate) }}</span>
+            </span>
+            <Button
+              v-if="canWrite"
+              icon="pi pi-times"
+              text
+              rounded
+              size="small"
+              severity="secondary"
+              class="hs-doc-unlink"
+              :aria-label="`${documentTitle(d)} von der Anlage lösen`"
+              @click="confirmUnlink(d)"
+            />
+          </li>
+        </ul>
+      </section>
+
       <section class="hs-card" aria-labelledby="hs-notes">
         <h2 id="hs-notes" class="hs-heading">Notizen</h2>
         <form v-if="canWrite" class="hs-note-form" @submit.prevent="addNote">
@@ -891,6 +1126,60 @@ function confirmDeleteNote(note: HomeNote) {
 
     <HomePartDialog v-if="newPartOpen" v-model:visible="newPartOpen" @saved="onPartCreated" />
 
+    <Dialog v-model:visible="readingOpen" class="dialog-sm" modal :header="readingMeter ? `${readingMeter.name}: Wert eintragen` : 'Wert eintragen'">
+      <form class="hs-form" @submit.prevent="saveReading">
+        <Message v-if="readingError" severity="error" :closable="false">{{ readingError }}</Message>
+        <label for="hs-reading-value">Wert{{ readingMeter?.unit ? ` (${readingMeter.unit})` : '' }}</label>
+        <InputNumber
+          input-id="hs-reading-value"
+          v-model="readingValue"
+          :min-fraction-digits="0"
+          :max-fraction-digits="3"
+          :pt="decimalInputPt"
+          autofocus
+        />
+        <label for="hs-reading-at">Zeitpunkt</label>
+        <DatePicker input-id="hs-reading-at" v-model="readingAt" show-time hour-format="24" date-format="dd.mm.yy" :max-date="new Date()" />
+        <label for="hs-reading-note">Notiz</label>
+        <InputText id="hs-reading-note" v-model="readingNote" />
+      </form>
+      <template #footer>
+        <Button label="Abbrechen" text severity="secondary" @click="readingOpen = false" />
+        <Button label="Speichern" icon="pi pi-check" :disabled="readingValue === null" :loading="readingSaving" @click="saveReading" />
+      </template>
+    </Dialog>
+
+    <Dialog v-model:visible="docOpen" class="dialog-md" modal header="Dokument verknüpfen">
+      <div class="hs-form">
+        <Message v-if="docError" severity="error" :closable="false">{{ docError }}</Message>
+        <label for="hs-doc-role">Als</label>
+        <Select input-id="hs-doc-role" v-model="docRole" :options="roleOptions" option-label="label" option-value="value" />
+        <label for="hs-doc-query">Suchen</label>
+        <InputText v-bind="searchInputAttrs" id="hs-doc-query" v-model="docQuery" placeholder="Titel, Absender, Inhalt …" autofocus @input="onDocQuery" />
+        <p v-if="docSearching && docResults.length === 0" class="hs-meta">Suche …</p>
+        <p v-else-if="docResults.length === 0" class="hs-meta">Kein Dokument gefunden.</p>
+        <ul v-else class="hs-doc-results">
+          <li v-for="d in docResults" :key="d.id">
+            <Button
+              text
+              class="hs-doc-result"
+              :disabled="isLinked(d.id) || docSaving"
+              @click="linkDocument(d)"
+            >
+              <span class="hs-part-name">{{ d.title ?? d.original_filename }}</span>
+              <span class="hs-meta">
+                {{ [d.correspondent_display ?? d.sender, d.doc_date ? fmtDate(d.doc_date) : null].filter(Boolean).join(' · ') }}
+                <template v-if="isLinked(d.id)"> · schon verknüpft</template>
+              </span>
+            </Button>
+          </li>
+        </ul>
+      </div>
+      <template #footer>
+        <Button label="Schließen" text severity="secondary" @click="docOpen = false" />
+      </template>
+    </Dialog>
+
     <Dialog v-model:visible="noteEditOpen" class="dialog-md" modal header="Notiz bearbeiten">
       <div class="hs-form">
         <label for="hs-note-edit-date">Datum</label>
@@ -1053,6 +1342,43 @@ function confirmDeleteNote(note: HomeNote) {
   gap: var(--space-2);
   font-size: var(--text-md);
   overflow-wrap: anywhere;
+}
+.hs-meter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.hs-doc {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+}
+.hs-doc-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  flex: 1;
+}
+.hs-doc-unlink {
+  flex: 0 0 auto;
+}
+.hs-doc-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.hs-doc-result {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 2px;
 }
 .hs-note-form {
   display: flex;

@@ -52,6 +52,8 @@ import {
   type MeterReportGranularity,
 } from '../api/meters'
 import { listGroups, type GroupSummary } from '../api/documents'
+import { listHomeSystems, type HomeSystemListItem } from '../api/home'
+import MeterLevelChart from '../components/MeterLevelChart.vue'
 import MeterReadingTransactionsDialog from '../components/MeterReadingTransactionsDialog.vue'
 import PageLayout from '../components/layout/PageLayout.vue'
 import ScrollX from '../components/layout/ScrollX.vue'
@@ -85,7 +87,37 @@ function readingTitle(reading: Reading): string {
 }
 
 const detail = ref<MeterDetail | null>(null)
+/** A level (water hardness, pressure) is a value series, not consumption. */
+const isLevel = computed(() => detail.value?.kind === 'level')
+/** Bumped on every load, so the level chart reloads after a new reading. */
+const chartVersion = ref(0)
 const groups = ref<GroupSummary[]>([])
+
+// The house system the meter belongs to (Haus › Anlagen), for the link back
+// and the choice in the edit dialog.
+const canSeeHome = computed(() => auth.hasPermission('home.view'))
+const homeSystems = ref<HomeSystemListItem[]>([])
+const homeSystem = computed(() => homeSystems.value.find((s) => s.id === detail.value?.homeSystemId) ?? null)
+const systemOptions = computed(() => [
+  { label: 'Keine Anlage', value: null as number | null },
+  ...homeSystems.value.map((s) => ({ label: s.name, value: s.id as number | null })),
+])
+async function loadHomeSystems() {
+  if (!canSeeHome.value || homeSystems.value.length) return
+  try {
+    homeSystems.value = (await listHomeSystems()).systems
+  } catch {
+    homeSystems.value = []
+  }
+}
+
+function targetLabel(m: MeterDetail): string {
+  const unit = m.unit ? ` ${m.unit}` : ''
+  if (m.targetMin !== null && m.targetMax !== null) return `${fmt(m.targetMin, m.decimals)} – ${fmt(m.targetMax, m.decimals)}${unit}`
+  if (m.targetMin !== null) return `ab ${fmt(m.targetMin, m.decimals)}${unit}`
+  if (m.targetMax !== null) return `bis ${fmt(m.targetMax, m.decimals)}${unit}`
+  return 'keiner'
+}
 const loading = ref(false)
 const error = ref('')
 
@@ -163,13 +195,15 @@ async function loadDetail() {
   error.value = ''
   try {
     detail.value = await getMeter(meterId.value)
+    chartVersion.value += 1
     // A shared link lands here without a list click; going back still has to
     // mark this meter in the list.
     saveModuleListAnchor('meter', meterId.value)
     await Promise.all([
       loadReadings(),
-      loadReport(),
+      isLevel.value ? Promise.resolve() : loadReport(),
       canManageMeter.value ? loadApiKeys() : Promise.resolve(),
+      detail.value.homeSystemId !== null || canManageMeter.value ? loadHomeSystems() : Promise.resolve(),
     ])
   } catch (err: any) {
     error.value = err.message || 'Fehler beim Laden'
@@ -361,7 +395,7 @@ async function loadReport() {
 }
 
 watch(reportGranularity, () => {
-  if (detail.value) void loadReport()
+  if (detail.value && !isLevel.value) void loadReport()
 })
 
 // ── Edit dialog ──────────────────────────────────────────────────────────────
@@ -375,6 +409,9 @@ interface EditForm {
   notes: string
   decimals: number
   groupId: number | null
+  targetMin: number | null
+  targetMax: number | null
+  homeSystemId: number | null
 }
 
 const showEdit = ref(false)
@@ -388,6 +425,9 @@ const editForm = ref<EditForm>({
   notes: '',
   decimals: 1,
   groupId: null,
+  targetMin: null,
+  targetMax: null,
+  homeSystemId: null,
 })
 
 function openEdit() {
@@ -401,6 +441,9 @@ function openEdit() {
     notes: detail.value.notes ?? '',
     decimals: detail.value.decimals,
     groupId: detail.value.groupId,
+    targetMin: detail.value.targetMin,
+    targetMax: detail.value.targetMax,
+    homeSystemId: detail.value.homeSystemId,
   }
   showEdit.value = true
 }
@@ -422,6 +465,8 @@ async function handleSave() {
       notes: editForm.value.notes.trim() || undefined,
       decimals: editForm.value.decimals,
       groupId: editForm.value.groupId,
+      ...(isLevel.value ? { targetMin: editForm.value.targetMin, targetMax: editForm.value.targetMax } : {}),
+      ...(canSeeHome.value ? { homeSystemId: editForm.value.homeSystemId } : {}),
     })
     showEdit.value = false
     await loadDetail()
@@ -810,7 +855,11 @@ watch(meterId, () => loadDetail())
         <i :class="typeIcon(detail.type)" />
         <Tag :value="typeLabel(detail.type)" severity="secondary" />
         <Tag v-if="detail.role" :value="roleLabel(detail.role)" severity="info" />
+        <Tag v-if="isLevel" value="Messwert" severity="info" />
         <span v-if="detail.location"><i class="pi pi-map-marker" /> {{ detail.location }}</span>
+        <RouterLink v-if="homeSystem" :to="{ name: 'haus-anlage', params: { id: homeSystem.id } }">
+          <i class="pi pi-wrench" /> {{ homeSystem.name }}
+        </RouterLink>
         <span>
           <i :class="detail.groupId === null ? 'pi pi-lock' : detail.household ? 'pi pi-home' : 'pi pi-users'" />
           {{ sharingLabel }}
@@ -818,7 +867,21 @@ watch(meterId, () => loadDetail())
       </div>
 
       <!-- Figures -->
-      <div class="figures-bar">
+      <div v-if="isLevel" class="figures-bar">
+        <div class="figure">
+          <span class="figure-label">Letzter Wert</span>
+          <span class="figure-value">
+            {{ fmt(detail.lastReadingValue, detail.decimals) }} {{ detail.unit }}
+            <Tag v-if="detail.lastReadingOutside" severity="warn" value="außerhalb" icon="pi pi-exclamation-circle" />
+          </span>
+          <span class="figure-sub">{{ fmtDateTime(detail.lastReadingAt) }}</span>
+        </div>
+        <div class="figure">
+          <span class="figure-label">Zielbereich</span>
+          <span class="figure-value">{{ targetLabel(detail) }}</span>
+        </div>
+      </div>
+      <div v-else class="figures-bar">
         <div class="figure">
           <span class="figure-label">Letzter Stand</span>
           <span class="figure-value">{{ fmt(detail.lastReadingValue, detail.decimals) }} {{ detail.unit }}</span>
@@ -835,7 +898,23 @@ watch(meterId, () => loadDetail())
       </div>
 
 
+      <!-- Value series of a level -->
+      <template v-if="isLevel">
+        <div class="section-header">
+          <h2><i class="pi pi-chart-line" /> Verlauf</h2>
+        </div>
+        <MeterLevelChart
+          :meter-id="detail.id"
+          :unit="detail.unit"
+          :decimals="detail.decimals"
+          :target-min="detail.targetMin"
+          :target-max="detail.targetMax"
+          :version="chartVersion"
+        />
+      </template>
+
       <!-- Report -->
+      <template v-else>
       <div class="section-header">
         <h2><i class="pi pi-chart-bar" /> Verbrauch</h2>
         <SelectButton
@@ -903,8 +982,10 @@ watch(meterId, () => loadDetail())
         </DataTable>
         </ScrollX>
       </div>
+      </template>
 
-      <!-- Device history -->
+      <!-- Device history: a level keeps its one device. -->
+      <template v-if="!isLevel">
       <div class="section-header">
         <h2><i class="pi pi-cog" /> Gerätehistorie</h2>
         <Button v-if="canManageMeter" label="Gerät ersetzen" icon="pi pi-refresh" size="small" @click="openReplace" />
@@ -950,6 +1031,7 @@ watch(meterId, () => loadDetail())
         </Column>
       </DataTable>
       </ScrollX>
+      </template>
 
       <!-- Readings -->
       <div class="section-header">
@@ -964,9 +1046,12 @@ watch(meterId, () => loadDetail())
           <template #body="{ data }">{{ fmtDateTime(data.takenAt) }}</template>
         </Column>
         <Column header="Wert">
-          <template #body="{ data }">{{ fmt(data.value, detail!.decimals) }} {{ detail!.unit }}</template>
+          <template #body="{ data }">
+            {{ fmt(data.value, detail!.decimals) }} {{ detail!.unit }}
+            <Tag v-if="data.outsideTarget" severity="warn" value="außerhalb" />
+          </template>
         </Column>
-        <Column header="Absolut">
+        <Column v-if="!isLevel" header="Absolut">
           <template #body="{ data }">{{ fmt(data.absoluteValue, detail!.decimals) }} {{ detail!.unit }}</template>
         </Column>
         <Column header="Quelle">
@@ -1060,9 +1145,17 @@ watch(meterId, () => loadDetail())
         <label>Typ
           <Select v-model="editForm.type" :options="typeOptions" option-label="label" option-value="value" />
         </label>
-        <label>Report-Rolle
+        <label v-if="!isLevel">Report-Rolle
           <Select v-model="editForm.role" :options="roleOptions" option-label="label" option-value="value" />
         </label>
+        <template v-else>
+          <label>Ziel von
+            <InputNumber v-model="editForm.targetMin" :min-fraction-digits="0" :max-fraction-digits="3" :pt="decimalInputPt" placeholder="offen" />
+          </label>
+          <label>Ziel bis
+            <InputNumber v-model="editForm.targetMax" :min-fraction-digits="0" :max-fraction-digits="3" :pt="decimalInputPt" placeholder="offen" />
+          </label>
+        </template>
         <label>Einheit
           <InputText v-model="editForm.unit" />
         </label>
@@ -1074,6 +1167,9 @@ watch(meterId, () => loadDetail())
         </label>
         <label>Sichtbarkeit
           <Select v-model="editForm.groupId" :options="groupOptions" option-label="label" option-value="value" />
+        </label>
+        <label v-if="canSeeHome && homeSystems.length">Anlage
+          <Select v-model="editForm.homeSystemId" :options="systemOptions" option-label="label" option-value="value" />
         </label>
         <label class="full">Notizen
           <Textarea v-model="editForm.notes" rows="2" auto-resize />

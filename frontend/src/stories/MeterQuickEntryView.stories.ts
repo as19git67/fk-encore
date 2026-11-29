@@ -22,6 +22,11 @@ const QUICK_ENTRY_ITEMS = [
     lastReadingValue: 674,
     lastReadingAt: '2026-07-01T08:00:00Z',
     absoluteTotal: 674,
+    kind: 'counter',
+    targetMin: null,
+    targetMax: null,
+    homeSystemId: null,
+    lastReadingOutside: false,
     sortOrder: 0,
   },
   {
@@ -42,6 +47,11 @@ const QUICK_ENTRY_ITEMS = [
     lastReadingValue: 6461.69,
     lastReadingAt: '2026-08-01T00:00:00Z',
     absoluteTotal: 6461.69,
+    kind: 'counter',
+    targetMin: null,
+    targetMax: null,
+    homeSystemId: null,
+    lastReadingOutside: false,
     sortOrder: 1,
   },
 ]
