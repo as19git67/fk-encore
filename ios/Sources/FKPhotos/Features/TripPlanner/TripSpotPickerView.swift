@@ -858,6 +858,7 @@ struct TripSpotPickerView: View {
                 await add(item, onDay: nil)
             })
         }
+        out.append(TripSpotCopy.action(description: item.detail.description, summary: item.detail.summary))
         if case .idea(let candidate) = item.source {
             // A ticket for it (§4.4): the idea goes to that day at that
             // hour, and the order keeps it there.

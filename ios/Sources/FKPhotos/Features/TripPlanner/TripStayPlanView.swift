@@ -727,6 +727,7 @@ struct TripStayPlanView: View {
                                       closes: false) {
             await viewModel.keepForNextTime(osmRefs: [candidate.osmRef])
         })
+        out.append(TripSpotCopy.action(description: candidate.description, summary: candidate.summary))
         out.append(TripPinSheetAction(id: "drop", title: "Aus den Ideen entfernen", systemImage: "trash",
                                       role: .destructive, group: .remove) {
             await viewModel.drop(candidate)
