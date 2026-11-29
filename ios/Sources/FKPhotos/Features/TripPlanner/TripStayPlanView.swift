@@ -65,8 +65,6 @@ struct TripStayPlanView: View {
     @State private var removingExcursion: TripExcursionPick?
     /// Days that are over, opened from their one line (stage 5).
     @State private var expandedPast: Set<Int> = []
-    /// The done stop whose check mark was tapped: "Nicht besucht"?
-    @State private var unchecking: TripStop?
     /// Cards ticked by hand whose tick is on its way: they show the
     /// green check at once and move to the visited ones a moment later.
     @State private var ticking: Set<Int> = []
@@ -231,16 +229,6 @@ struct TripStayPlanView: View {
         .sheet(item: $wayRequest) { request in
             TripWaySheet(viewModel: viewModel, request: request,
                          stayMode: viewModel.leg?.transportMode ?? .foot)
-        }
-        .confirmationDialog(unchecking?.displayName ?? "", isPresented: Binding(
-            get: { unchecking != nil },
-            set: { if !$0 { unchecking = nil } },
-        ), titleVisibility: .visible) {
-            if let stop = unchecking {
-                Button(stop.stopStatus == .done ? "Nicht besucht" : "Doch wieder offen") {
-                    Task { await viewModel.mark(stop, as: .planned) }
-                }
-            }
         }
         .plannerErrorBanner(viewModel.errorMessage, retry: { await viewModel.load() },
                             dismiss: { viewModel.errorMessage = nil })
@@ -1473,8 +1461,17 @@ struct TripStayPlanView: View {
                                               : "\(stop.displayName) abhaken")
             }
         case .settled:
-            Button {
-                unchecking = stop
+            // A menu on the check itself, so the question opens at the
+            // card that was tapped. A confirmation dialog on the screen
+            // opened as a popover at the top of it, far from the card
+            // (Anton, 29.11.).
+            Menu {
+                Section(stop.displayName) {
+                    Button(stop.stopStatus == .done ? "Nicht besucht" : "Doch wieder offen",
+                           systemImage: "arrow.uturn.backward") {
+                        Task { await viewModel.mark(stop, as: .planned) }
+                    }
+                }
             } label: {
                 Image(systemName: stop.stopStatus == .done ? "checkmark.circle.fill" : "xmark.circle")
                     .font(.title2)
