@@ -126,14 +126,25 @@ const PHOTO_SIZES = [
   { label: 'Original', value: 'original' },
   { label: 'Groß (2560 px)', value: 'large' },
 ]
-const GROUP_ORDER: ExportGroup[] = ['document', 'transaction', 'photo', 'album', 'security', 'meter']
+const GROUP_ORDER: ExportGroup[] = ['document', 'transaction', 'photo', 'album', 'security', 'meter', 'home']
+const HOME_NOTES = [
+  { label: 'Die neuesten 10', value: 'recent' },
+  { label: 'Alle', value: 'all' },
+  { label: 'Keine', value: 'none' },
+]
+
+/** How a group is named and drawn: meters and the house stand for two types each. */
+function groupLabel(g: ExportGroup): { label: string; icon: string } {
+  if (g === 'meter') return { label: 'Zähler und Zählerstände', icon: ENTITY_LABELS.meter.icon }
+  if (g === 'home') return { label: 'Anlagen und Ersatzteile', icon: ENTITY_LABELS.home_system.icon }
+  return { label: ENTITY_LABELS[g].plural, icon: ENTITY_LABELS[g].icon }
+}
 
 const groups = computed(() =>
   GROUP_ORDER.filter((g) => (setup.value?.groups[g] ?? 0) > 0).map((g) => ({
     key: g,
     count: setup.value!.groups[g]!,
-    label: g === 'meter' ? 'Zähler und Zählerstände' : ENTITY_LABELS[g].plural,
-    icon: ENTITY_LABELS[g].icon,
+    ...groupLabel(g),
   })),
 )
 
@@ -564,6 +575,14 @@ function timeLabel(iso: string): string {
                     <label class="exp-label" for="export-meter-to">bis</label>
                     <DatePicker v-model="meterTo" input-id="export-meter-to" date-format="dd.mm.yy" show-button-bar placeholder="heute" fluid />
                   </div>
+                </div>
+              </template>
+
+              <template v-else-if="g.key === 'home'">
+                <p class="exp-hint">Ein Handbuch als PDF: je Anlage Angaben, Anleitungen mit Fotos und Warnungen, Einzelteile, passende Ersatzteile und Notizen; einzeln abgelegte Ersatzteile als Liste am Ende.</p>
+                <div class="exp-field">
+                  <span class="exp-label" id="export-home-notes">Notizen je Anlage</span>
+                  <SelectButton v-model="options.home.notes" :options="HOME_NOTES" option-label="label" option-value="value" :allow-empty="false" aria-labelledby="export-home-notes" />
                 </div>
               </template>
             </section>

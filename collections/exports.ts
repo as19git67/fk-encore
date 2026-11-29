@@ -52,6 +52,7 @@ import {
 } from "./export-options";
 import {
   EXPORTERS,
+  exportHomeMembers,
   exportMeterMembers,
   type ExportContext,
   type ExportFile,
@@ -99,10 +100,11 @@ export interface ExportRun {
 }
 
 /**
- * The groups an export is made of: meters and single readings are one.
+ * The groups an export is made of: meters and single readings are one, and
+ * so are the systems and spare parts of the house (one handbook).
  * Spelled out, because Encore's parser reads it as part of an API type.
  */
-export type ExportGroup = "document" | "photo" | "album" | "transaction" | "security" | "meter";
+export type ExportGroup = "document" | "photo" | "album" | "transaction" | "security" | "meter" | "home";
 
 export interface ExportSetup {
   /** Visible members per export group. */
@@ -139,7 +141,9 @@ function toProfile(row: typeof collectionExportProfiles.$inferSelect): ExportPro
 }
 
 function groupOf(type: CollectionEntityType): ExportGroup {
-  return type === "meter_reading" ? "meter" : type;
+  if (type === "meter_reading") return "meter";
+  if (type === "home_system" || type === "home_part") return "home";
+  return type;
 }
 
 function parseOptions(raw: unknown): ExportOptions {
@@ -276,6 +280,8 @@ const TYPE_LABELS: Record<CollectionEntityType, string> = {
   security: "Wertpapier",
   meter: "Zähler",
   meter_reading: "Zählerstand",
+  home_system: "Anlage",
+  home_part: "Ersatzteil",
 };
 
 export function reasonLabel(reason: string): string {
@@ -354,6 +360,13 @@ export async function buildExport(
           ctx,
           readings.map((m) => m.entity_id),
           new Map(readings.map((m) => [m.entity_id, { title: m.title, date: m.date }])),
+        ),
+      );
+    } else if (group === "home") {
+      results.push(
+        await exportHomeMembers(
+          { ...ctx, ids: list.filter((m) => m.entity_type === "home_system").map((m) => m.entity_id) },
+          list.filter((m) => m.entity_type === "home_part").map((m) => m.entity_id),
         ),
       );
     } else {

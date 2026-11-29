@@ -25,6 +25,7 @@ import Textarea from 'primevue/textarea'
 import { useConfirm } from 'primevue/useconfirm'
 import type { MenuItem } from 'primevue/menuitem'
 import PageLayout from '../components/layout/PageLayout.vue'
+import FileButton from '../components/collections/FileButton.vue'
 import ErrorBanner from '../components/layout/ErrorBanner.vue'
 import PageSkeleton from '../components/layout/PageSkeleton.vue'
 import ScrollX from '../components/layout/ScrollX.vue'
@@ -706,6 +707,7 @@ function confirmDeleteNote(note: HomeNote) {
 
     <template #actions>
       <template v-if="system">
+        <FileButton :members="[{ entity_type: 'home_system', entity_id: system.id }]" :title="system.name" />
         <Button v-if="canManage" label="Bearbeiten" icon="pi pi-pencil" severity="secondary" size="small" @click="editOpen = true" />
         <Button v-if="canWrite" label="Notiz" icon="pi pi-plus" size="small" @click="focusNoteInput" />
       </template>

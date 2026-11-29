@@ -27,6 +27,10 @@ export function collectionRoute(c: {
       return { name: 'finance-collection-transactions', params: { collectionId: c.id } }
     case 'meter':
       return { name: 'zaehler-list', query: { collection: String(c.id) } }
+    case 'home_system':
+      return { name: 'haus-anlagen', query: { collection: String(c.id) } }
+    case 'home_part':
+      return { name: 'haus-ersatzteile', query: { collection: String(c.id) } }
     default:
       return { name: 'sammelmappe-detail', params: { id: c.id } }
   }
@@ -45,6 +49,10 @@ export function typeListRoute(type: CollectionEntityType, collectionId: number):
       return { name: 'finance-collection-transactions', params: { collectionId } }
     case 'meter':
       return { name: 'zaehler-list', query: { collection: String(collectionId) } }
+    case 'home_system':
+      return { name: 'haus-anlagen', query: { collection: String(collectionId) } }
+    case 'home_part':
+      return { name: 'haus-ersatzteile', query: { collection: String(collectionId) } }
     default:
       return null
   }
@@ -63,6 +71,10 @@ export function memberRoute(type: CollectionEntityType, id: number): RouteLocati
       return { name: 'fotos-album-detail', params: { id } }
     case 'meter':
       return { name: 'zaehler-detail', params: { id } }
+    case 'home_system':
+      return { name: 'haus-anlage', params: { id } }
+    case 'home_part':
+      return { name: 'haus-ersatzteil', params: { id } }
     default:
       return null
   }

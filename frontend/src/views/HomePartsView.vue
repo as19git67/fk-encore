@@ -6,7 +6,7 @@
  * marked; "Keins mehr da" shows only those.
  */
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Tag from 'primevue/tag'
 import ToggleButton from 'primevue/togglebutton'
@@ -18,12 +18,24 @@ import ErrorBanner from '../components/layout/ErrorBanner.vue'
 import HomePartDialog from '../components/home/HomePartDialog.vue'
 import { useListSearch, useListToolbar, useListView, type FilterChip } from '../composables/useListToolbar'
 import { useAuthStore } from '../stores/auth'
+import { collectionName } from '../composables/useCollectionNames'
 import { anchorKey, saveListAnchor } from '../utils/listAnchor'
 import { homeMediaUrl, listHomeParts, stockLabel, type HomePartListItem } from '../api/home'
 
 const ANCHOR_KEY = 'haus-ersatzteile'
 
 const router = useRouter()
+const route = useRoute()
+
+/** `?collection=` limits the list to one collection's spare parts (#1548). */
+const collectionScope = computed<number | null>(() => {
+  const id = Number(route.query.collection)
+  return Number.isInteger(id) && id > 0 ? id : null
+})
+function clearCollectionScope() {
+  const { collection: _drop, ...rest } = route.query
+  void router.replace({ query: rest })
+}
 const auth = useAuthStore()
 const canManage = computed(() => auth.hasPermission('home.manage'))
 
@@ -48,18 +60,28 @@ const onlyEmpty = computed({
   set: (on: boolean) => { stock.value = on ? 'empty' : 'all' },
 })
 
-const filterChips = computed<FilterChip[]>(() =>
-  stock.value === 'empty'
-    ? [{ key: 'stock', label: 'Keins mehr da', remove: () => { stock.value = 'all' } }]
-    : [],
-)
+const filterChips = computed<FilterChip[]>(() => {
+  const chips: FilterChip[] = []
+  if (collectionScope.value) {
+    chips.push({
+      key: 'collection',
+      label: `Sammelmappe: ${collectionName(collectionScope.value)}`,
+      remove: clearCollectionScope,
+    })
+  }
+  if (stock.value === 'empty') chips.push({ key: 'stock', label: 'Keins mehr da', remove: () => { stock.value = 'all' } })
+  return chips
+})
 
 const toolbar = useListToolbar({
   search,
   filter: {
     chips: filterChips,
     activeCount: () => filterChips.value.length,
-    clearAll: () => { stock.value = 'all' },
+    clearAll: () => {
+      stock.value = 'all'
+      if (collectionScope.value) clearCollectionScope()
+    },
   },
   result: {
     loaded: () => parts.value.length,
@@ -74,7 +96,11 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    parts.value = (await listHomeParts({ q: search.term.value || undefined, empty: stock.value === 'empty' })).parts
+    parts.value = (await listHomeParts({
+      q: search.term.value || undefined,
+      empty: stock.value === 'empty',
+      collection: collectionScope.value ?? undefined,
+    })).parts
   } catch (err: any) {
     loadError.value = err?.message ?? 'Ersatzteile konnten nicht geladen werden.'
   } finally {
@@ -82,7 +108,7 @@ async function load() {
   }
 }
 
-watch([() => search.term.value, stock], () => void load())
+watch([() => search.term.value, stock, collectionScope], () => void load())
 
 function open(part: Pick<HomePartListItem, 'id'>) {
   saveListAnchor(ANCHOR_KEY, { kind: 'home-part', id: part.id })

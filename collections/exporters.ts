@@ -27,6 +27,7 @@ import {
   financeTag,
   financeTagTransaction,
   financeTransaction,
+  homeMedia,
   meterDevices,
   meterReadings,
   meters,
@@ -46,6 +47,11 @@ import {
   type PhotoExportOptions,
   type TransactionColumn,
 } from "./export-options";
+import { getSystemDetail } from "../home/systems.service";
+import { getPartDetail, type HomePartDetail } from "../home/parts.service";
+import { mediaFilePath, type HomeMedia } from "../home/media-store";
+import { germanDay, renderHandbookPdf, type HandbookImage, type HandbookPart, type HandbookSystem } from "../home/handbook-pdf";
+import type { HomeSystemCategory } from "../db/schema";
 import { renderTable, type Cell, type TableColumn, type TableDocument, type TableSection } from "./export-tables";
 
 /** A file of the export: bytes in memory, or a file on disk streamed in. */
@@ -762,7 +768,129 @@ async function exportMeters(ctx: ExportContext, meterIds: number[], readingIds: 
 
 // ─── Dispatch ───────────────────────────────────────────────────────────────
 
-export const EXPORTERS: Record<Exclude<CollectionEntityType, "meter" | "meter_reading">, Exporter> = {
+// ─── House (handbook) ───────────────────────────────────────────────────────
+
+const HOME_CATEGORY_LABELS: Record<HomeSystemCategory, string> = {
+  heating: "Heizung",
+  water: "Wasser",
+  ventilation: "Lüftung",
+  sanitary: "Sanitär",
+  electrical: "Elektrik",
+  garden: "Garten",
+  building: "Gebäude",
+  other: "Sonstiges",
+};
+
+/** Notes per system when the handbook shows only the recent ones. */
+export const HANDBOOK_RECENT_NOTES = 10;
+
+/**
+ * Systems and spare parts as one handbook PDF. The detail is read through the
+ * house module's own functions as the reader, so the book holds what the
+ * reader may see; linked meters and documents stay out (the export does not
+ * carry the reader's permissions for those modules).
+ */
+export async function exportHomeMembers(ctx: ExportContext, partIds: number[]): Promise<TypeExport> {
+  const out: TypeExport = { files: [], skipped: [], index: [] };
+  const notes = ctx.options.home.notes;
+  const keys = await loadHomeObjectKeys(ctx.ids);
+  const systems: HandbookSystem[] = [];
+  const doneSystems: number[] = [];
+  for (const id of ctx.ids) {
+    let detail;
+    try {
+      detail = await getSystemDetail(ctx.userId, id);
+    } catch {
+      out.skipped.push({ entity_type: "home_system", entity_id: id, reason: "not_visible" });
+      continue;
+    }
+    const image = (m: HomeMedia): HandbookImage => ({ id: m.id, path: pathOf(keys.get(m.id)), width: m.width, height: m.height, caption: m.caption });
+    const shownNotes = notes === "none" ? [] : notes === "all" ? detail.notes : detail.notes.slice(0, HANDBOOK_RECENT_NOTES);
+    const facts: Array<[string, string]> = [];
+    if (detail.location) facts.push(["Ort", detail.location]);
+    const make = [detail.manufacturer, detail.model].filter(Boolean).join(" ");
+    if (make) facts.push(["Hersteller und Modell", make]);
+    if (detail.installedOn) facts.push(["Eingebaut", germanDay(detail.installedOn)]);
+    const cover = detail.media.find((m) => m.targetKind === "system");
+    systems.push({
+      name: detail.name,
+      category: HOME_CATEGORY_LABELS[detail.category] ?? detail.category,
+      facts,
+      description: detail.description,
+      cover: cover ? image(cover) : null,
+      guides: detail.guides.map((g) => ({ title: g.title, body: g.body })),
+      images: new Map(detail.media.map((m) => [m.id, image(m)])),
+      items: detail.items.map((i) => ({
+        label: i.label,
+        location: i.location,
+        details: [...i.attributes.map((a) => `${a.key}: ${a.value}`), ...(i.partName ? [`Ersatzteil: ${i.partName}`] : [])].join(", ") || null,
+      })),
+      parts: detail.parts.map((p) => ({ name: p.name, partNumber: p.partNumber, storageLocation: p.storageLocation, stock: p.stock })),
+      notes: shownNotes.map((n) => ({ notedOn: n.notedOn, body: n.body, author: n.authorName })),
+      olderNotes: detail.notes.length - shownNotes.length,
+    });
+    doneSystems.push(id);
+  }
+  const parts: HandbookPart[] = [];
+  const doneParts: number[] = [];
+  for (const id of partIds) {
+    let detail: HomePartDetail;
+    try {
+      detail = await getPartDetail(ctx.userId, id);
+    } catch {
+      out.skipped.push({ entity_type: "home_part", entity_id: id, reason: "not_visible" });
+      continue;
+    }
+    parts.push({
+      name: detail.name,
+      manufacturer: detail.manufacturer,
+      partNumber: detail.partNumber,
+      specification: detail.specification,
+      storageLocation: detail.storageLocation,
+      stock: detail.stock,
+      systems: detail.systems.map((sys) => sys.name),
+    });
+    doneParts.push(id);
+  }
+  if (systems.length === 0 && parts.length === 0) {
+    for (const id of ctx.ids) out.index.push(indexFor(ctx, "home_system", id, null));
+    for (const id of partIds) out.index.push(indexFor(ctx, "home_part", id, null));
+    return out;
+  }
+  const label = "Handbuch";
+  const bytes = await renderHandbookPdf({
+    title: ctx.collectionName,
+    generatedOn: new Date().toISOString().slice(0, 10),
+    systems,
+    parts,
+  });
+  const base = ctx.folder ? label : `${ctx.collectionName} - ${label}`;
+  const name = joinPath(ctx.folder, `${safeFileName(base, label)}.pdf`);
+  out.files.push({ name, mime: "application/pdf", bytes });
+  for (const id of ctx.ids) out.index.push(indexFor(ctx, "home_system", id, doneSystems.includes(id) ? name : null));
+  for (const id of partIds) out.index.push(indexFor(ctx, "home_part", id, doneParts.includes(id) ? name : null));
+  return out;
+}
+
+function pathOf(objectKey: string | undefined): string | null {
+  if (!objectKey) return null;
+  try {
+    return mediaFilePath(objectKey, "full");
+  } catch {
+    return null;
+  }
+}
+
+/** The stored file of each photo of these systems, by media id. */
+async function loadHomeObjectKeys(systemIds: number[]): Promise<Map<number, string>> {
+  if (systemIds.length === 0) return new Map();
+  const rows = await dbAll<{ id: number; object_key: string }>(
+    db.select({ id: homeMedia.id, object_key: homeMedia.object_key }).from(homeMedia).where(inArray(homeMedia.system_id, systemIds)),
+  );
+  return new Map(rows.map((r) => [Number(r.id), r.object_key]));
+}
+
+export const EXPORTERS: Record<Exclude<CollectionEntityType, "meter" | "meter_reading" | "home_system" | "home_part">, Exporter> = {
   document: exportDocuments,
   photo: exportPhotos,
   album: exportAlbums,

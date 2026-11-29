@@ -25,6 +25,7 @@
  * in systems.service.ts.
  */
 
+import { parseCollectionId } from "../collections/scope";
 import { api, APIError, type Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { requirePermission } from "../user/auth-handler";
@@ -91,6 +92,8 @@ interface ListSystemsRequest {
   q?: Query<string>;
   category?: Query<string>;
   archived?: Query<boolean>;
+  /** Only the systems of this collection. */
+  collection?: Query<number>;
 }
 
 export const listHomeSystems = api(
@@ -102,6 +105,7 @@ export const listHomeSystems = api(
         q: req.q,
         category: req.category || undefined,
         archived: req.archived ?? false,
+        collectionId: parseCollectionId(req.collection),
       }),
     };
   },

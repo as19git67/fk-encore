@@ -316,6 +316,8 @@ export type CollectionEntityType =
   | 'security'
   | 'meter'
   | 'meter_reading'
+  | 'home_system'
+  | 'home_part'
 
 export interface MemberRef {
   entity_type: CollectionEntityType
@@ -451,6 +453,8 @@ export const ENTITY_LABELS: Record<CollectionEntityType, { singular: string; plu
   security: { singular: 'Wertpapier', plural: 'Wertpapiere', icon: 'pi pi-chart-line' },
   meter: { singular: 'Zähler', plural: 'Zähler', icon: 'pi pi-gauge' },
   meter_reading: { singular: 'Zählerstand', plural: 'Zählerstände', icon: 'pi pi-pencil' },
+  home_system: { singular: 'Anlage', plural: 'Anlagen', icon: 'pi pi-wrench' },
+  home_part: { singular: 'Ersatzteil', plural: 'Ersatzteile', icon: 'pi pi-box' },
 }
 
 /** "3 Fotos, 1 Buchung" — the parts in a fixed order, empty types left out. */
@@ -592,11 +596,13 @@ export interface ExportOptions {
   album: PhotoExportOptions
   security: { format: TableFormat }
   meter: { format: TableFormat; from: string | null; to: string | null }
+  /** Systems and spare parts: one handbook PDF; notes per system. */
+  home: { notes: 'recent' | 'all' | 'none' }
   always_zip: boolean
 }
 
-/** Meters and single readings are exported together. */
-export type ExportGroup = Exclude<CollectionEntityType, 'meter_reading'>
+/** Meters and single readings are exported together, systems and parts as one handbook. */
+export type ExportGroup = Exclude<CollectionEntityType, 'meter_reading' | 'home_system' | 'home_part'> | 'home'
 
 export interface ExportProfile {
   id: number

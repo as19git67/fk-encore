@@ -22,6 +22,8 @@ import {
   financeAccount,
   financeDepotSecurity,
   financeTransaction,
+  homeParts,
+  homeSystems,
   meterDevices,
   meterReadings,
   meters,
@@ -32,6 +34,8 @@ import { accessiblePhotoCondition } from "../photo/photo-file-access";
 import { readableFinanceAccountIds } from "../finance/account-acl";
 import { visibleMetersWhere } from "../meter/meter.service";
 import { loadUserGroupIds, visibleDocumentsWhere } from "../documents/visibility";
+import { visibleSystemsWhere } from "../home/systems.service";
+import { visiblePartsWhere } from "../home/parts.service";
 
 export const COLLECTION_ENTITY_TYPES: readonly CollectionEntityType[] = [
   "document",
@@ -41,6 +45,8 @@ export const COLLECTION_ENTITY_TYPES: readonly CollectionEntityType[] = [
   "security",
   "meter",
   "meter_reading",
+  "home_system",
+  "home_part",
 ];
 
 export function isCollectionEntityType(value: unknown): value is CollectionEntityType {
@@ -76,6 +82,8 @@ const REQUIRED_PERMISSIONS: Record<CollectionEntityType, string[]> = {
   security: ["finance.view"],
   meter: ["meters.view"],
   meter_reading: ["meters.view"],
+  home_system: ["module.home", "home.view"],
+  home_part: ["module.home", "home.view"],
 };
 
 export function mayUseType(caller: Caller, type: CollectionEntityType): boolean {
@@ -338,6 +346,51 @@ const resolveMeterReadings: Resolver = async (caller, ids) => {
   );
 };
 
+const resolveHomeSystems: Resolver = async (caller, ids) => {
+  const groupIds = await loadUserGroupIds(caller.userId);
+  const rows = await dbAll<{ id: number; name: string; location: string | null; manufacturer: string | null; model: string | null; installed_on: string | null }>(
+    db
+      .select({
+        id: homeSystems.id,
+        name: homeSystems.name,
+        location: homeSystems.location,
+        manufacturer: homeSystems.manufacturer,
+        model: homeSystems.model,
+        installed_on: homeSystems.installed_on,
+      })
+      .from(homeSystems)
+      .where(and(inArray(homeSystems.id, ids), visibleSystemsWhere(caller.userId, groupIds))),
+  );
+  return new Map(
+    rows.map((r) => {
+      const make = [r.manufacturer, r.model].filter((v) => v?.trim()).join(" ");
+      return [r.id, display({ title: r.name, subtitle: nonEmpty([r.location, make].filter((v) => v?.trim()).join(" · ")), date: r.installed_on })];
+    }),
+  );
+};
+
+const resolveHomeParts: Resolver = async (caller, ids) => {
+  const groupIds = await loadUserGroupIds(caller.userId);
+  const rows = await dbAll<{ id: number; name: string; part_number: string | null; storage_location: string | null; stock: number | null }>(
+    db
+      .select({
+        id: homeParts.id,
+        name: homeParts.name,
+        part_number: homeParts.part_number,
+        storage_location: homeParts.storage_location,
+        stock: homeParts.stock,
+      })
+      .from(homeParts)
+      .where(and(inArray(homeParts.id, ids), visiblePartsWhere(caller.userId, groupIds))),
+  );
+  return new Map(
+    rows.map((r) => {
+      const parts = [r.part_number, r.storage_location, r.stock === null ? null : `Bestand ${r.stock}`];
+      return [r.id, display({ title: r.name, subtitle: nonEmpty(parts.filter((v) => v?.trim()).join(" · ")) })];
+    }),
+  );
+};
+
 const RESOLVERS: Record<CollectionEntityType, Resolver> = {
   document: resolveDocuments,
   photo: resolvePhotos,
@@ -346,6 +399,8 @@ const RESOLVERS: Record<CollectionEntityType, Resolver> = {
   security: resolveSecurities,
   meter: resolveMeters,
   meter_reading: resolveMeterReadings,
+  home_system: resolveHomeSystems,
+  home_part: resolveHomeParts,
 };
 
 /**

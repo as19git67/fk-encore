@@ -219,6 +219,8 @@ const KIND_LABELS: Record<string, string> = {
   security: "Wertpapiere",
   meter: "Zähler",
   meter_reading: "Zählerstände",
+  home_system: "Anlagen",
+  home_part: "Ersatzteile",
   document_partial: "Dokumente mit Schwärzungen oder ausgelassenen Seiten",
   hidden_photo: "Fotos, die nicht geteilt werden",
 };

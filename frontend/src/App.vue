@@ -225,7 +225,8 @@ const mayUseCollections = computed(
     (auth.hasPermission('module.documents') && auth.hasPermission('documents.view')) ||
     (auth.hasPermission('module.photos') && auth.hasPermission('photos.view')) ||
     auth.hasPermission('finance.view') ||
-    auth.hasPermission('meters.view'),
+    auth.hasPermission('meters.view') ||
+    (auth.hasPermission('module.home') && auth.hasPermission('home.view')),
 )
 
 // Shared popup for submenu groups. The model is rebuilt on each open so a

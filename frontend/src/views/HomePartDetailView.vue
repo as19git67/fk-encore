@@ -17,6 +17,7 @@ import Tag from 'primevue/tag'
 import { useConfirm } from 'primevue/useconfirm'
 import type { MenuItem } from 'primevue/menuitem'
 import PageLayout from '../components/layout/PageLayout.vue'
+import FileButton from '../components/collections/FileButton.vue'
 import ErrorBanner from '../components/layout/ErrorBanner.vue'
 import PageSkeleton from '../components/layout/PageSkeleton.vue'
 import HomePartDialog from '../components/home/HomePartDialog.vue'
@@ -155,6 +156,7 @@ function confirmDelete() {
     </template>
 
     <template #actions>
+      <FileButton v-if="part" :members="[{ entity_type: 'home_part', entity_id: part.id }]" :title="part.name" />
       <Button v-if="part && canWrite" label="Bearbeiten" icon="pi pi-pencil" severity="secondary" size="small" @click="editOpen = true" />
     </template>
 
