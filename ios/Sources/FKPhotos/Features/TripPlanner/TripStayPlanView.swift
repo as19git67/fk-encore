@@ -67,6 +67,11 @@ struct TripStayPlanView: View {
     @State private var expandedPast: Set<Int> = []
     /// The done stop whose check mark was tapped: "Nicht besucht"?
     @State private var unchecking: TripStop?
+    /// Cards ticked by hand whose tick is on its way: they show the
+    /// green check at once and move to the visited ones a moment later.
+    @State private var ticking: Set<Int> = []
+    /// Bumped on every tick by hand, for the tap to be felt.
+    @State private var tickFeedback = 0
     /// Missed stops already answered ("Lassen"), by row id, so the
     /// question comes once (stage 5).
     @AppStorage("trip.stayPlan.missedAnswered") private var missedAnswered = ""
@@ -1450,17 +1455,22 @@ struct TripStayPlanView: View {
             EmptyView()
         case .open(_, let canCheck):
             if canCheck {
+                let isTicking = ticking.contains(stop.rowId)
                 Button {
-                    Task { await viewModel.mark(stop, as: .done) }
+                    tick(stop)
                 } label: {
-                    Image(systemName: "circle")
+                    Image(systemName: isTicking ? "checkmark.circle.fill" : "circle")
                         .font(.title2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(isTicking ? Color.green : Color.secondary)
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.bounce, value: isTicking)
                         .frame(width: 32, height: 56)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(stop.displayName) abhaken")
+                .sensoryFeedback(.success, trigger: tickFeedback)
+                .accessibilityLabel(isTicking ? "\(stop.displayName) abgehakt"
+                                              : "\(stop.displayName) abhaken")
             }
         case .settled:
             Button {
@@ -1475,6 +1485,19 @@ struct TripStayPlanView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(stop.stopStatus == .done ? "Besucht, antippen für „Nicht besucht“"
                                                          : "Übersprungen, antippen für „Doch wieder offen“")
+        }
+    }
+
+    /// Ticks a card off by hand: green at once, felt in the hand, and
+    /// only after a moment up to the visited ones (Anton, 29.11.: the
+    /// tap was not seen to land while the request was on its way).
+    private func tick(_ stop: TripStop) {
+        guard !ticking.contains(stop.rowId) else { return }
+        ticking.insert(stop.rowId)
+        tickFeedback += 1
+        Task {
+            await viewModel.mark(stop, as: .done, settleAfter: .milliseconds(700))
+            ticking.remove(stop.rowId)
         }
     }
 
