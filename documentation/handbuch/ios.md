@@ -369,6 +369,11 @@ Karten / Google Maps), Spot hinzufügen, Ort bearbeiten, Gefunden / Fund
   der Spot-Auswahl ebenso) trägt dazu „Für andere Reisen merken“ und „Aus
   den Ideen entfernen“. Priorität, Dauer und „Feste Zeit“ (legt sie auf
   den Tag und hält die Uhrzeit) stehen in den Details unter „Planung“.
+- **Beschreibung kopieren.** In den Details eines Spots lässt sich die
+  Beschreibung (und der kurze Satz darüber) wie in Safari markieren:
+  lange drücken, Auswahl aufziehen, „Kopieren“. Das „⋯“ jedes Spots (Karte
+  am Tag, offene Spots, Spot-Auswahl) trägt „Beschreibung kopieren“ für
+  den ganzen Text; ohne Beschreibung steht es ausgegraut da.
 - **Regen.** Regnet es laut Vorhersage an einem Tag mit Spots draußen,
   steht oben am Tag in der Planung des Aufenthalts ein Hinweis. „Mit Fr
   tauschen“ zeigt erst ein Blatt, welcher Tag was bekommt und was mit

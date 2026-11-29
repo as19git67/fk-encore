@@ -566,6 +566,7 @@ struct TripPlanDayView: View {
                                           systemImage: "mappin.circle", closes: false, group: .navigate) {
             TripMapsOpen.pin(stop.coordinate, name: stop.name, using: TripMapsPreference.load())
         })
+        actions.append(TripSpotCopy.action(description: stop.description, summary: stop.summary))
 
         // Not for a stop that is done (§5), not for one a fixed time
         // holds at its hour (the way is to take the time off), not on a

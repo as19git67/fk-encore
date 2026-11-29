@@ -289,6 +289,7 @@ struct TripSpotDetailView<Actions: View>: View {
                         Text(summary)
                             .font(.callout)
                             .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
                         if let description = spot.description {
                             Text(description.shortSourceLabel)
                                 .font(.caption)

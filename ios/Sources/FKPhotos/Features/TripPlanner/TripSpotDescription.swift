@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// What a place is, with where that was read (candidate ranking,
 /// stage 4): a Wikivoyage line, the lead of the Wikipedia article, or a
@@ -40,8 +41,11 @@ struct TripSpotDescriptionSection: View {
 
     var body: some View {
         Section {
+            // Long press selects a word with handles, as in Safari and
+            // Notes; the menu then copies the selection.
             Text(description.text)
                 .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
         } header: {
             Text("Beschreibung")
         } footer: {
@@ -50,6 +54,30 @@ struct TripSpotDescriptionSection: View {
             } else {
                 Text(description.sourceLabel)
             }
+        }
+    }
+}
+
+/// "Beschreibung kopieren" in a spot's "⋯": the whole text at once, for
+/// where selecting it by hand is fiddly. The same entry on every kind of
+/// spot (CLAUDE.md, "Aktionen an Spots in der iOS-App").
+enum TripSpotCopy {
+    /// The description, else the short sentence; nil where there is
+    /// neither.
+    static func text(description: TripSpotDescription?, summary: String?) -> String? {
+        let text = description?.text ?? summary
+        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return text
+    }
+
+    /// The menu entry; dimmed where the spot has nothing to copy, so the
+    /// menu stays the same in every state.
+    static func action(description: TripSpotDescription?, summary: String?) -> TripPinSheetAction {
+        let text = text(description: description, summary: summary)
+        return TripPinSheetAction(id: "copyDescription", title: "Beschreibung kopieren",
+                                  systemImage: "doc.on.doc", closes: false, group: .share,
+                                  disabled: text == nil) {
+            if let text { UIPasteboard.general.string = text }
         }
     }
 }

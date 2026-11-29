@@ -77,6 +77,8 @@ enum TripSpotActionGroup: Int, CaseIterable, Comparable {
     case status
     /// Getting there, seeing it on a map.
     case navigate
+    /// Taking something of it elsewhere: its description to the clipboard.
+    case share
     /// What I want of it: will ich, egal, lieber nicht, Herzenswunsch (§6.1).
     case vote
     /// Where it sits in the trip: another block, pinned, the pool.
