@@ -623,13 +623,34 @@ final class TripPlannerViewModel {
     /// A single write, not a replan: swiping a spot done is not a
     /// request to rearrange the afternoon. What it does do is set what a
     /// later redistribution reads as past.
-    func mark(_ stop: TripStop, as status: TripStopStatus) async {
-        guard let plan else { return }
+    ///
+    /// `settleAfter` holds the new plan back for at least that long and
+    /// then lets it in animated: the card ticked by hand shows its green
+    /// check first and only then moves up to the visited ones, so the
+    /// tap is seen to land before the list changes under the finger.
+    /// The request runs right away; only the move waits. Returns whether
+    /// the tick was taken (sent or queued), so the card can drop its
+    /// green check again when it was not.
+    @discardableResult
+    func mark(_ stop: TripStop, as status: TripStopStatus,
+              settleAfter hold: Duration = .zero) async -> Bool {
+        guard let plan else { return false }
+        let clock = ContinuousClock()
+        let started = clock.now
+        func settle(_ change: () -> Void) async {
+            let left = hold - (clock.now - started)
+            if left > .zero { try? await Task.sleep(for: left) }
+            if hold > .zero {
+                withAnimation(.snappy) { change() }
+            } else {
+                change()
+            }
+        }
         // Ticking off works in a tunnel too (offline review, F2): the
         // tick waits on the phone and is shown at once.
         if isOffline {
-            queue(.status(planId: plan.id, stopId: stop.rowId, status: status))
-            return
+            await settle { queue(.status(planId: plan.id, stopId: stop.rowId, status: status)) }
+            return true
         }
         struct Body: Encodable {
             let stopId: Int
@@ -640,11 +661,14 @@ final class TripPlannerViewModel {
                 "/trip-planner/plans/\(plan.id)/stops/status",
                 body: Body(stopId: stop.rowId, status: status.rawValue),
             )
-            apply(response)
+            await settle { apply(response) }
+            return true
         } catch let error where TripOfflineReach.meansUnreachable(error) {
-            queue(.status(planId: plan.id, stopId: stop.rowId, status: status))
+            await settle { queue(.status(planId: plan.id, stopId: stop.rowId, status: status)) }
+            return true
         } catch {
             errorMessage = TripErrorText.describe(error)
+            return false
         }
     }
 

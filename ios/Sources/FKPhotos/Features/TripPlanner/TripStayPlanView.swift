@@ -65,8 +65,14 @@ struct TripStayPlanView: View {
     @State private var removingExcursion: TripExcursionPick?
     /// Days that are over, opened from their one line (stage 5).
     @State private var expandedPast: Set<Int> = []
-    /// The done stop whose check mark was tapped: "Nicht besucht"?
-    @State private var unchecking: TripStop?
+    /// Cards ticked by hand whose tick is on its way: they show the
+    /// green check at once and move to the visited ones a moment later.
+    @State private var ticking: Set<Int> = []
+    /// Of those, the ticks not sent yet, which a second tap or
+    /// "Rückgängig" still takes back (Anton, 29.11.).
+    @State private var undoableTicks: [Int: Task<Void, Never>] = [:]
+    /// Bumped on every tick by hand, for the tap to be felt.
+    @State private var tickFeedback = 0
     /// Missed stops already answered ("Lassen"), by row id, so the
     /// question comes once (stage 5).
     @AppStorage("trip.stayPlan.missedAnswered") private var missedAnswered = ""
@@ -226,16 +232,6 @@ struct TripStayPlanView: View {
         .sheet(item: $wayRequest) { request in
             TripWaySheet(viewModel: viewModel, request: request,
                          stayMode: viewModel.leg?.transportMode ?? .foot)
-        }
-        .confirmationDialog(unchecking?.displayName ?? "", isPresented: Binding(
-            get: { unchecking != nil },
-            set: { if !$0 { unchecking = nil } },
-        ), titleVisibility: .visible) {
-            if let stop = unchecking {
-                Button(stop.stopStatus == .done ? "Nicht besucht" : "Doch wieder offen") {
-                    Task { await viewModel.mark(stop, as: .planned) }
-                }
-            }
         }
         .plannerErrorBanner(viewModel.errorMessage, retry: { await viewModel.load() },
                             dismiss: { viewModel.errorMessage = nil })
@@ -1404,6 +1400,18 @@ struct TripStayPlanView: View {
                     .controlSize(.small)
                 }
             }
+            if undoableTicks[stop.rowId] != nil {
+                HStack(spacing: 8) {
+                    Label("Abgehakt", systemImage: "checkmark")
+                        .foregroundStyle(.green)
+                    Spacer()
+                    Button("Rückgängig") { untick(stop) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                .font(.caption.weight(.semibold))
+                .transition(.opacity)
+            }
             if viewModel.queuedStopIds.contains(stop.rowId) {
                 Label("Wird gesendet, sobald wieder Netz da ist", systemImage: "clock.arrow.circlepath")
                     .font(.caption)
@@ -1450,21 +1458,35 @@ struct TripStayPlanView: View {
             EmptyView()
         case .open(_, let canCheck):
             if canCheck {
+                let isTicking = ticking.contains(stop.rowId)
                 Button {
-                    Task { await viewModel.mark(stop, as: .done) }
+                    if undoableTicks[stop.rowId] != nil { untick(stop) } else { tick(stop) }
                 } label: {
-                    Image(systemName: "circle")
+                    Image(systemName: isTicking ? "checkmark.circle.fill" : "circle")
                         .font(.title2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(isTicking ? Color.green : Color.secondary)
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.bounce, value: isTicking)
                         .frame(width: 32, height: 56)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(stop.displayName) abhaken")
+                .sensoryFeedback(.success, trigger: tickFeedback)
+                .accessibilityLabel(isTicking ? "\(stop.displayName) abgehakt, antippen für „Rückgängig“"
+                                              : "\(stop.displayName) abhaken")
             }
         case .settled:
-            Button {
-                unchecking = stop
+            // A menu on the check itself, so the question opens at the
+            // card that was tapped. A confirmation dialog on the screen
+            // opened as a popover at the top of it, far from the card
+            // (Anton, 29.11.).
+            Menu {
+                Section(stop.displayName) {
+                    Button(stop.stopStatus == .done ? "Nicht besucht" : "Doch wieder offen",
+                           systemImage: "arrow.uturn.backward") {
+                        Task { await viewModel.mark(stop, as: .planned) }
+                    }
+                }
             } label: {
                 Image(systemName: stop.stopStatus == .done ? "checkmark.circle.fill" : "xmark.circle")
                     .font(.title2)
@@ -1476,6 +1498,37 @@ struct TripStayPlanView: View {
             .accessibilityLabel(stop.stopStatus == .done ? "Besucht, antippen für „Nicht besucht“"
                                                          : "Übersprungen, antippen für „Doch wieder offen“")
         }
+    }
+
+    /// How long a tick by hand waits before it is sent, while the card
+    /// stays where it is with "Rückgängig".
+    private static let undoWindow: Duration = .seconds(4)
+
+    /// Ticks a card off by hand: green at once, felt in the hand, and
+    /// only after a moment up to the visited ones (Anton, 29.11.: the
+    /// tap was not seen to land while the request was on its way, and
+    /// a slip of the finger should be easy to take back). The tick is
+    /// sent once the window is over, so taking it back writes nothing.
+    /// The task is not tied to the screen: leaving it does not lose
+    /// the tick.
+    private func tick(_ stop: TripStop) {
+        guard !ticking.contains(stop.rowId) else { return }
+        withAnimation(.snappy) { _ = ticking.insert(stop.rowId) }
+        tickFeedback += 1
+        undoableTicks[stop.rowId] = Task {
+            try? await Task.sleep(for: Self.undoWindow)
+            guard !Task.isCancelled else { return }
+            withAnimation(.snappy) { _ = undoableTicks.removeValue(forKey: stop.rowId) }
+            await viewModel.mark(stop, as: .done, settleAfter: .milliseconds(300))
+            ticking.remove(stop.rowId)
+        }
+    }
+
+    /// Takes a tick back while it has not been sent.
+    private func untick(_ stop: TripStop) {
+        guard let pending = undoableTicks.removeValue(forKey: stop.rowId) else { return }
+        pending.cancel()
+        withAnimation(.snappy) { _ = ticking.remove(stop.rowId) }
     }
 
     /// "10:42 · 18° · 4 Fotos" on a visited card.
