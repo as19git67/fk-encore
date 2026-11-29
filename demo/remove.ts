@@ -10,6 +10,7 @@ import { and, eq, inArray, notExists, sql } from "drizzle-orm";
 import db from "../db/database";
 import { albums, demoFile, demoItem, demoRun, financeAccount, financeTag, financeTagTransaction, userAssessmentSettings, users, userSubjectPersons } from "../db/schema";
 import { removeEnergy } from "./energy-writer";
+import { removeHome } from "./home-writer";
 import { purgeDocument } from "../documents/purge";
 import { removePhotos } from "./photo-writer";
 import { registered } from "./registry";
@@ -25,6 +26,9 @@ export async function removeRun(runId: number): Promise<void> {
 
   // Documents next: a receipt can point at a booking, and each has a file on disk.
   for (const id of await registered(runId, "documents")) await purgeDocument(id);
+
+  // The house: guides, items, notes and part links go with their system.
+  await removeHome({ systems: await registered(runId, "home_systems"), parts: await registered(runId, "home_parts") });
 
   // The PV business, the meters with their readings and the tariffs: a reading can point at a booking.
   await removeEnergy({

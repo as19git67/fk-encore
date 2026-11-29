@@ -16,6 +16,8 @@ import { planDocuments } from "./documents";
 import { planDepot } from "./depot";
 import { planEnergy } from "./energy";
 import { writeEnergy } from "./energy-writer";
+import { planHome } from "./home";
+import { writeHome } from "./home-writer";
 import { createDemoDepot, loadDemoCloses } from "./depot-writer";
 import { planHousehold, type DemoSize } from "./household";
 import { defaultPhotoDeps, faceDetectorProblem, openverseProblem, type PhotoDeps } from "./photo-sources";
@@ -42,9 +44,10 @@ export interface StartOptions {
   photoDeps?: PhotoDeps;
   /**
    * Parts left out (demo/bench.ts): `depot: false` asks no quote provider,
-   * `photos: false` writes no photos and albums. Both default to true.
+   * `photos: false` writes no photos and albums, `home: false` no house
+   * systems. All default to true.
    */
-  parts?: { depot?: boolean; photos?: boolean };
+  parts?: { depot?: boolean; photos?: boolean; home?: boolean };
   /** The spouse's address when the household is laid next to the demo. */
   spouseEmail?: string;
   /** Numbers the accounts (`planHousehold`); 1, the demo's, by default. */
@@ -135,6 +138,15 @@ export async function executeRun(runId: number, opts: StartOptions = {}): Promis
       cancelled: () => cancelRequested(runId),
     });
 
+    // The house: systems with guides and notes, spare parts, the water hardness.
+    const withHome = opts.parts?.home !== false;
+    const homePlan = withHome ? planHome(run.seed, run.size, plan) : { systems: [], parts: [], levels: [] };
+    await setProgress(runId, "home", 0, homePlan.systems.length);
+    const house = await writeHome(runId, run.owner_user_id, homePlan, {
+      progress: (done, total) => setProgress(runId, "home", done, total),
+      cancelled: () => cancelRequested(runId),
+    });
+
     let depotId: number | null = null;
     if (depot && depot.bookings.length) {
       depotId = await createDemoDepot(runId, run.owner_user_id, [...depot.holdings.keys()]);
@@ -205,6 +217,9 @@ export async function executeRun(runId: number, opts: StartOptions = {}): Promis
           meters: metered.meters,
           meter_readings: metered.readings,
           businesses: 1,
+          home_systems: house.systems,
+          home_parts: house.parts,
+          home_notes: house.notes,
         },
         // Not a failure: the run is done, these parts were left out or replaced for the reasons given.
         error: notes.length ? notes.join(" · ") : null,
