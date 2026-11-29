@@ -14,6 +14,7 @@ import { writeTool, type WriteToolDefinition } from "../proposals";
 import type { JsonSchema, RefType, ToolContext } from "../types";
 import { createPhotoCollage } from "./collage";
 import { createPhotoBookTool } from "./photo-book";
+import { HOME_WRITE_DEFINITIONS } from "./home";
 import { HIDDEN_PARAM, PERSON_FILTER_PARAMS_BARE, hiddenOf, personFilterOf } from "./photos";
 import { renderLetter } from "./letters";
 import { appendToTextDocument, createTextDocument, rewriteTextDocument } from "./text-documents";
@@ -780,6 +781,7 @@ export const WRITE_TOOL_DEFINITIONS: WriteToolDefinition[] = [
   createTextDocument,
   appendToTextDocument,
   rewriteTextDocument,
+  ...HOME_WRITE_DEFINITIONS,
 ];
 
 export const WRITE_TOOLS = WRITE_TOOL_DEFINITIONS.map(writeTool);

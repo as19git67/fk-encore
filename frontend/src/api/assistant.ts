@@ -14,7 +14,7 @@ import { API_BASE_URL, ApiError, apiFetch, ensureFreshToken } from './client'
 export type BlockKind =
   | 'accounts' | 'transactions' | 'analysis' | 'debits' | 'categories'
   | 'documents' | 'document' | 'photos' | 'recaps' | 'albums'
-  | 'meters' | 'readings' | 'consumption' | 'trip_plans'
+  | 'meters' | 'readings' | 'consumption' | 'trip_plans' | 'home_systems' | 'home_parts'
   | 'positions' | 'depot_transactions' | 'quotes' | 'news' | 'comments' | 'activity' | 'businesses' | 'business_assets' | 'euer' | 'performance' | 'table' | 'proposal'
 
 /**

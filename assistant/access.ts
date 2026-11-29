@@ -27,6 +27,7 @@ export const ACCESS_AREAS: AccessArea[] = [
   { label: "Dokumente (documents, tax documents, letters)", permissions: ["module.documents", "documents.view"] },
   { label: "Fotos (photos, albums, people, trip plans)", permissions: ["module.photos", "photos.view"] },
   { label: "Zähler (utility meters, readings, consumption)", permissions: ["module.meters", "meters.view"] },
+  { label: "Haus (systems of the house, their guides, spare parts and notes)", permissions: ["module.home", "home.view"] },
 ];
 
 export interface UserAccess {

@@ -53,6 +53,8 @@ export const BLOCK_TITLES: Record<string, string> = {
   meters: "Zähler",
   readings: "Zählerstände",
   consumption: "Verbrauch",
+  home_systems: "Anlagen",
+  home_parts: "Ersatzteile",
   trip_plans: "Reisepläne",
   positions: "Wertpapiere",
   depot_transactions: "Depotumsätze",
@@ -214,6 +216,9 @@ export function displayOf(kind: string, r: Row, columns: string[] = genericColum
         subtitle: has(r.last_value) ? `${str(r.last_value)} ${str(r.unit)} am ${formatDate(r.last_read)}` : "Noch kein Stand",
         route: route(r),
       };
+    case "home_systems":
+    case "home_parts":
+      return { title: str(r.name), subtitle: str(r.subtitle) || undefined, route: route(r) };
     case "businesses":
       return {
         title: str(r.name),

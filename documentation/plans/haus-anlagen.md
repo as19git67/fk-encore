@@ -413,6 +413,20 @@ clients come after the in-app assistant can already take dictation.
    printable handbook), the user manual chapter
    `documentation/handbuch/haus.md`, synthetic demo data for the demo
    household.
+   *Implemented (assistant part):* area `home` in `assistant/areas/home.ts`
+   with the read tools `list_home_systems`, `home_system_detail` (guides as
+   text without images, cut at 3,000 characters each and 9,000 per system;
+   items, parts, the ten newest notes, meters and documents only when the
+   system detail carries them) and `find_home_part` (`empty` = none left),
+   and the proposals `add_home_note`, `adjust_part_stock` (refused for an
+   uncounted part or more than is in stock) and `record_meter_reading`
+   (home area meters, borrowed by `home`; says when a level lands outside
+   its target) in `assistant/tools/home.ts`. Block kinds `home_systems`
+   and `home_parts`. The keyword `haus` matches only the whole word, so a
+   company named "…Haustechnik" stays with finance and documents. The full
+   catalog is now about 12,600 tokens; the schema budget rose to 13,500.
+   Benchmark cases `home-*`. Collections, the handbook PDF, the manual
+   chapter and the demo data follow.
 6. **MCP endpoint with access tokens.** Service `mcp/` with the
    Streamable HTTP endpoint, personal access tokens with scopes, the first
    tool set above on the shared tool definitions, `source = 'mcp'` on

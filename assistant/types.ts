@@ -40,6 +40,8 @@ export type BlockKind =
   | "meters"
   | "readings"
   | "consumption"
+  | "home_systems"
+  | "home_parts"
   | "trip_plans"
   | "positions"
   | "depot_transactions"
