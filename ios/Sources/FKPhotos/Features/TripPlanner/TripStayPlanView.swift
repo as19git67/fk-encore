@@ -721,7 +721,7 @@ struct TripStayPlanView: View {
         var out: [TripPinSheetAction] = days.map { day in
             TripPinSheetAction(id: "day-\(day.dayIndex)", title: TripStayPlan.dayTitle(day, leg: leg),
                                systemImage: "calendar", submenu: .days) {
-                guard let block = TripSpotPicker.spotsBlock(of: day) else { return }
+                guard let block = TripSpotPicker.spotsBlock(of: day, leg: leg) else { return }
                 _ = await viewModel.place(candidate, inBlock: block.id, onDay: day.dayIndex)
             }
         }
@@ -795,7 +795,7 @@ struct TripStayPlanView: View {
             ) { draft in
                 if let day = draft.dayIndex,
                    let target = leg.days.first(where: { $0.dayIndex == day }),
-                   let block = TripSpotPicker.spotsBlock(of: target) {
+                   let block = TripSpotPicker.spotsBlock(of: target, leg: leg) {
                     guard await viewModel.place(osmRef: candidate.osmRef, inBlock: block.id, onDay: day) else { return }
                 }
                 await viewModel.addFixpoint(draft, legIndex: viewModel.legIndex)

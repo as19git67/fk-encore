@@ -784,7 +784,7 @@ struct TripSpotPickerView: View {
 
     private func onlineFood(_ leg: TripLeg) -> some View {
         let day = TripSpotPicker.foodDay(leg.days)
-        let block = day.flatMap(TripSpotPicker.spotsBlock(of:))
+        let block = day.flatMap { TripSpotPicker.spotsBlock(of: $0, leg: leg) }
         return TripFoodListView(
             position: leg.anchor,
             target: day.flatMap { day in
@@ -927,7 +927,7 @@ struct TripSpotPickerView: View {
     private func appoint(_ candidate: TripCandidate, _ draft: TripFixpointSheet.Draft) async {
         if let day = draft.dayIndex,
            let target = viewModel.leg?.days.first(where: { $0.dayIndex == day }),
-           let block = TripSpotPicker.spotsBlock(of: target) {
+           let block = TripSpotPicker.spotsBlock(of: target, leg: viewModel.leg) {
             guard await viewModel.place(osmRef: candidate.osmRef, inBlock: block.id, onDay: day) else { return }
             done[candidate.osmRef] = "auf Tag \(day + 1)"
         }
@@ -961,7 +961,7 @@ struct TripSpotPickerView: View {
             return
         }
         guard let target = viewModel.leg?.days.first(where: { $0.dayIndex == day }),
-              let block = TripSpotPicker.block(of: target, focus: focus)
+              let block = TripSpotPicker.block(of: target, focus: focus, leg: viewModel.leg)
         else { return }
         if await viewModel.place(osmRef: ref, inBlock: block.id, onDay: day) {
             done[item.id] = "auf Tag \(day + 1)"

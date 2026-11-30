@@ -260,19 +260,36 @@ enum TripSpotPicker {
     /// The block a place goes into on a day of the stay.
     /// The block a spot goes to on a day: the day at the quarters, not
     /// an excursion's window (Mock 16), unless nothing else is left.
-    static func spotsBlock(of day: TripDay) -> TripBlock? {
-        day.blocks.first { $0.kind == "spots" && day.excursion(ofBlock: $0.id) == nil }
-            ?? day.blocks.first { $0.kind == "spots" } ?? day.blocks.first
+    /// On the running day that is the piece at the quarters still ahead:
+    /// a spot added on an excursion is for after it, not for the morning
+    /// already gone (Anton, 30.11.).
+    static func spotsBlock(of day: TripDay, leg: TripLeg?, now: Date = Date()) -> TripBlock? {
+        guard let leg, TripOnTheRoad.phase(of: day.dayIndex, in: leg, today: TripCalendar.isoDay(now)) == .running
+        else { return spotsBlock(of: day) }
+        return spotsBlock(of: day, nowMinutes: TripDayTimeline.minutesOfDay(now))
+    }
+
+    /// `nowMinutes` set: the first piece at the quarters that has not
+    /// ended yet, else the last one.
+    static func spotsBlock(of day: TripDay, nowMinutes: Int? = nil) -> TripBlock? {
+        let home = day.blocks.filter { $0.kind == "spots" && day.excursion(ofBlock: $0.id) == nil }
+        if let nowMinutes, !home.isEmpty {
+            return home.first { block in
+                guard let start = block.startMinutes else { return true }
+                return start + block.budgetMinutes + (block.carriedInMinutes ?? 0) > nowMinutes
+            } ?? home.last
+        }
+        return home.first ?? day.blocks.first { $0.kind == "spots" } ?? day.blocks.first
     }
 
     /// The block for a picker opened on an excursion: its window on its
     /// day, the ordinary block on every other day.
-    static func block(of day: TripDay, focus: TripDayTripFocus?) -> TripBlock? {
+    static func block(of day: TripDay, focus: TripDayTripFocus?, leg: TripLeg?, now: Date = Date()) -> TripBlock? {
         if let focus, focus.dayIndex == day.dayIndex, let id = focus.blockId,
            let block = day.blocks.first(where: { $0.id == id }) {
             return block
         }
-        return spotsBlock(of: day)
+        return spotsBlock(of: day, leg: leg, now: now)
     }
 
     /// Where the search goes from an excursion: around its destination.

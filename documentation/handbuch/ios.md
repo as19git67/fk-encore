@@ -530,6 +530,9 @@ Karten / Google Maps), Spot hinzufügen, Ort bearbeiten, Gefunden / Fund
   vor dem nächsten offenen Spot des Tages. Im Rahmen hängt „Weiteres Ziel
   anhängen“ ein Ziel an, das von dort weiterfährt; dasselbe bietet „⋯“ am
   Tag als „Weiter ab …“ mit dem letzten Ziel des Tages.
+  Was man am laufenden Tag über „Ideen und Suche“ auf den Tag legt, landet
+  im Teil an der Unterkunft, der noch kommt, also nach dem Ausflug statt
+  am schon vergangenen Morgen.
 - „Weg“: zwischen zwei Spots steht eine Wegzeile („9 min zu Fuß ·
   700 m“). Ein Tipp darauf, auf das Etikett eines Wegs auf der Tageskarte,
   auf „Route“ am nächsten Spot oder auf „Route hierher“ in den Details

@@ -233,7 +233,7 @@ struct TripStayRoutesList: View {
         }
         await viewModel.load()
         guard let target = viewModel.leg?.days.first(where: { $0.dayIndex == day }),
-              let block = TripSpotPicker.spotsBlock(of: target)
+              let block = TripSpotPicker.spotsBlock(of: target, leg: viewModel.leg)
         else { return }
         if await viewModel.place(osmRef: route.osmRef, inBlock: block.id, onDay: day) {
             done[route.osmRef] = "auf Tag \(day + 1)"
