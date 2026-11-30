@@ -467,6 +467,16 @@ struct TripStayPlanView: View {
             } label: {
                 Label(day.anchor == nil ? "Ausflug hinzufügen" : "Ausflug ändern", systemImage: "car")
             }
+            // Out on an excursion and wanting to go on from there
+            // (Anton, 30.11.): the day's latest destination is where the
+            // next one starts, not the quarters.
+            if let last = TripExcursionChain.lastDestination(of: day) {
+                Button {
+                    dayAction(.appendExcursion(last), day.dayIndex)
+                } label: {
+                    Label("Weiter ab \(last.displayName)", systemImage: "arrow.turn.down.right")
+                }
+            }
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(.body)

@@ -90,6 +90,10 @@ final class TripStayPlanTests: XCTestCase {
         XCTAssertFalse(TripExcursionChain.canLink(a, b))
         XCTAssertEqual(TripExcursionChain.before(b, in: d)?.id, "a")
         XCTAssertEqual(TripExcursionChain.after(a, in: d)?.id, "b")
+        // "Weiter ab …" in the day's menu goes on from the latest end of a chain.
+        XCTAssertEqual(TripExcursionChain.lastDestination(of: d)?.id, "c")
+        d.excursions = [a, b]
+        XCTAssertEqual(TripExcursionChain.lastDestination(of: d)?.id, "b")
         // The server's suggestion counts only for the pair it names.
         var suggested = c
         suggested.linkSuggestion = TripExcursionLinkSuggestion(from: "b", hopMinutes: 10, viaQuartersMinutes: 57)
