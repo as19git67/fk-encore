@@ -968,8 +968,8 @@ struct TripStayPlanView: View {
                     }
                 } else {
                     // A day with excursions keeps its frames on the road
-                    // too: what was visited in Manarola stays in the
-                    // Manarola frame, ticked, instead of the frame
+                    // too: what was visited in Seestadt stays in the
+                    // Seestadt frame, ticked, instead of the frame
                     // vanishing once its spots are done (Anton, 30.11.).
                     let groups = TripExcursionChain.groups(TripStayPlan.sections(of: day))
                     let numbers = Dictionary(uniqueKeysWithValues: order.open.enumerated().map { ($1.rowId, $0 + 1) })
