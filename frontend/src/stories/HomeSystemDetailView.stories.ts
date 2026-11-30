@@ -45,6 +45,7 @@ const SYSTEM: HomeSystemDetail = {
       sort: 0,
       updatedAt: '2026-11-18T19:20:00Z',
       updatedByName: 'Admin',
+      updatedVia: null,
       revisionCount: 2,
     },
     {
@@ -54,6 +55,7 @@ const SYSTEM: HomeSystemDetail = {
       sort: 1,
       updatedAt: '2026-11-02T08:00:00Z',
       updatedByName: 'Admin',
+      updatedVia: 'Telefon',
       revisionCount: 0,
     },
   ],
@@ -63,8 +65,8 @@ const SYSTEM: HomeSystemDetail = {
     { id: 23, label: 'Gäste-WC', location: 'Handwaschbecken', attributes: [{ key: 'Gewinde', value: 'M18×1 versteckt' }, { key: 'Schlüssel', value: 'Typ C' }], partId: null, partName: null, sort: 2 },
   ],
   notes: [
-    { id: 31, notedOn: '2026-11-15', body: 'Alle entkalkt, Küche neue Dichtung.', authorId: 1, authorName: 'Admin', createdAt: '2026-11-15T18:00:00Z', updatedAt: '2026-11-15T18:00:00Z' },
-    { id: 32, notedOn: '2026-05-03', body: 'Bad oben: Perlator ersetzt.', authorId: 1, authorName: 'Admin', createdAt: '2026-05-03T18:00:00Z', updatedAt: '2026-05-03T18:00:00Z' },
+    { id: 31, notedOn: '2026-11-15', body: 'Alle entkalkt, Küche neue Dichtung.', authorId: 1, authorName: 'Admin', createdVia: 'Telefon', createdAt: '2026-11-15T18:00:00Z', updatedAt: '2026-11-15T18:00:00Z' },
+    { id: 32, notedOn: '2026-05-03', body: 'Bad oben: Perlator ersetzt.', authorId: 1, authorName: 'Admin', createdVia: null, createdAt: '2026-05-03T18:00:00Z', updatedAt: '2026-05-03T18:00:00Z' },
   ],
   media: [
     { id: 41, targetKind: 'system', targetId: 3, caption: 'Schlüsselsatz', width: 2048, height: 1365, createdAt: '2026-11-01T10:00:00Z' },
@@ -120,8 +122,8 @@ const handlers = [
   http.get('/api/home/systems/:id/guides/:guideId/revisions', () =>
     HttpResponse.json({
       revisions: [
-        { id: 2, title: 'Perlatoren entkalken', body: '1. Abschrauben.\n2. In Essig legen.', editedAt: '2026-11-10T09:00:00Z', editedByName: 'Admin' },
-        { id: 1, title: 'Entkalken', body: 'In Essig legen.', editedAt: '2026-11-01T10:00:00Z', editedByName: 'Admin' },
+        { id: 2, title: 'Perlatoren entkalken', body: '1. Abschrauben.\n2. In Essig legen.', editedAt: '2026-11-10T09:00:00Z', editedByName: 'Admin', editedVia: null },
+        { id: 1, title: 'Entkalken', body: 'In Essig legen.', editedAt: '2026-11-01T10:00:00Z', editedByName: 'Admin', editedVia: null },
       ],
     }),
   ),

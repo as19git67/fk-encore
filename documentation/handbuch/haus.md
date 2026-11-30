@@ -336,3 +336,49 @@ Mit `module.assistant` beantwortet der Assistent Fragen zu Anlagen,
 Anleitungen und Ersatzteilen (`assistent.md`) und schlägt Notizen,
 Messwerte und Entnahmen aus dem Bestand als Karten vor, die erst mit
 „Ausführen“ geschrieben werden.
+
+---
+
+## VRB: Verbindungen für KI-Assistenten (`/profile`, Karte „Verbindungen“)
+
+Ein KI-Client, der das Model Context Protocol (MCP) versteht, liest und
+schreibt das Hausbuch über die Adresse `<App-Adresse>/mcp` mit einem
+persönlichen Zugriffstoken (`Authorization: Bearer …`). Er spricht Anlagen,
+Zähler und Ersatzteile mit ihrem Namen an; passt ein Name auf mehrere,
+schreibt er nichts und fragt nach. Was er schreiben darf: Notizen, Messwerte
+und Zählerstände, Bestände, neue Ersatzteile, ein angehängter Abschnitt an
+einer Anleitung und neue Anlagen — nichts löschen, keine Freigaben ändern.
+
+### HAU-VRB-01 Token erstellen
+
+- **Wo:** Mein Profil › Verbindungen: Name, was die Verbindung darf,
+  Gültigkeit, „Token erstellen“
+- **Recht:** `home.view` oder `meters.view`; jede Berechtigung der
+  Verbindung braucht die passenden Rechte (z. B. „schreiben“ `home.manage`)
+- **Ergebnis:** Das Token steht einmal da, mit Knopf zum Kopieren; danach
+  speichert die App nur noch seinen Fingerabdruck. Die Adresse für den
+  Client steht darüber.
+- **Test:** –
+
+### HAU-VRB-02 Token widerrufen und entfernen
+
+- **Wo:** „Widerrufen“ an einem aktiven Token, „Entfernen“ an einem
+  widerrufenen oder abgelaufenen
+- **Recht:** eigenes Token
+- **Ergebnis:** Der Client wird ab dem nächsten Aufruf abgewiesen. Was er
+  geschrieben hat, bleibt und trägt weiter seinen Namen.
+- **Test:** –
+
+### HAU-VRB-03 Geschriebenes rückgängig machen
+
+- **Wo:** Verbindungen › „Zuletzt geschrieben“ › „Rückgängig“
+- **Recht:** dasselbe wie für die Änderung in der App (`home.manage` bzw.
+  `meters.read_entry`)
+- **Ergebnis:** Eine neue Notiz, ein Messwert, ein neues Ersatzteil oder
+  eine neue Anlage ist wieder weg, ein Bestand oder eine Anleitung steht wie
+  vorher. Hat seitdem jemand die Sache in der App geändert, bleibt alles,
+  wie es ist, und die Meldung sagt es (bei Anleitungen mit Namen).
+- **Test:** –
+
+Auf der Anlage steht an Notizen und Anleitungen „via <Name der
+Verbindung>“, in der Versionsliste einer Anleitung ebenso.

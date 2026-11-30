@@ -776,7 +776,7 @@ function confirmDeleteNote(note: HomeNote) {
           <p v-else class="hs-empty">Noch kein Text.</p>
           <div class="hs-guide-foot">
             <span class="hs-meta">
-              Geändert {{ fmtDateTime(g.updatedAt) }}<template v-if="g.updatedByName"> von {{ g.updatedByName }}</template>
+              Geändert {{ fmtDateTime(g.updatedAt) }}<template v-if="g.updatedByName"> von {{ g.updatedByName }}</template><template v-if="g.updatedVia"> via {{ g.updatedVia }}</template>
             </span>
             <span class="hs-guide-actions">
               <Button
@@ -969,6 +969,7 @@ function confirmDeleteNote(note: HomeNote) {
             <div class="hs-note-head">
               <strong>{{ fmtDate(n.notedOn) }}</strong>
               <span v-if="n.authorName" class="hs-meta">{{ n.authorName }}</span>
+              <span v-if="n.createdVia" class="hs-meta">via {{ n.createdVia }}</span>
               <span v-if="canWrite" class="hs-note-actions">
                 <Button icon="pi pi-pencil" text rounded size="small" severity="secondary" aria-label="Notiz bearbeiten" @click="openNoteEdit(n)" />
                 <Button icon="pi pi-trash" text rounded size="small" severity="danger" aria-label="Notiz löschen" @click="confirmDeleteNote(n)" />
@@ -1046,6 +1047,7 @@ function confirmDeleteNote(note: HomeNote) {
               @click="shownRevision = r"
             />
             <span v-if="r.editedByName" class="hs-meta">{{ r.editedByName }}</span>
+            <span v-if="r.editedVia" class="hs-meta">via {{ r.editedVia }}</span>
           </li>
         </ul>
         <div v-if="shownRevision" class="hs-revision-body">

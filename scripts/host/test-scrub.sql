@@ -36,6 +36,8 @@ SELECT pg_temp.scrub('refresh_tokens', 'DELETE FROM refresh_tokens');
 SELECT pg_temp.scrub('guest_sessions', 'DELETE FROM guest_sessions');
 SELECT pg_temp.scrub('auth_handover_tokens', 'DELETE FROM auth_handover_tokens');
 SELECT pg_temp.scrub('password_reset_tokens', 'DELETE FROM password_reset_tokens');
+-- An AI client's token for /mcp works on prod only; the dev copy makes its own.
+SELECT pg_temp.scrub('personal_access_tokens', 'UPDATE personal_access_tokens SET revoked_at = now() WHERE revoked_at IS NULL');
 
 -- Banks: no login, and no bank-assigned system id that a second client
 -- would present as its own.

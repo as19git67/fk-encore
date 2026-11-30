@@ -43,9 +43,11 @@ export interface AddReadingInput {
   /** ISO timestamp; defaults to now when omitted. */
   takenAt?: string;
   notes?: string;
-  source?: "manual" | "ocr";
+  source?: "manual" | "ocr" | "mcp";
   photoPath?: string;
   ocrConfidence?: number;
+  /** The MCP client writing it (with source "mcp"). */
+  via?: string | null;
 }
 
 export interface UpdateReadingInput {
@@ -171,6 +173,7 @@ export async function addReading(
         ocr_confidence: input.ocrConfidence ?? null,
         notes: input.notes?.trim() || null,
         entered_by: userId,
+        created_via: input.via ?? null,
       })
       .returning({ id: meterReadings.id });
     return { id: row.id };

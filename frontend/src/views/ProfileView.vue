@@ -11,6 +11,7 @@ import Message from 'primevue/message'
 import ToggleSwitch from 'primevue/toggleswitch'
 import Textarea from 'primevue/textarea'
 import PageLayout from '../components/layout/PageLayout.vue'
+import McpConnections from '../components/profile/McpConnections.vue'
 import ScrollX from '../components/layout/ScrollX.vue'
 import { useAuthStore } from '../stores/auth'
 import {
@@ -45,6 +46,11 @@ import {
 } from '../api/push'
 
 const auth = useAuthStore()
+// Profil › Verbindungen: AI clients over MCP need the house or the meters.
+const mayConnect = computed(() => {
+  const p = auth.user?.permissions ?? []
+  return p.includes('home.view') || p.includes('meters.view')
+})
 
 // ── Orientation variants (portrait + landscape of one motif) ───────────────
 // Global switch, documentation/plans/orientierungs-varianten.md. On: every list
@@ -629,6 +635,8 @@ onMounted(async () => {
         </template>
       </template>
     </Card>
+
+    <McpConnections v-if="mayConnect" class="mb" />
 
     <Card v-if="supportsPasskey">
       <template #title>Passkeys</template>

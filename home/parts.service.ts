@@ -154,6 +154,8 @@ export interface HomePartDetail extends HomePartListItem {
   ean: string | null;
   supplierUrl: string | null;
   notes: string | null;
+  /** The MCP client that created it; null = the app. */
+  createdVia: string | null;
   createdAt: string;
   /** Items in place that take this part, in systems the caller sees. */
   items: HomePartItemRef[];
@@ -179,6 +181,7 @@ const partColumns = {
   notes: homeParts.notes,
   owner_user_id: homeParts.owner_user_id,
   group_id: homeParts.group_id,
+  created_via: homeParts.created_via,
   created_at: homeParts.created_at,
   updated_at: homeParts.updated_at,
   owner_name: users.name,
@@ -332,6 +335,7 @@ export async function getPartDetail(userId: number, partId: number): Promise<Hom
     ean: row.ean,
     supplierUrl: row.supplier_url,
     notes: row.notes,
+    createdVia: row.created_via,
     createdAt: row.created_at,
     items: items.map((i) => ({
       systemId: i.system_id,
@@ -358,6 +362,8 @@ export interface PartInput {
   notes?: string | null;
   /** Omitted: the caller's household; null: private. */
   groupId?: number | null;
+  /** The MCP client writing it; omitted for the app. */
+  via?: string | null;
 }
 
 export async function createPart(userId: number, input: PartInput): Promise<{ id: number }> {
@@ -376,6 +382,7 @@ export async function createPart(userId: number, input: PartInput): Promise<{ id
       notes: optionalText(input.notes, "notes"),
       owner_user_id: userId,
       group_id: groupId,
+      created_via: input.via ?? null,
     })
     .returning({ id: homeParts.id });
   return { id: row.id };

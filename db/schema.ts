@@ -3295,7 +3295,7 @@ export type MeterRole =
   // meter neither (migration 0194).
   | "water_main"
   | "water_garden";
-export type MeterReadingSource = "manual" | "ocr" | "api";
+export type MeterReadingSource = "manual" | "ocr" | "api" | "mcp";
 export type MeterElectricityTariffKind =
   | "grid_import"
   | "base_price"
@@ -3445,6 +3445,8 @@ export const meterReadings = pgTable(
     notes: text("notes"),
     entered_by: integer("entered_by").references(() => users.id, { onDelete: "set null" }),
     api_key_id: integer("api_key_id").references(() => meterApiKeys.id, { onDelete: "set null" }),
+    /** The MCP client that wrote it (migration 0327); null = the app. */
+    created_via: text("created_via"),
     created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -5922,6 +5924,8 @@ export const homeSystems = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     group_id: integer("group_id").references(() => groups.id, { onDelete: "set null" }),
     archived_at: timestamp("archived_at", { mode: "string", withTimezone: true }),
+    /** The MCP client that created it (migration 0327); null = the app. */
+    created_via: text("created_via"),
     created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
     updated_at: timestamp("updated_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
   },
@@ -5943,6 +5947,8 @@ export const homeSystemGuides = pgTable(
     body: text("body").notNull().default(""),
     sort: integer("sort").notNull().default(0),
     updated_by: integer("updated_by").references(() => users.id, { onDelete: "set null" }),
+    /** The MCP client of the last change (migration 0327); null = the app. */
+    updated_via: text("updated_via"),
     created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
     updated_at: timestamp("updated_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
   },
@@ -5963,6 +5969,8 @@ export const homeSystemGuideRevisions = pgTable(
     edited_by: integer("edited_by").references(() => users.id, { onDelete: "set null" }),
     /** When this version was written (the guide's `updated_at` at the time). */
     edited_at: timestamp("edited_at", { mode: "string", withTimezone: true }).notNull(),
+    /** The guide's `updated_via` at the time. */
+    edited_via: text("edited_via"),
     created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("home_system_guide_revisions_guide_idx").on(table.guide_id, table.created_at)],
@@ -5997,6 +6005,8 @@ export const homeSystemNotes = pgTable(
     noted_on: date("noted_on", { mode: "string" }).notNull(),
     body: text("body").notNull(),
     author_id: integer("author_id").references(() => users.id, { onDelete: "set null" }),
+    /** The MCP client that wrote it (migration 0327); null = the app. */
+    created_via: text("created_via"),
     created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
     updated_at: timestamp("updated_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
   },
@@ -6023,6 +6033,8 @@ export const homeParts = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     group_id: integer("group_id").references(() => groups.id, { onDelete: "set null" }),
+    /** The MCP client that created it (migration 0327); null = the app. */
+    created_via: text("created_via"),
     created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
     updated_at: timestamp("updated_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
   },
@@ -6097,4 +6109,55 @@ export const homeMedia = pgTable(
     index("home_media_system_idx").on(table.system_id, table.id),
     index("home_media_target_idx").on(table.target_kind, table.target_id),
   ],
+);
+
+// ── MCP (Haus › Anlagen, stage 6, migration 0327) ───────────────────────────
+
+/** What a personal access token may do; see mcp/scopes.ts. */
+export type McpScope = "home:read" | "home:write" | "meters:read" | "meters:read_entry";
+
+// A token an AI client sends as `Authorization: Bearer` to /mcp. Only the
+// SHA-256 of the token is stored; it is shown once.
+export const personalAccessTokens = pgTable(
+  "personal_access_tokens",
+  {
+    id: serial("id").primaryKey(),
+    user_id: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    token_hash: text("token_hash").unique().notNull(),
+    scopes: jsonb("scopes").$type<McpScope[]>().notNull().default([]),
+    created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+    expires_at: timestamp("expires_at", { mode: "string", withTimezone: true }),
+    last_used_at: timestamp("last_used_at", { mode: "string", withTimezone: true }),
+    revoked_at: timestamp("revoked_at", { mode: "string", withTimezone: true }),
+  },
+  (table) => [index("personal_access_tokens_user_idx").on(table.user_id)],
+);
+
+export type McpTargetKind = "note" | "reading" | "part" | "guide" | "system";
+
+// Every write through MCP with the state before it, for "Rückgängig".
+export const mcpChanges = pgTable(
+  "mcp_changes",
+  {
+    id: serial("id").primaryKey(),
+    user_id: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    token_id: integer("token_id").references(() => personalAccessTokens.id, { onDelete: "set null" }),
+    client_name: text("client_name").notNull(),
+    tool: text("tool").notNull(),
+    target_kind: text("target_kind").$type<McpTargetKind>().notNull(),
+    target_id: integer("target_id").notNull(),
+    summary: text("summary").notNull(),
+    /** The state before; null when the change created the target. */
+    previous: jsonb("previous").$type<Record<string, unknown> | null>(),
+    /** The state the change left behind, to see whether it changed since. */
+    result: jsonb("result").$type<Record<string, unknown>>().notNull(),
+    created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+    undone_at: timestamp("undone_at", { mode: "string", withTimezone: true }),
+  },
+  (table) => [index("mcp_changes_user_idx").on(table.user_id, table.created_at)],
 );
