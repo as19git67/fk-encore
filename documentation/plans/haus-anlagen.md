@@ -127,12 +127,13 @@ MCP-capable AI client what to record, and the client calls the app:
 ### Shape
 
 - **Endpoint**: `POST /mcp` (raw endpoint in a new small service `mcp/`),
-  Streamable HTTP, stateless; `GET /.well-known/oauth-protected-resource`
+  Streamable HTTP, stateless; with stage 7 `GET /.well-known/oauth-protected-resource`
   and the authorization server metadata next to it. Reachable through the
   same public hostname as the app.
 - **Who acts**: every call runs as the user who authorised the client, with
   that user's permissions and household visibility — the same service
-  functions as the web app (`~encore/clients`), never SQL in the MCP layer.
+  functions as the web app, called with the user's id, never SQL in the
+  MCP layer.
 - **Authorisation, in two steps.** An OAuth server with dynamic client
   registration on the public hostname is the largest attack surface of
   this plan (anybody can register a client; the login and consent page are
@@ -193,9 +194,12 @@ MCP-capable AI client what to record, and the client calls the app:
 - **Rate limit** per token (writes per minute) and a size limit on Markdown.
 - **Not in the first set**: photos (an image argument as base64 is possible
   later), deleting anything, changing permissions or sharing.
-- **Reuse.** The tool definitions are written once in `home/` and `meter/`
-  as typed functions with a JSON schema; the MCP layer and the in-app
-  assistant (area `home`) both read them, so both stay in step. Other
+- **Reuse.** Both the MCP tools and the in-app assistant (area `home`)
+  go through the same module functions, so validation and visibility stay
+  in step. The definitions themselves stay apart: the assistant only
+  proposes and writes after "Ausführen" through the endpoints, MCP writes
+  at once with a change log, and their inputs differ (ids from a previous
+  result there, names here). Other
   modules can join the MCP endpoint later with their own scopes; this plan
   only covers the house.
 
@@ -450,6 +454,31 @@ clients come after the in-app assistant can already take dictation.
    and undo. Tests: scope checks, ambiguous names write nothing, counter
    monotony through MCP, revoked token is refused, undo of an MCP write,
    undo refused after a later edit.
+   *Implemented:* `POST /mcp` (raw endpoint in `mcp/mcp.ts`, `GET` and
+   `DELETE` answer 405) speaks JSON-RPC by hand in `mcp/protocol.ts`
+   (`initialize` with the versions 2025-06-18, 2025-03-26 and 2024-11-05,
+   `ping`, `tools/list` filtered by the token, `tools/call`; batches;
+   notifications get 202). Tokens `f4mil_pat_…` in `personal_access_tokens`
+   (migration 0327; SHA-256 only, scopes, optional expiry up to ten years,
+   `last_used_at` at most once a minute, revoke, then remove), rules in
+   `mcp/tokens.service.ts`; a scope needs the user's permissions both when
+   the token is made and on every call (`mcp/scopes.ts`). The app's auth
+   handler does not know these tokens, so they open `/mcp` and nothing
+   else. The nine tools of the table are in `mcp/tools.ts` and call the
+   module functions with the user's id; names resolve in `mcp/resolve.ts`
+   (id, whole name, name with location, then every word inside name or
+   location; several hits are an error listing them). Writes mark the
+   client in `created_via` (systems, notes, parts, readings with
+   `source = 'mcp'`) and `updated_via` / `edited_via` (guides and their
+   revisions), and each adds a row to `mcp_changes` with `previous` and
+   `result`; undo in `mcp/changes.service.ts` compares `result` with the
+   target now and refuses on any later change, naming the editor of a
+   guide. Rate limits: 120 requests and 30 writes per token and minute,
+   256 KB per request, 20,000 characters per appended section. Profil ›
+   Verbindungen (`components/profile/McpConnections.vue`, endpoints in
+   `mcp/connections.ts`, only with a full session) shows the address, the
+   tokens and the last writes with "Rückgängig"; the system page shows
+   "via <name>" on notes, guides and revisions.
 7. **OAuth for hosted clients.** Only when a client in use needs it:
    OAuth 2.1 (PKCE, dynamic client registration with rate limit and
    expiry of unconsented clients, consent page) issuing the tokens of

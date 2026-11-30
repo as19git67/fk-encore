@@ -75,6 +75,8 @@ export interface HomeGuide {
   sort: number
   updatedAt: string
   updatedByName: string | null
+  /** The AI client (MCP) of the last change; null = the app. */
+  updatedVia: string | null
   revisionCount: number
 }
 
@@ -95,6 +97,8 @@ export interface HomeNote {
   body: string
   authorId: number | null
   authorName: string | null
+  /** The AI client (MCP) that wrote it; null = the app. */
+  createdVia: string | null
   createdAt: string
   updatedAt: string
 }
@@ -187,6 +191,7 @@ export interface GuideRevision {
   body: string
   editedAt: string
   editedByName: string | null
+  editedVia: string | null
 }
 
 export interface HomeSystemFields {

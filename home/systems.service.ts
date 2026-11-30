@@ -360,6 +360,7 @@ const homeSystemColumns = {
   owner_user_id: homeSystems.owner_user_id,
   group_id: homeSystems.group_id,
   archived_at: homeSystems.archived_at,
+  created_via: homeSystems.created_via,
   created_at: homeSystems.created_at,
   updated_at: homeSystems.updated_at,
 };
@@ -471,6 +472,8 @@ export interface HomeGuide {
   sort: number;
   updatedAt: string;
   updatedByName: string | null;
+  /** The MCP client of the last change; null = the app. */
+  updatedVia: string | null;
   revisionCount: number;
 }
 
@@ -491,6 +494,8 @@ export interface HomeNote {
   body: string;
   authorId: number | null;
   authorName: string | null;
+  /** The MCP client that wrote it; null = the app. */
+  createdVia: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -505,6 +510,8 @@ export interface HomeSystemDetail extends Sharing {
   installedOn: string | null;
   description: string | null;
   archived: boolean;
+  /** The MCP client that created it; null = the app. */
+  createdVia: string | null;
   createdAt: string;
   updatedAt: string;
   guides: HomeGuide[];
@@ -552,6 +559,7 @@ export async function getSystemDetail(
       sort: number;
       updated_at: string;
       updated_by_name: string | null;
+      updated_via: string | null;
       revision_count: number;
     }>(
       db
@@ -562,6 +570,7 @@ export async function getSystemDetail(
           sort: homeSystemGuides.sort,
           updated_at: homeSystemGuides.updated_at,
           updated_by_name: users.name,
+          updated_via: homeSystemGuides.updated_via,
           revision_count: sql<number>`(SELECT count(*)::int FROM home_system_guide_revisions r
                                        WHERE r.guide_id = ${homeSystemGuides.id})`,
         })
@@ -587,6 +596,7 @@ export async function getSystemDetail(
           author_id: homeSystemNotes.author_id,
           created_at: homeSystemNotes.created_at,
           updated_at: homeSystemNotes.updated_at,
+          created_via: homeSystemNotes.created_via,
           author_name: users.name,
         })
         .from(homeSystemNotes)
@@ -614,6 +624,7 @@ export async function getSystemDetail(
     installedOn: row.installed_on,
     description: row.description,
     archived: row.archived_at !== null,
+    createdVia: row.created_via,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...sharingOf(userId, row, ownedGroupIds),
@@ -624,6 +635,7 @@ export async function getSystemDetail(
       sort: g.sort,
       updatedAt: g.updated_at,
       updatedByName: g.updated_by_name,
+      updatedVia: g.updated_via,
       revisionCount: Number(g.revision_count),
     })),
     items: items.map((i) => ({
@@ -641,6 +653,7 @@ export async function getSystemDetail(
       body: n.body,
       authorId: n.author_id,
       authorName: n.author_name,
+      createdVia: n.created_via,
       createdAt: n.created_at,
       updatedAt: n.updated_at,
     })),
@@ -662,6 +675,8 @@ export interface SystemInput {
   description?: string | null;
   /** Omitted: the caller's household; null: private. */
   groupId?: number | null;
+  /** The MCP client writing it; omitted for the app. */
+  via?: string | null;
 }
 
 export async function createSystem(userId: number, input: SystemInput): Promise<{ id: number }> {
@@ -678,6 +693,7 @@ export async function createSystem(userId: number, input: SystemInput): Promise<
       description: optionalText(input.description, "description"),
       owner_user_id: userId,
       group_id: groupId,
+      created_via: input.via ?? null,
     })
     .returning({ id: homeSystems.id });
   return { id: row.id };
@@ -732,6 +748,8 @@ async function loadGuide(userId: number, systemId: number, guideId: number): Pro
 export interface GuideInput {
   title: string;
   body?: string;
+  /** The MCP client writing it; omitted for the app. */
+  via?: string | null;
 }
 
 export async function createGuide(
@@ -754,6 +772,7 @@ export async function createGuide(
       body: guideBody(input.body),
       sort: Number(next),
       updated_by: userId,
+      updated_via: input.via ?? null,
     })
     .returning({ id: homeSystemGuides.id });
   await touchSystem(systemId);
@@ -764,6 +783,8 @@ export interface GuidePatch {
   title?: string;
   body?: string;
   sort?: number;
+  /** The MCP client writing it; omitted (the app) clears the mark. */
+  via?: string | null;
 }
 
 /**
@@ -790,6 +811,7 @@ export async function updateGuide(
         body: guide.body,
         edited_by: guide.updated_by,
         edited_at: guide.updated_at,
+        edited_via: guide.updated_via,
       });
     }
     await tx
@@ -798,7 +820,7 @@ export async function updateGuide(
         title,
         body,
         ...(patch.sort !== undefined ? { sort: Math.trunc(patch.sort) } : {}),
-        ...(textChanged ? { updated_by: userId, updated_at: now } : {}),
+        ...(textChanged ? { updated_by: userId, updated_at: now, updated_via: patch.via ?? null } : {}),
       })
       .where(eq(homeSystemGuides.id, guide.id));
   });
@@ -818,6 +840,8 @@ export interface GuideRevision {
   body: string;
   editedAt: string;
   editedByName: string | null;
+  /** The MCP client that wrote this version; null = the app. */
+  editedVia: string | null;
 }
 
 /** Earlier versions of a guide, newest first. */
@@ -833,6 +857,7 @@ export async function listGuideRevisions(
     body: string;
     edited_at: string;
     edited_by_name: string | null;
+    edited_via: string | null;
   }>(
     db
       .select({
@@ -841,6 +866,7 @@ export async function listGuideRevisions(
         body: homeSystemGuideRevisions.body,
         edited_at: homeSystemGuideRevisions.edited_at,
         edited_by_name: users.name,
+        edited_via: homeSystemGuideRevisions.edited_via,
       })
       .from(homeSystemGuideRevisions)
       .leftJoin(users, eq(users.id, homeSystemGuideRevisions.edited_by))
@@ -853,6 +879,7 @@ export async function listGuideRevisions(
     body: r.body,
     editedAt: r.edited_at,
     editedByName: r.edited_by_name,
+    editedVia: r.edited_via,
   }));
 }
 
@@ -970,6 +997,8 @@ export interface NoteInput {
   body: string;
   /** `YYYY-MM-DD`; defaults to today. */
   notedOn?: string | null;
+  /** The MCP client writing it; omitted for the app. */
+  via?: string | null;
 }
 
 function noteDate(value: string | null | undefined): string {
@@ -1003,6 +1032,7 @@ export async function createNote(
       noted_on: noteDate(input.notedOn),
       body: requiredText(input.body, "body", MAX_TEXT),
       author_id: userId,
+      created_via: input.via ?? null,
     })
     .returning({ id: homeSystemNotes.id });
   await touchSystem(systemId);
