@@ -902,6 +902,34 @@ you pull a newer release:
    so missing values never break the container — affected features just
    stay off.
 
+### Connecting an AI chat app (MCP)
+
+The house handbook is an MCP server at `<APP_URL>/mcp`
+(documentation/plans/haus-anlagen.md, stages 6 and 7). A client that takes a
+bearer header uses a personal access token from Profil › Verbindungen. A
+hosted chat app that adds it as a custom connector signs in with OAuth
+instead, and its servers call the app from the internet, so:
+
+1. `DEPLOY_APP_URL` (`APP_URL` in the container) must be the **public
+   https address** the chat app reaches, e.g. `https://f4mil.example.org`.
+   The OAuth discovery documents and the issuer are built from it; a LAN
+   address there makes the sign-in fail.
+2. These paths must be reachable from the internet through the reverse
+   proxy or tunnel in front of the stack, without an extra login or IP
+   allow-list in front of them: `/mcp`,
+   `/.well-known/oauth-protected-resource` (and `…/mcp`),
+   `/.well-known/oauth-authorization-server`, `/oauth/register`,
+   `/oauth/authorize`, `/oauth/token`, and the app itself under `/app/`
+   with its API (the consent page `/app/verbindung-erlauben`, after the
+   usual sign-in).
+3. Set `TRUST_PROXY_HEADERS=true` if that proxy overwrites
+   `X-Forwarded-For`, so client registration is rate-limited per address
+   instead of for all callers together.
+
+In the chat app, add a custom connector with the address `<APP_URL>/mcp`;
+it registers itself, opens the consent page, and the connection then shows
+up under Profil › Verbindungen, where it can be revoked.
+
 ### Rebuild all services
 
 ```bash

@@ -13,6 +13,8 @@ export interface McpToken {
   expiresAt: string | null
   lastUsedAt: string | null
   revokedAt: string | null
+  /** Made by a client through OAuth (a custom connector), not by hand. */
+  viaOAuth: boolean
 }
 
 export interface McpCreatedToken extends McpToken {
@@ -72,4 +74,30 @@ export function undoMcpChange(id: number) {
 /** The address a client calls: the app's own, on /mcp. */
 export function mcpEndpointUrl(path: string): string {
   return `${window.location.origin}${path}`
+}
+
+// OAuth consent (stage 7): the page /verbindung-erlauben answers a client's
+// authorization request with the user's session.
+
+/** The authorization request, as the client put it into the URL. */
+export type OAuthRequest = Partial<Record<
+  'response_type' | 'client_id' | 'redirect_uri' | 'code_challenge' | 'code_challenge_method' | 'scope' | 'state' | 'resource',
+  string
+>>
+
+export interface OAuthConsentInfo {
+  clientName: string
+  redirectHost: string
+  scopes: McpScopeChoice[]
+}
+
+export function getOAuthConsentInfo(req: OAuthRequest) {
+  return apiFetch<OAuthConsentInfo>('/oauth/consent/info', { method: 'POST', body: JSON.stringify(req) })
+}
+
+export function answerOAuthConsent(req: OAuthRequest, allow: boolean, scopes?: McpScope[]) {
+  return apiFetch<{ redirectTo: string }>('/oauth/consent', {
+    method: 'POST',
+    body: JSON.stringify({ ...req, allow, ...(scopes ? { scopes } : {}) }),
+  })
 }

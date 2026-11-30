@@ -380,5 +380,20 @@ einer Anleitung und neue Anlagen — nichts löschen, keine Freigaben ändern.
   wie es ist, und die Meldung sagt es (bei Anleitungen mit Namen).
 - **Test:** –
 
+### HAU-VRB-04 Chat-App als Connector verbinden
+
+- **Wo:** In der Chat-App einen eigenen Connector mit der Adresse
+  `<App-Adresse>/mcp` anlegen; die App öffnet „Verbindung erlauben“
+  (nach der Anmeldung), dort „Erlauben“ oder „Ablehnen“
+- **Recht:** `home.view` oder `meters.view`; was fehlt, steht ausgegraut da
+- **Ergebnis:** Die Chat-App meldet sich selbst an, ohne Token zum
+  Kopieren. Die Verbindung steht mit dem Namen der Chat-App unter
+  Verbindungen („angemeldet über die App“) und lässt sich dort widerrufen
+  wie ein Token. Verbindet sich dieselbe App noch einmal, ersetzt die neue
+  Verbindung die alte.
+- **Voraussetzung:** Die App ist unter ihrer Adresse aus dem Internet
+  erreichbar (DEPLOYMENT.md › „Connecting an AI chat app (MCP)“).
+- **Test:** –
+
 Auf der Anlage steht an Notizen und Anleitungen „via <Name der
 Verbindung>“, in der Versionsliste einer Anleitung ebenso.

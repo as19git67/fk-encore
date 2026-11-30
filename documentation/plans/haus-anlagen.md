@@ -127,7 +127,7 @@ MCP-capable AI client what to record, and the client calls the app:
 ### Shape
 
 - **Endpoint**: `POST /mcp` (raw endpoint in a new small service `mcp/`),
-  Streamable HTTP, stateless; with stage 7 `GET /.well-known/oauth-protected-resource`
+  Streamable HTTP, stateless; since stage 7 `GET /.well-known/oauth-protected-resource`
   and the authorization server metadata next to it. Reachable through the
   same public hostname as the app.
 - **Who acts**: every call runs as the user who authorised the client, with
@@ -484,6 +484,36 @@ clients come after the in-app assistant can already take dictation.
    expiry of unconsented clients, consent page) issuing the tokens of
    stage 6. Tests: PKCE mismatch refused, consent shows the scopes, a
    client without consent cannot call the endpoint.
+   *Implemented* (Anton, 2026-11-30: to add the server as a custom
+   connector in a hosted chat app, which signs in with OAuth and takes no
+   fixed token): rules in `mcp/oauth.service.ts`, HTTP in `mcp/oauth.ts`.
+   Discovery: `GET /.well-known/oauth-protected-resource` (also with
+   `/mcp` appended, RFC 9728) and `/.well-known/oauth-authorization-server`
+   (RFC 8414), both built from `APP_URL`, which must be the public https
+   address; a 401 from `/mcp` names the resource metadata in
+   `WWW-Authenticate`. Registration `POST /oauth/register` (RFC 7591):
+   https redirect addresses, or http to localhost; `none`,
+   `client_secret_post` or `client_secret_basic` (a secret is stored as
+   SHA-256); 20 per hour per address and at most 200 clients waiting for
+   consent; a client nobody allowed within a day is gone (job
+   `mcp-oauth-sweep`, also checked on every request). `GET /oauth/authorize`
+   checks client and redirect address (an unknown one ends there, never
+   redirected), then PKCE with S256 only and the `resource` indicator, and
+   sends the browser to the app's page `/verbindung-erlauben`
+   (`OAuthConsentView.vue`, sign-in first if needed), which shows the
+   client's name, where it goes back to and the scopes, greyed out where
+   the user lacks the permission (`POST /oauth/consent/info`), and answers
+   with `POST /oauth/consent`: a code (ten minutes, once, bound to client,
+   user, redirect and challenge, table `oauth_codes`, migration 0328) or
+   `access_denied`. `POST /oauth/token` exchanges the code for an access
+   token `f4mil_oat_…` (one hour) and a refresh token `f4mil_ort_…`
+   (rotated on every refresh). The grant is a row of
+   `personal_access_tokens` with `oauth_client_id`, `refresh_hash` and
+   `access_expires_at`, named after the client: Profil › Verbindungen lists
+   it ("angemeldet über die App"), revoking it stops access and refresh at
+   once, and its writes say "via <client>" like a hand-made token's. A
+   client that connects again replaces its earlier connection for that
+   user.
 
 ## Open questions
 

@@ -31,7 +31,8 @@ function readLastRoute(): string | null {
   // any module landed, and remembering it kept them there after they got one.
   if (!raw.startsWith('/') || raw === '/' || raw.startsWith('/login') ||
       raw.startsWith('/register') || raw.startsWith('/forgot-password') ||
-      raw.startsWith('/handover') || raw.startsWith('/profile')) {
+      raw.startsWith('/handover') || raw.startsWith('/profile') ||
+      raw.startsWith('/verbindung-erlauben')) {
     return null
   }
   return raw
@@ -79,6 +80,13 @@ const router = createRouter({
 
     // Shared authenticated routes
     { path: '/profile', name: 'profile', component: ProfileView },
+    // An AI client asks to connect over OAuth (Haus › Anlagen, stage 7);
+    // the server's /oauth/authorize sends the browser here.
+    {
+      path: '/verbindung-erlauben',
+      name: 'oauth-consent',
+      component: () => import('../views/OAuthConsentView.vue'),
+    },
 
     // Collections of every type (#1548): the list, and the page of a mixed one.
     { path: '/sammelmappen', name: 'sammelmappen', component: () => import('../views/CollectionsView.vue') },

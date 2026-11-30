@@ -1,7 +1,8 @@
 /**
  * The MCP endpoint (Haus › Anlagen, stage 6): `POST /mcp`, Streamable HTTP
  * without sessions or a stream. Authenticated by a personal access token
- * (`Authorization: Bearer f4mil_pat_…`), not by the app's session — the
+ * (`Authorization: Bearer f4mil_pat_…`) or an OAuth access token
+ * (`f4mil_oat_…`, stage 7, oauth.ts), not by the app's session — the
  * gateway's auth handler does not know these tokens, and this endpoint
  * accepts nothing else.
  */
@@ -12,6 +13,7 @@ import { createHash } from "node:crypto";
 import { checkRateLimit } from "../user/rateLimiter";
 import { handleBody, PARSE_ERROR_RESPONSE } from "./protocol";
 import { resolveToken, type McpCaller } from "./tokens.service";
+import { resourceMetadataUrl } from "./oauth.service";
 
 /** Largest request body; a guide section is at most 20,000 characters. */
 const MAX_BODY = 256 * 1024;
@@ -98,7 +100,9 @@ export const mcpEndpoint = api.raw(
       else send(res, 200, answer);
     } catch (err: any) {
       if (err instanceof HttpError) {
-        send(res, err.status, { error: err.message }, err.status === 401 ? { "WWW-Authenticate": 'Bearer realm="mcp"' } : {});
+        // RFC 9728 §5.1: tells an OAuth client where to start (stage 7).
+        const challenge = `Bearer realm="mcp", resource_metadata="${resourceMetadataUrl()}"`;
+        send(res, err.status, { error: err.message }, err.status === 401 ? { "WWW-Authenticate": challenge } : {});
         return;
       }
       if (err?.code === "resource_exhausted") {
