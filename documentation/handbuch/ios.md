@@ -524,7 +524,15 @@ Karten / Google Maps), Spot hinzufügen, Ort bearbeiten, Gefunden / Fund
   PDF, auch ohne Netz.
 - Am laufenden Tag zeigt die Aufenthaltsplanung oben das Besuchte, dann
   eine „jetzt“-Linie und was noch kommt; ein Kreis hakt ab, „Doch nicht“
-  nimmt es zurück, „Neu ordnen“ plant den Rest ab jetzt.
+  nimmt es zurück, „Neu ordnen“ plant den Rest ab jetzt. Hat der Tag
+  Ausflüge, bleibt jeder Ausflug als eigener Rahmen stehen: darin oben das
+  dort Besuchte, darunter was dort noch offen ist; die „jetzt“-Linie steht
+  vor dem nächsten offenen Spot des Tages. Im Rahmen hängt „Weiteres Ziel
+  anhängen“ ein Ziel an, das von dort weiterfährt; dasselbe bietet „⋯“ am
+  Tag als „Weiter ab …“ mit dem letzten Ziel des Tages.
+  Was man am laufenden Tag über „Ideen und Suche“ auf den Tag legt, landet
+  im Teil an der Unterkunft, der noch kommt, also nach dem Ausflug statt
+  am schon vergangenen Morgen.
 - „Weg“: zwischen zwei Spots steht eine Wegzeile („9 min zu Fuß ·
   700 m“). Ein Tipp darauf, auf das Etikett eines Wegs auf der Tageskarte,
   auf „Route“ am nächsten Spot oder auf „Route hierher“ in den Details

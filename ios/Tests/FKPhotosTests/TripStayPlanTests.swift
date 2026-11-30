@@ -13,10 +13,11 @@ final class TripStayPlanTests: XCTestCase {
         """
     }
 
-    private func block(_ id: String, kind: String = "spots", _ stops: [String]) -> TripBlock {
+    private func block(_ id: String, kind: String = "spots", _ stops: [String],
+                       start: Int = 540, budget: Int = 600) -> TripBlock {
         let json = """
-        {"id":"\(id)","rowId":1,"label":"Tag","kind":"\(kind)","budgetMinutes":600,"usedMinutes":0,
-         "startMinutes":540,"stops":[\(stops.joined(separator: ","))]}
+        {"id":"\(id)","rowId":1,"label":"Tag","kind":"\(kind)","budgetMinutes":\(budget),"usedMinutes":0,
+         "startMinutes":\(start),"stops":[\(stops.joined(separator: ","))]}
         """
         return try! JSONDecoder().decode(TripBlock.self, from: Data(json.utf8))
     }
@@ -63,7 +64,20 @@ final class TripStayPlanTests: XCTestCase {
         // The picker adds to the quarters unless it was opened on the excursion.
         XCTAssertEqual(TripSpotPicker.spotsBlock(of: d)?.id, "day")
         let focus = TripSpotPicker.excursionFocus(d.excursions![0], dayIndex: 0).focus
-        XCTAssertEqual(TripSpotPicker.block(of: d, focus: focus)?.id, "excursion:a")
+        XCTAssertEqual(TripSpotPicker.block(of: d, focus: focus, leg: nil)?.id, "excursion:a")
+    }
+
+    func testOnTheRunningDayTheQuartersAheadTakeNewSpots() {
+        // Out on the excursion (Anton, 30.11.): the morning is gone, a new
+        // spot is for the quarters after the excursion.
+        var d = day(0, [block("day", [stop(1)], start: 540, budget: 60), block("excursion:a", [], start: 600, budget: 180),
+                        block("day@a", [], start: 820, budget: 260)])
+        d.excursions = [TripExcursion(id: "a", lat: 48.4, lon: 11.0, label: "Seestadt", radiusM: nil,
+                                      departMinutes: 600, returnMinutes: 780, travelMinutes: 40)]
+        XCTAssertEqual(TripSpotPicker.spotsBlock(of: d, nowMinutes: 560)?.id, "day")
+        XCTAssertEqual(TripSpotPicker.spotsBlock(of: d, nowMinutes: 744)?.id, "day@a")
+        XCTAssertEqual(TripSpotPicker.spotsBlock(of: d, nowMinutes: 1200)?.id, "day@a")
+        XCTAssertEqual(TripSpotPicker.spotsBlock(of: d)?.id, "day")
     }
 
     func testExcursionsThatGoOnFromEachOtherAreOneGroup() throws {
@@ -90,6 +104,10 @@ final class TripStayPlanTests: XCTestCase {
         XCTAssertFalse(TripExcursionChain.canLink(a, b))
         XCTAssertEqual(TripExcursionChain.before(b, in: d)?.id, "a")
         XCTAssertEqual(TripExcursionChain.after(a, in: d)?.id, "b")
+        // "Weiter ab …" in the day's menu goes on from the latest end of a chain.
+        XCTAssertEqual(TripExcursionChain.lastDestination(of: d)?.id, "c")
+        d.excursions = [a, b]
+        XCTAssertEqual(TripExcursionChain.lastDestination(of: d)?.id, "b")
         // The server's suggestion counts only for the pair it names.
         var suggested = c
         suggested.linkSuggestion = TripExcursionLinkSuggestion(from: "b", hopMinutes: 10, viaQuartersMinutes: 57)

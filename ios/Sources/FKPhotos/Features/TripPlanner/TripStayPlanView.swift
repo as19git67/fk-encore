@@ -467,6 +467,16 @@ struct TripStayPlanView: View {
             } label: {
                 Label(day.anchor == nil ? "Ausflug hinzufügen" : "Ausflug ändern", systemImage: "car")
             }
+            // Out on an excursion and wanting to go on from there
+            // (Anton, 30.11.): the day's latest destination is where the
+            // next one starts, not the quarters.
+            if let last = TripExcursionChain.lastDestination(of: day) {
+                Button {
+                    dayAction(.appendExcursion(last), day.dayIndex)
+                } label: {
+                    Label("Weiter ab \(last.displayName)", systemImage: "arrow.turn.down.right")
+                }
+            }
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(.body)
@@ -711,7 +721,7 @@ struct TripStayPlanView: View {
         var out: [TripPinSheetAction] = days.map { day in
             TripPinSheetAction(id: "day-\(day.dayIndex)", title: TripStayPlan.dayTitle(day, leg: leg),
                                systemImage: "calendar", submenu: .days) {
-                guard let block = TripSpotPicker.spotsBlock(of: day) else { return }
+                guard let block = TripSpotPicker.spotsBlock(of: day, leg: leg) else { return }
                 _ = await viewModel.place(candidate, inBlock: block.id, onDay: day.dayIndex)
             }
         }
@@ -785,7 +795,7 @@ struct TripStayPlanView: View {
             ) { draft in
                 if let day = draft.dayIndex,
                    let target = leg.days.first(where: { $0.dayIndex == day }),
-                   let block = TripSpotPicker.spotsBlock(of: target) {
+                   let block = TripSpotPicker.spotsBlock(of: target, leg: leg) {
                     guard await viewModel.place(osmRef: candidate.osmRef, inBlock: block.id, onDay: day) else { return }
                 }
                 await viewModel.addFixpoint(draft, legIndex: viewModel.legIndex)
@@ -943,25 +953,48 @@ struct TripStayPlanView: View {
                 if let advice {
                     adviceCard(advice, leg: leg)
                 }
-                ForEach(order.settled) { stop in
-                    card(stop, day: day, number: nil, mode: .settled(fresh: TripOnTheRoad.isFresh(stop, now: now)),
-                         diary: diary?.spot(stop.osmRef))
-                }
-                ForEach(diary?.unplanned ?? []) { stay in
-                    stayRow(stay, dayIndex: day.dayIndex)
-                }
-                if phase == .running {
-                    nowLine(nowMinutes)
-                }
-                ForEach(Array(order.open.enumerated()), id: \.element.id) { index, stop in
-                    let slot = TripDropSlot(dayIndex: day.dayIndex, before: stops.firstIndex { $0.rowId == stop.rowId })
-                    insertionLine(slot)
-                    wayLine(to: stop, on: day, leg: leg)
-                    card(stop, day: day, number: index + 1,
-                         mode: .open(isNext: stop.rowId == next?.rowId, canCheck: phase == .running),
-                         diary: nil)
-                        .modifier(swipeToDelete(stop))
-                        .modifier(reorderable(stop, slot: slot, day: day))
+                if (day.excursions ?? []).isEmpty {
+                    ForEach(order.settled) { stop in
+                        settledCard(stop, day: day, now: now, diary: diary)
+                    }
+                    ForEach(diary?.unplanned ?? []) { stay in
+                        stayRow(stay, dayIndex: day.dayIndex)
+                    }
+                    if phase == .running {
+                        nowLine(nowMinutes)
+                    }
+                    ForEach(Array(order.open.enumerated()), id: \.element.id) { index, stop in
+                        openCard(stop, number: index + 1, day: day, leg: leg, stops: stops, next: next, phase: phase)
+                    }
+                } else {
+                    // A day with excursions keeps its frames on the road
+                    // too: what was visited in Seestadt stays in the
+                    // Seestadt frame, ticked, instead of the frame
+                    // vanishing once its spots are done (Anton, 30.11.).
+                    let groups = TripExcursionChain.groups(TripStayPlan.sections(of: day))
+                    let numbers = Dictionary(uniqueKeysWithValues: order.open.enumerated().map { ($1.rowId, $0 + 1) })
+                    let nowBefore = phase == .running ? order.open.first?.rowId : nil
+                    ForEach(Array(groups.enumerated()), id: \.element.id) { at, group in
+                        switch group {
+                        case .home(let section):
+                            roadCards(section.block.stops, day: day, leg: leg, stops: stops, phase: phase,
+                                      now: now, nowMinutes: nowMinutes, diary: diary, next: next,
+                                      numbers: numbers, nowBefore: nowBefore)
+                        case .chain(let links):
+                            excursionSection(links, next: TripExcursionChain.next(after: at, in: groups),
+                                             day: day, leg: leg, editable: phase == .running) { section in
+                                roadCards(section.block.stops, day: day, leg: leg, stops: stops, phase: phase,
+                                          now: now, nowMinutes: nowMinutes, diary: diary, next: next,
+                                          numbers: numbers, nowBefore: nowBefore)
+                            }
+                        }
+                    }
+                    ForEach(diary?.unplanned ?? []) { stay in
+                        stayRow(stay, dayIndex: day.dayIndex)
+                    }
+                    if phase == .running && nowBefore == nil {
+                        nowLine(nowMinutes)
+                    }
                 }
                 insertionLine(TripDropSlot(dayIndex: day.dayIndex, before: nil))
                 if phase == .running {
@@ -1000,7 +1033,11 @@ struct TripStayPlanView: View {
                         }
                     case .chain(let links):
                         excursionSection(links, next: TripExcursionChain.next(after: at, in: groups),
-                                         day: day, leg: leg)
+                                         day: day, leg: leg) { section in
+                            ForEach(Array(section.block.stops.enumerated()), id: \.element.id) { offset, stop in
+                                planCard(stop, index: section.offset + offset, day: day, leg: leg)
+                            }
+                        }
                     }
                 }
                 insertionLine(TripDropSlot(dayIndex: day.dayIndex, before: nil))
@@ -1017,6 +1054,45 @@ struct TripStayPlanView: View {
         ) { ids in
             drop(ids, onDay: day, before: nil)
         })
+    }
+
+    /// A visited or skipped card on the road.
+    private func settledCard(_ stop: TripStop, day: TripDay, now: Date, diary: TripDayDiary?) -> some View {
+        card(stop, day: day, number: nil, mode: .settled(fresh: TripOnTheRoad.isFresh(stop, now: now)),
+             diary: diary?.spot(stop.osmRef))
+    }
+
+    /// A card still to visit on the road, with its drop and way line.
+    @ViewBuilder
+    private func openCard(_ stop: TripStop, number: Int?, day: TripDay, leg: TripLeg, stops: [TripStop],
+                          next: TripStop?, phase: TripDayPhase) -> some View {
+        let slot = TripDropSlot(dayIndex: day.dayIndex, before: stops.firstIndex { $0.rowId == stop.rowId })
+        insertionLine(slot)
+        wayLine(to: stop, on: day, leg: leg)
+        card(stop, day: day, number: number,
+             mode: .open(isNext: stop.rowId == next?.rowId, canCheck: phase == .running),
+             diary: nil)
+            .modifier(swipeToDelete(stop))
+            .modifier(reorderable(stop, slot: slot, day: day))
+    }
+
+    /// One window's spots on the road (the quarters or an excursion):
+    /// what was visited first, then what is still open, with the "jetzt"
+    /// line in front of the next spot of the whole day.
+    @ViewBuilder
+    private func roadCards(_ section: [TripStop], day: TripDay, leg: TripLeg, stops: [TripStop],
+                           phase: TripDayPhase, now: Date, nowMinutes: Int, diary: TripDayDiary?,
+                           next: TripStop?, numbers: [Int: Int], nowBefore: Int?) -> some View {
+        let order = TripOnTheRoad.runningOrder(section)
+        ForEach(order.settled) { stop in
+            settledCard(stop, day: day, now: now, diary: diary)
+        }
+        ForEach(order.open) { stop in
+            if stop.rowId == nowBefore {
+                nowLine(nowMinutes)
+            }
+            openCard(stop, number: numbers[stop.rowId], day: day, leg: leg, stops: stops, next: next, phase: phase)
+        }
     }
 
     /// One card of the plan with its drop line and way line.
@@ -1071,8 +1147,14 @@ struct TripStayPlanView: View {
     /// one before, the hop between them, and "+ Weiteres Ziel anhängen";
     /// `next` is an excursion right after it that could go on from it
     /// instead of from the quarters (Mock 18 B, "Direkt weiter").
-    private func excursionSection(_ links: [TripStaySection], next: TripExcursion?,
-                                  day: TripDay, leg: TripLeg) -> some View {
+    ///
+    /// `cards` draws a window's spots: plan cards before the day, ticked
+    /// and open cards on it. `editable` false (a day gone by) leaves out
+    /// adding spots, destinations and links.
+    private func excursionSection<Cards: View>(
+        _ links: [TripStaySection], next: TripExcursion?, day: TripDay, leg: TripLeg, editable: Bool = true,
+        @ViewBuilder cards: @escaping (TripStaySection) -> Cards,
+    ) -> some View {
         let chain = links.compactMap(\.excursion)
         let first = chain.first
         let last = chain.last
@@ -1126,21 +1208,21 @@ struct TripStayPlanView: View {
                                 excursionMenu(excursion, day: day, leg: leg)
                             }
                         }
-                        ForEach(Array(section.block.stops.enumerated()), id: \.element.id) { offset, stop in
-                            planCard(stop, index: section.offset + offset, day: day, leg: leg)
+                        cards(section)
+                        if editable {
+                            Button {
+                                picking = TripPickerRequest(excursion: TripExcursionPick(dayIndex: day.dayIndex,
+                                                                                         excursion: excursion))
+                            } label: {
+                                Label("Spot in \(excursion.displayName)", systemImage: "plus")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityHint("Sucht um \(excursion.displayName) und legt in dieses Zeitfenster")
                         }
-                        Button {
-                            picking = TripPickerRequest(excursion: TripExcursionPick(dayIndex: day.dayIndex,
-                                                                                     excursion: excursion))
-                        } label: {
-                            Label("Spot in \(excursion.displayName)", systemImage: "plus")
-                                .font(.subheadline.weight(.semibold))
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityHint("Sucht um \(excursion.displayName) und legt in dieses Zeitfenster")
                     }
                 }
-                if let last {
+                if editable, let last {
                     Button {
                         dayAction(.appendExcursion(last), day.dayIndex)
                     } label: {
@@ -1161,7 +1243,7 @@ struct TripStayPlanView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if let next, TripExcursionChain.canLink(last, next),
+                    if editable, let next, TripExcursionChain.canLink(last, next),
                        TripExcursionLink(dayIndex: day.dayIndex, last: last, next: next).suggestion == nil {
                         Button {
                             linking = TripExcursionLink(dayIndex: day.dayIndex, last: last, next: next)
@@ -1175,7 +1257,7 @@ struct TripStayPlanView: View {
                 }
                 // The app suggests it when going on is nearer than going
                 // home (Anton, 13.11.).
-                if let next, TripExcursionChain.canLink(last, next),
+                if editable, let next, TripExcursionChain.canLink(last, next),
                    let suggestion = TripExcursionLink(dayIndex: day.dayIndex, last: last, next: next).suggestion {
                     Button {
                         linking = TripExcursionLink(dayIndex: day.dayIndex, last: last, next: next)

@@ -17,6 +17,14 @@ enum TripExcursionChain {
         day.excursions?.first { $0.from == excursion.id }
     }
 
+    /// The end of the day's latest chain: the destination a new one would
+    /// go on from. Nil on a day without excursions.
+    static func lastDestination(of day: TripDay) -> TripExcursion? {
+        (day.excursions ?? [])
+            .filter { after($0, in: day) == nil }
+            .max { $0.returnMinutes < $1.returnMinutes }
+    }
+
     /// "Ausflug nach Seestadt", or "Ausflug Seestadt → Hafenstadt" for a chain.
     static func title(_ chain: [TripExcursion]) -> String {
         guard chain.count > 1 else { return chain.first?.title ?? "Ausflug" }
