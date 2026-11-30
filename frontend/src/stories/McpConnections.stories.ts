@@ -3,7 +3,7 @@ import { http, HttpResponse } from 'msw'
 import McpConnections from '../components/profile/McpConnections.vue'
 import { defaultHandlers } from './handlers'
 
-// Profil › Verbindungen (Haus › Anlagen, stage 6). Invented tokens and writes.
+// Profil › Verbindungen (Haus › Anlagen, stages 6 and 7). Invented tokens and writes.
 const scopes = [
   { scope: 'home:read', label: 'Anlagen und Ersatzteile lesen', available: true },
   { scope: 'home:write', label: 'Notizen, Ersatzteile, Anleitungen und Anlagen schreiben', available: true },
@@ -12,8 +12,9 @@ const scopes = [
 ]
 
 const tokens = [
-  { id: 2, name: 'Telefon', scopes: ['home:read', 'home:write'], createdAt: '2026-11-20T08:00:00Z', expiresAt: '2027-11-20T08:00:00Z', lastUsedAt: '2026-11-29T17:12:00Z', revokedAt: null },
-  { id: 1, name: 'Alter Laptop', scopes: ['home:read'], createdAt: '2026-10-01T08:00:00Z', expiresAt: null, lastUsedAt: '2026-10-03T09:00:00Z', revokedAt: '2026-11-01T10:00:00Z' },
+  { id: 3, name: 'Chat-App', scopes: ['home:read', 'home:write', 'meters:read'], createdAt: '2026-11-30T08:00:00Z', expiresAt: null, lastUsedAt: '2026-11-30T08:10:00Z', revokedAt: null, viaOAuth: true },
+  { id: 2, name: 'Telefon', scopes: ['home:read', 'home:write'], createdAt: '2026-11-20T08:00:00Z', expiresAt: '2027-11-20T08:00:00Z', lastUsedAt: '2026-11-29T17:12:00Z', revokedAt: null, viaOAuth: false },
+  { id: 1, name: 'Alter Laptop', scopes: ['home:read'], createdAt: '2026-10-01T08:00:00Z', expiresAt: null, lastUsedAt: '2026-10-03T09:00:00Z', revokedAt: '2026-11-01T10:00:00Z', viaOAuth: false },
 ]
 
 const changes = [

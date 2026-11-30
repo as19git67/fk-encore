@@ -25,6 +25,7 @@ const router = createRouter({
     { path: '/login', component: { template: '<div />' } },
     { path: '/register', component: { template: '<div />' } },
     { path: '/profile', component: { template: '<div />' } },
+    { path: '/verbindung-erlauben', name: 'oauth-consent', component: { template: '<div />' } },
     // Fotos module
     { path: '/fotos', component: { template: '<div />' } },
     { path: '/fotos/einstellungen/scan-queue', name: 'fotos-settings-scan-queue', component: { template: '<div />' } },

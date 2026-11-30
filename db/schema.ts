@@ -6118,6 +6118,37 @@ export type McpScope = "home:read" | "home:write" | "meters:read" | "meters:read
 
 // A token an AI client sends as `Authorization: Bearer` to /mcp. Only the
 // SHA-256 of the token is stored; it is shown once.
+export type OAuthClientAuthMethod = "none" | "client_secret_post" | "client_secret_basic";
+
+// Clients that registered themselves for /mcp over OAuth (stage 7).
+export const oauthClients = pgTable("oauth_clients", {
+  id: serial("id").primaryKey(),
+  client_id: text("client_id").unique().notNull(),
+  client_secret_hash: text("client_secret_hash"),
+  client_name: text("client_name").notNull(),
+  redirect_uris: jsonb("redirect_uris").$type<string[]>().notNull().default([]),
+  token_endpoint_auth_method: text("token_endpoint_auth_method").$type<OAuthClientAuthMethod>().notNull().default("none"),
+  created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+  consented_at: timestamp("consented_at", { mode: "string", withTimezone: true }),
+});
+
+// One-time authorization codes (stage 7).
+export const oauthCodes = pgTable("oauth_codes", {
+  code_hash: text("code_hash").primaryKey(),
+  client_id: integer("client_id")
+    .notNull()
+    .references(() => oauthClients.id, { onDelete: "cascade" }),
+  user_id: integer("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  redirect_uri: text("redirect_uri").notNull(),
+  code_challenge: text("code_challenge").notNull(),
+  scopes: jsonb("scopes").$type<McpScope[]>().notNull().default([]),
+  resource: text("resource"),
+  expires_at: timestamp("expires_at", { mode: "string", withTimezone: true }).notNull(),
+  used_at: timestamp("used_at", { mode: "string", withTimezone: true }),
+});
+
 export const personalAccessTokens = pgTable(
   "personal_access_tokens",
   {
@@ -6132,6 +6163,10 @@ export const personalAccessTokens = pgTable(
     expires_at: timestamp("expires_at", { mode: "string", withTimezone: true }),
     last_used_at: timestamp("last_used_at", { mode: "string", withTimezone: true }),
     revoked_at: timestamp("revoked_at", { mode: "string", withTimezone: true }),
+    /** Set for a grant made through OAuth (stage 7). */
+    oauth_client_id: integer("oauth_client_id").references(() => oauthClients.id, { onDelete: "cascade" }),
+    refresh_hash: text("refresh_hash").unique(),
+    access_expires_at: timestamp("access_expires_at", { mode: "string", withTimezone: true }),
   },
   (table) => [index("personal_access_tokens_user_idx").on(table.user_id)],
 );

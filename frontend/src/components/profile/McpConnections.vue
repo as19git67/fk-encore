@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * Profil › Verbindungen (Haus › Anlagen, stage 6): personal access tokens
- * an AI client sends to /mcp, and what was written through them, with
- * "Rückgängig" per entry.
+ * Profil › Verbindungen (Haus › Anlagen, stages 6 and 7): personal access
+ * tokens an AI client sends to /mcp, connections a client made through
+ * OAuth, and what was written through them, with "Rückgängig" per entry.
  */
 import { computed, onMounted, ref } from 'vue'
 import Button from 'primevue/button'
@@ -169,6 +169,11 @@ onMounted(load)
         das Hausbuch lesen und hineinschreiben: Notizen, Messwerte, Bestände. Jeder Eintrag trägt den Namen der
         Verbindung und lässt sich hier rückgängig machen.
       </p>
+      <p class="description">
+        In einer Chat-App, die eigene Connectors mit Anmeldung kennt, genügt die Adresse unten: die App fragt
+        hier nach, du erlaubst den Zugriff, und die Verbindung erscheint in dieser Liste. Andere Clients
+        bekommen ein Zugriffstoken.
+      </p>
 
       <Message v-if="error" severity="error" :closable="true" class="mb" @close="error = null">{{ error }}</Message>
 
@@ -229,6 +234,7 @@ onMounted(load)
           <div class="token-main">
             <strong>{{ t.name }}</strong>
             <Tag :value="state(t).label" :severity="state(t).severity" />
+            <span v-if="t.viaOAuth" class="muted">angemeldet über die App</span>
           </div>
           <div class="muted">{{ t.scopes.map(scopeLabel).join(' · ') }}</div>
           <div class="muted">

@@ -17,6 +17,9 @@ import { isScope, scopeUsable, type McpScope } from "./scopes";
 
 /** Recognisable in a leaked log or a secret scanner. */
 export const TOKEN_PREFIX = "f4mil_pat_";
+/** Access and refresh tokens of a grant made through OAuth (stage 7, oauth.service.ts). */
+export const ACCESS_PREFIX = "f4mil_oat_";
+export const REFRESH_PREFIX = "f4mil_ort_";
 export const MAX_TOKENS_PER_USER = 20;
 /** Longest lifetime one can pick; "no expiry" stays possible. */
 export const MAX_TOKEN_DAYS = 3650;
@@ -33,6 +36,8 @@ export interface TokenDto {
   expiresAt: string | null;
   lastUsedAt: string | null;
   revokedAt: string | null;
+  /** Made by a client through OAuth, not by hand. */
+  viaOAuth: boolean;
 }
 
 export interface CreatedToken extends TokenDto {
@@ -51,6 +56,7 @@ function toDto(r: TokenRow): TokenDto {
     expiresAt: r.expires_at,
     lastUsedAt: r.last_used_at,
     revokedAt: r.revoked_at,
+    viaOAuth: r.oauth_client_id !== null,
   };
 }
 
@@ -134,7 +140,7 @@ export async function revokeToken(userId: number, tokenId: number): Promise<void
   if (row.revoked_at) return;
   await db
     .update(personalAccessTokens)
-    .set({ revoked_at: new Date().toISOString() })
+    .set({ revoked_at: new Date().toISOString(), refresh_hash: null })
     .where(eq(personalAccessTokens.id, row.id));
 }
 
@@ -158,12 +164,16 @@ export interface McpCaller {
 
 /** The caller behind a bearer token, or null for anything not a live token. */
 export async function resolveToken(token: string): Promise<McpCaller | null> {
-  if (!token.startsWith(TOKEN_PREFIX)) return null;
+  if (!token.startsWith(TOKEN_PREFIX) && !token.startsWith(ACCESS_PREFIX)) return null;
   const row = await dbFirst<TokenRow>(
     db.select().from(personalAccessTokens).where(eq(personalAccessTokens.token_hash, hashToken(token))),
   );
   if (!row || row.revoked_at) return null;
   if (row.expires_at !== null && Date.parse(row.expires_at) <= Date.now()) return null;
+  // An OAuth access token runs out after an hour; the client refreshes it.
+  if (row.oauth_client_id !== null && (!row.access_expires_at || Date.parse(row.access_expires_at) <= Date.now())) return null;
+  // A hand-made token never has the OAuth prefix and the other way round.
+  if (token.startsWith(ACCESS_PREFIX) !== (row.oauth_client_id !== null)) return null;
   // At most once a minute, so a busy client does not write on every call.
   if (!row.last_used_at || Date.now() - Date.parse(row.last_used_at) > 60_000) {
     await db
