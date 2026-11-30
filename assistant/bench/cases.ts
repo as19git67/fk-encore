@@ -638,6 +638,58 @@ export const BENCH_CASES: BenchCase[] = [
     results: { list_meters: METERS, latest_readings: { rows: [{ date: "2026-10-01", value: 1234.5, unit: "m³" }] } },
   },
   {
+    id: "home-howto",
+    title: "Anleitung einer Anlage",
+    question: "Wie entkalke ich den Perlator in der Küche?",
+    firstTools: ["list_home_systems", "home_system_detail"],
+    expect: [{ tool: "home_system_detail", args: { system_id: 21 } }],
+    results: {
+      list_home_systems: { rows: [{ id: 21, name: "Küchenarmatur", category: "sanitary", found_in: "Einzelteil: Perlator" }] },
+      home_system_detail: {
+        system: "Küchenarmatur",
+        guides: [{ title: "Perlator entkalken", text: "1. Perlator mit dem Schlüssel SW 22 abschrauben. 2. Über Nacht in Essigwasser legen. 3. Abspülen und handfest wieder einschrauben." }],
+        items: [{ item: "Perlator", attributes: "Gewinde: M24x1; Schlüsselweite: 22" }],
+      },
+    },
+  },
+  {
+    id: "home-softener-dictation",
+    title: "Diktat an der Enthärtung: Notiz und Messwert",
+    question: "Hab gerade Salz in die Enthärtung gefüllt, die Härte ist jetzt 6,5.",
+    firstTools: ["list_home_systems", "home_system_detail"],
+    expect: [
+      { tool: "add_home_note", args: { system_id: 22 } },
+      { tool: "record_meter_reading", args: { meter_id: 31, value: 6.5 } },
+    ],
+    results: {
+      list_home_systems: { rows: [{ id: 22, name: "Enthärtungsanlage", category: "water", location: "Keller" }] },
+      home_system_detail: {
+        system: "Enthärtungsanlage",
+        meters: [{ meter_id: 31, meter: "Härte nach Enthärtung", kind: "level", last_value: "7.1 °dH", target: "4–8 °dH" }],
+      },
+      add_home_note: PROPOSAL("Notiz an „Enthärtungsanlage“: „Salz nachgefüllt“"),
+      record_meter_reading: PROPOSAL("Messwert 6,5 °dH für „Härte nach Enthärtung“ erfassen"),
+    },
+  },
+  {
+    id: "home-empty-parts",
+    title: "Aufgebrauchte Ersatzteile",
+    question: "Welche Ersatzteile sind aufgebraucht?",
+    expect: [{ tool: "find_home_part", args: { empty: true } }],
+    results: { find_home_part: { rows: [{ id: 41, part: "Luftfilter G4", storage: "Keller, Regal 2", stock: 0, fits: "Lüftungsanlage" }] } },
+  },
+  {
+    id: "home-take-part",
+    title: "Ersatzteil entnommen",
+    question: "Ich habe gerade einen Luftfilter G4 aus dem Ersatzteillager genommen.",
+    firstTools: ["find_home_part", "adjust_part_stock"],
+    expect: [{ tool: "adjust_part_stock", args: { part_id: 41, delta: -1 } }],
+    results: {
+      find_home_part: { rows: [{ id: 41, part: "Luftfilter G4", storage: "Keller, Regal 2", stock: 3, fits: "Lüftungsanlage" }] },
+      adjust_part_stock: PROPOSAL("1 × „Luftfilter G4“ entnehmen (Bestand 3 → 2)"),
+    },
+  },
+  {
     id: "accounts",
     title: "Konten",
     question: "Welche Konten habe ich eigentlich alle?",

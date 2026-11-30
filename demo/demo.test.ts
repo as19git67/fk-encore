@@ -38,6 +38,9 @@ import {
   userRoles,
   users,
   userSubjectPersons,
+  homeParts,
+  homeSystemNotes,
+  homeSystems,
 } from "../db/schema";
 import { cancelDemo, getDemoStatus, removeDemo, startDemo } from "./demo";
 import { DEMO_SPOUSE } from "./names";
@@ -51,6 +54,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { UPLOAD_DIR } from "../photo/photo.service";
 import { planHousehold } from "./household";
+import { planHome } from "./home";
 import { planPhotos } from "./photos";
 import { planEnergy, PV_BOOKING_TAG } from "./energy";
 import { contentCounts, currentRun } from "./state";
@@ -152,10 +156,13 @@ describe("a demo run", () => {
     const bookings = await db.select({ id: financeTransaction.id }).from(financeTransaction).where(inArray(financeTransaction.account_id, accounts));
     expect(bookings).toHaveLength(total);
 
-    // Five meters with their monthly readings, through the meter service, owned by the admin.
-    const meterIds = await registered(runId, "meters");
-    expect(meterIds).toHaveLength(5);
-    const meterRows = await db.select().from(meters).where(inArray(meters.id, meterIds));
+    // Five meters with their monthly readings, through the meter service, owned by the admin;
+    // the sixth is the house's water hardness (a level, checked below).
+    const allMeterIds = await registered(runId, "meters");
+    expect(allMeterIds).toHaveLength(6);
+    const meterRows = await db.select().from(meters).where(and(inArray(meters.id, allMeterIds), eq(meters.kind, "counter")));
+    expect(meterRows).toHaveLength(5);
+    const meterIds = meterRows.map((m) => m.id);
     expect(meterRows.every((m) => m.owner_user_id === adminId)).toBe(true);
     expect(meterRows.map((m) => m.role).filter(Boolean).sort()).toEqual(["grid_export", "grid_import", "pv_production", "water_main"]);
     const readings = await db.select({ id: meterReadings.id }).from(meterReadings)
@@ -173,6 +180,23 @@ describe("a demo run", () => {
       .innerJoin(financeTag, eq(financeTag.id, financeTagTransaction.tag_id))
       .where(and(eq(financeTag.name, PV_BOOKING_TAG), inArray(financeTagTransaction.transaction_id, bookings.map((b) => b.id))));
     expect(tagged).toHaveLength(energy.bookings.length);
+
+    // The house: two systems of the small demo with their guides and notes, the parts that fit,
+    // and the water hardness as a level meter of the softener.
+    const homePlan = planHome(run.seed, "small", household);
+    const systemIds = await registered(runId, "home_systems");
+    expect(systemIds).toHaveLength(2);
+    const systemRows = await db.select().from(homeSystems).where(inArray(homeSystems.id, systemIds));
+    expect(systemRows.map((s) => s.name).sort()).toEqual(["Enthärtungsanlage", "Gas-Brennwerttherme"]);
+    expect(systemRows.every((s) => s.owner_user_id === adminId)).toBe(true);
+    expect(await registered(runId, "home_parts")).toHaveLength(homePlan.parts.length);
+    const noteRows = await db.select().from(homeSystemNotes).where(inArray(homeSystemNotes.system_id, systemIds));
+    expect(noteRows).toHaveLength(homePlan.systems.reduce((n, s) => n + s.notes.length, 0));
+    expect(noteRows.every((n) => n.noted_on <= "2026-10-26")).toBe(true);
+    const [level] = await db.select().from(meters).where(and(inArray(meters.id, allMeterIds), eq(meters.kind, "level")));
+    expect(level).toMatchObject({ name: "Härte nach Enthärtung", unit: "°dH" });
+    expect(systemRows.find((s) => s.name === "Enthärtungsanlage")!.id).toBe(level!.home_system_id);
+    expect(run.summary).toMatchObject({ home_systems: 2, home_parts: homePlan.parts.length });
 
     const [spouse] = await db.select({ id: users.id }).from(users).where(eq(users.email, DEMO_SPOUSE.email));
     expect(await registered(runId, "users")).toEqual([spouse.id]);
@@ -281,9 +305,15 @@ describe("a demo run", () => {
     const tariffIds = await registered(runId, "meter_electricity_tariffs");
     const businessIds = await registered(runId, "finance_business");
     const tagIds = await registered(runId, "finance_tag");
-    expect(meterIds).toHaveLength(5);
+    const systemIds = await registered(runId, "home_systems");
+    const partIds = await registered(runId, "home_parts");
+    expect(meterIds).toHaveLength(6);
+    expect(systemIds).toHaveLength(2);
 
     await removeRun(runId);
+
+    expect(await db.select().from(homeSystems).where(inArray(homeSystems.id, systemIds))).toHaveLength(0);
+    expect(await db.select().from(homeParts).where(inArray(homeParts.id, partIds))).toHaveLength(0);
 
     expect(await db.select().from(meters).where(inArray(meters.id, meterIds))).toHaveLength(0);
     expect(await db.select().from(meterElectricityTariffs).where(inArray(meterElectricityTariffs.id, tariffIds))).toHaveLength(0);

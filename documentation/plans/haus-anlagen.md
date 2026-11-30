@@ -413,6 +413,36 @@ clients come after the in-app assistant can already take dictation.
    printable handbook), the user manual chapter
    `documentation/handbuch/haus.md`, synthetic demo data for the demo
    household.
+   *Implemented (assistant part):* area `home` in `assistant/areas/home.ts`
+   with the read tools `list_home_systems`, `home_system_detail` (guides as
+   text without images, cut at 3,000 characters each and 9,000 per system;
+   items, parts, the ten newest notes, meters and documents only when the
+   system detail carries them) and `find_home_part` (`empty` = none left),
+   and the proposals `add_home_note`, `adjust_part_stock` (refused for an
+   uncounted part or more than is in stock) and `record_meter_reading`
+   (home area meters, borrowed by `home`; says when a level lands outside
+   its target) in `assistant/tools/home.ts`. Block kinds `home_systems`
+   and `home_parts`. The keyword `haus` matches only the whole word, so a
+   company named "…Haustechnik" stays with finance and documents. The full
+   catalog is now about 12,600 tokens; the schema budget rose to 13,500.
+   Benchmark cases `home-*`.
+   *Implemented (collections, handbook, manual, demo):* member types
+   `home_system` and `home_part` (migration 0326 widens the type checks and
+   adds the triggers that forget a member with its row), resolved with the
+   house visibility and `module.home` + `home.view`; the house lists take
+   `?collection=` with the chip, both detail pages carry "Ablegen".
+   Exporting systems and parts is one group `home`: a handbook PDF
+   (`home/handbook-pdf.ts`, built from `getSystemDetail`/`getPartDetail` as
+   the reader) with a title page, a chapter per system (facts, guides with
+   warning boxes and their photos, items, fitting parts, notes: the ten
+   newest, all or none via `home.notes` in the export options) and the
+   parts put in on their own as a closing list; linked meters and documents
+   stay out. Public links never show the house. Manual chapter
+   `documentation/handbuch/haus.md` (`HAU-*`). The demo lays five systems
+   (two in the small demo) with guides, items, parts and dated notes over
+   the span, plus the water hardness as a `level` meter of the softener
+   (`demo/home.ts`, `demo/home-writer.ts`); the assistant's benchmark
+   household leaves the house out.
 6. **MCP endpoint with access tokens.** Service `mcp/` with the
    Streamable HTTP endpoint, personal access tokens with scopes, the first
    tool set above on the shared tool definitions, `source = 'mcp'` on

@@ -212,11 +212,12 @@ export function listHomeShareGroups() {
   return apiFetch<{ householdId: number | null; groups: HomeShareGroup[] }>('/home/share-groups')
 }
 
-export function listHomeSystems(params: { q?: string; category?: string; archived?: boolean } = {}) {
+export function listHomeSystems(params: { q?: string; category?: string; archived?: boolean; collection?: number } = {}) {
   const q = new URLSearchParams()
   if (params.q) q.set('q', params.q)
   if (params.category) q.set('category', params.category)
   if (params.archived) q.set('archived', 'true')
+  if (params.collection !== undefined) q.set('collection', String(params.collection))
   const suffix = q.toString() ? `?${q}` : ''
   return apiFetch<{ systems: HomeSystemListItem[] }>(`/home/systems${suffix}`)
 }
@@ -402,11 +403,12 @@ export interface HomePartFields {
   groupId?: number | null
 }
 
-export function listHomeParts(params: { q?: string; empty?: boolean; systemId?: number } = {}) {
+export function listHomeParts(params: { q?: string; empty?: boolean; systemId?: number; collection?: number } = {}) {
   const q = new URLSearchParams()
   if (params.q) q.set('q', params.q)
   if (params.empty) q.set('empty', 'true')
   if (params.systemId !== undefined) q.set('systemId', String(params.systemId))
+  if (params.collection !== undefined) q.set('collection', String(params.collection))
   const suffix = q.toString() ? `?${q}` : ''
   return apiFetch<{ parts: HomePartListItem[] }>(`/home/parts${suffix}`)
 }

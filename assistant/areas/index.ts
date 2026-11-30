@@ -19,6 +19,7 @@ import { BUSINESSES_AREA } from "./businesses";
 import { DEPOT_AREA } from "./depot";
 import { DOCUMENTS_AREA } from "./documents";
 import { FINANCE_AREA } from "./finance";
+import { HOME_AREA } from "./home";
 import { METERS_AREA } from "./meters";
 import { PHOTOS_AREA } from "./photos";
 import { TAX_AREA } from "./tax";
@@ -32,6 +33,7 @@ export type AreaId =
   | "tax"
   | "photos"
   | "meters"
+  | "home"
   | "businesses"
   | "trips"
   | "writing";
@@ -64,6 +66,7 @@ export const AREAS: Area[] = [
   TAX_AREA,
   PHOTOS_AREA,
   METERS_AREA,
+  HOME_AREA,
   TRIPS_AREA,
   WRITING_AREA,
 ];

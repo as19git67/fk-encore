@@ -85,6 +85,8 @@ const TITLES: Record<string, string> = {
   meters: 'Zähler',
   readings: 'Zählerstände',
   consumption: 'Verbrauch',
+  home_systems: 'Anlagen',
+  home_parts: 'Ersatzteile',
   trip_plans: 'Reisepläne',
   positions: 'Wertpapiere',
   depot_transactions: 'Depotumsätze',
@@ -373,7 +375,7 @@ const analysisGroups = computed(() =>
     </div>
 
     <!-- Recaps, albums, meters: name, detail and their own page -->
-    <ul v-else-if="block.kind === 'recaps' || block.kind === 'albums' || block.kind === 'meters'" class="rows">
+    <ul v-else-if="block.kind === 'recaps' || block.kind === 'albums' || block.kind === 'meters' || block.kind === 'home_systems' || block.kind === 'home_parts'" class="rows">
       <li v-for="r in shown" :key="str(r.id)">
         <component
           :is="r.route ? 'RouterLink' : 'div'"
@@ -387,6 +389,9 @@ const analysisGroups = computed(() =>
             </span>
             <span v-else-if="block.kind === 'albums'" class="row-sub">
               {{ albumSub(r) }}
+            </span>
+            <span v-else-if="block.kind === 'home_systems' || block.kind === 'home_parts'" class="row-sub">
+              {{ str(r.subtitle) }}
             </span>
             <span v-else class="row-sub">
               {{ r.last_value !== null && r.last_value !== undefined ? `${str(r.last_value)} ${str(r.unit)} am ${date(r.last_read)}` : 'Noch kein Stand' }}

@@ -21,6 +21,7 @@ const DEFAULTS: ExportOptions = {
   album: { size: 'original', strip_metadata: false },
   security: { format: 'pdf' },
   meter: { format: 'pdf', from: null, to: null },
+  home: { notes: 'recent' },
   always_zip: false,
 }
 

@@ -90,6 +90,11 @@ export interface MeterExportOptions {
   to: string | null;
 }
 
+export interface HomeExportOptions {
+  /** Notes per system in the handbook: the newest ten, all, or none. */
+  notes: "recent" | "all" | "none";
+}
+
 export interface ExportOptions {
   document: DocumentExportOptions;
   transaction: TransactionExportOptions;
@@ -99,6 +104,8 @@ export interface ExportOptions {
   security: SecurityExportOptions;
   /** Meters and single readings. */
   meter: MeterExportOptions;
+  /** Systems and spare parts of the house: one handbook PDF. */
+  home: HomeExportOptions;
   /** Always a ZIP, even when one file would do. */
   always_zip: boolean;
 }
@@ -110,12 +117,15 @@ export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
   album: { size: "original", strip_metadata: false },
   security: { format: "pdf" },
   meter: { format: "pdf", from: null, to: null },
+  home: { notes: "recent" },
   always_zip: false,
 };
 
 /** Which part of the options a member type is exported with. */
 export function optionsKeyOf(type: CollectionEntityType): Exclude<keyof ExportOptions, "always_zip"> {
-  return type === "meter_reading" ? "meter" : type;
+  if (type === "meter_reading") return "meter";
+  if (type === "home_system" || type === "home_part") return "home";
+  return type;
 }
 
 export class ExportOptionsError extends Error {}
@@ -162,6 +172,7 @@ export function normalizeExportOptions(raw: unknown): ExportOptions {
   const tx = obj(o.transaction);
   const sec = obj(o.security);
   const meter = obj(o.meter);
+  const home = obj(o.home);
 
   const columns = Array.isArray(tx.columns)
     ? TRANSACTION_COLUMNS.filter((c) => (tx.columns as unknown[]).includes(c))
@@ -187,12 +198,13 @@ export function normalizeExportOptions(raw: unknown): ExportOptions {
     album: photoOptions(o.album, "album"),
     security: { format: pick(sec.format, TABLE_FORMATS, "pdf", "security.format") },
     meter: { format: pick(meter.format, TABLE_FORMATS, "pdf", "meter.format"), from, to },
+    home: { notes: pick(home.notes, ["recent", "all", "none"] as const, "recent", "home.notes") },
     always_zip: flag(o.always_zip, false),
   };
 }
 
 /** True when the type's export is one file rather than a folder of files. */
-export function isSingleFile(type: CollectionEntityType, options: ExportOptions): boolean {
+export function isSingleFile(type: CollectionEntityType | "home", options: ExportOptions): boolean {
   switch (type) {
     case "document":
       return options.document.format === "pdf";
@@ -205,13 +217,14 @@ export function isSingleFile(type: CollectionEntityType, options: ExportOptions)
 }
 
 /** Folder names inside the ZIP, one per type. */
-export const TYPE_FOLDERS: Record<Exclude<CollectionEntityType, "meter_reading">, string> = {
+export const TYPE_FOLDERS: Record<Exclude<CollectionEntityType, "meter_reading" | "home_system" | "home_part"> | "home", string> = {
   document: "Dokumente",
   photo: "Fotos",
   album: "Alben",
   transaction: "Buchungen",
   security: "Wertpapiere",
   meter: "Zaehler",
+  home: "Haus",
 };
 
 /**

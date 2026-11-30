@@ -27,6 +27,7 @@ import {
   mayManageShared,
   resolveShareGroup,
 } from "../lib/household";
+import { collectionScopeCondition } from "../collections/scope";
 import { likePattern, optionalText, requiredText } from "./input";
 import { listPartMedia, partCovers, removeMediaOfTarget, type HomeMedia } from "./media-store";
 
@@ -244,6 +245,8 @@ export interface ListPartsOptions {
   empty?: boolean;
   /** Only parts that fit this system. */
   systemId?: number;
+  /** Only the parts of this collection. */
+  collectionId?: number;
 }
 
 export async function listParts(userId: number, opts: ListPartsOptions = {}): Promise<HomePartListItem[]> {
@@ -251,6 +254,9 @@ export async function listParts(userId: number, opts: ListPartsOptions = {}): Pr
   const ownedGroupIds = await loadOwnedGroupIds(userId);
   const conditions: SQL[] = [visiblePartsWhere(userId, groupIds)];
   if (opts.empty) conditions.push(eq(homeParts.stock, 0));
+  if (opts.collectionId !== undefined) {
+    conditions.push(collectionScopeCondition("home_part", homeParts.id, opts.collectionId, userId));
+  }
   if (opts.systemId !== undefined) {
     conditions.push(
       sql`EXISTS (SELECT 1 FROM home_system_parts sp WHERE sp.part_id = ${homeParts.id}

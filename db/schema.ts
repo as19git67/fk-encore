@@ -1470,7 +1470,9 @@ export type CollectionEntityType =
   | "transaction"
   | "security"
   | "meter"
-  | "meter_reading";
+  | "meter_reading"
+  | "home_system"
+  | "home_part";
 
 /** The types held in `collection_members` — everything but documents. */
 export type CollectionMemberType = Exclude<CollectionEntityType, "document">;

@@ -61,6 +61,9 @@ const SUMMARY_LABELS: Record<string, string> = {
   meters: 'Zähler',
   meter_readings: 'Zählerstände',
   businesses: 'Betrieb (PV-Anlage)',
+  home_systems: 'Anlagen im Haus',
+  home_parts: 'Ersatzteile',
+  home_notes: 'Notizen an Anlagen',
 }
 
 const FIELD_LABELS: Record<DemoTruthField, string> = {
@@ -78,6 +81,7 @@ const STAGE_LABELS: Record<string, string> = {
   documents: 'Dokumente',
   photos: 'Fotos',
   meters: 'Zähler',
+  home: 'Haus',
   remove: 'Entfernen',
 }
 

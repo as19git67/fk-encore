@@ -7,7 +7,7 @@
  * and the card says where it found the term.
  */
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Select from 'primevue/select'
 import PageLayout from '../components/layout/PageLayout.vue'
@@ -18,6 +18,7 @@ import ErrorBanner from '../components/layout/ErrorBanner.vue'
 import HomeSystemDialog from '../components/home/HomeSystemDialog.vue'
 import { useListSearch, useListToolbar, useListView, type FilterChip } from '../composables/useListToolbar'
 import { useAuthStore } from '../stores/auth'
+import { collectionName } from '../composables/useCollectionNames'
 import { anchorKey, saveListAnchor } from '../utils/listAnchor'
 import {
   HOME_CATEGORY_ICONS,
@@ -33,6 +34,17 @@ import { parseLocalDate } from '../utils/dateFormat'
 const ANCHOR_KEY = 'haus-anlagen'
 
 const router = useRouter()
+const route = useRoute()
+
+/** `?collection=` limits the list to one collection's systems (#1548). */
+const collectionScope = computed<number | null>(() => {
+  const id = Number(route.query.collection)
+  return Number.isInteger(id) && id > 0 ? id : null
+})
+function clearCollectionScope() {
+  const { collection: _drop, ...rest } = route.query
+  void router.replace({ query: rest })
+}
 const auth = useAuthStore()
 const canManage = computed(() => auth.hasPermission('home.manage'))
 
@@ -74,12 +86,20 @@ const filterChips = computed<FilterChip[]>(() => {
   if (state.value !== 'active') {
     chips.push({ key: 'state', label: 'Archiviert', remove: () => { state.value = 'active' } })
   }
+  if (collectionScope.value) {
+    chips.unshift({
+      key: 'collection',
+      label: `Sammelmappe: ${collectionName(collectionScope.value)}`,
+      remove: clearCollectionScope,
+    })
+  }
   return chips
 })
 
 function clearFilters() {
   category.value = 'all'
   state.value = 'active'
+  if (collectionScope.value) clearCollectionScope()
 }
 
 const toolbar = useListToolbar({
@@ -106,6 +126,7 @@ async function load() {
       q: search.term.value || undefined,
       category: category.value === 'all' ? undefined : category.value,
       archived: state.value === 'archived',
+      collection: collectionScope.value ?? undefined,
     })
     systems.value = res.systems
   } catch (err: any) {
@@ -115,7 +136,7 @@ async function load() {
   }
 }
 
-watch([() => search.term.value, category, state], () => void load())
+watch([() => search.term.value, category, state, collectionScope], () => void load())
 
 function open(system: Pick<HomeSystemListItem, 'id'>) {
   saveListAnchor(ANCHOR_KEY, { kind: 'home-system', id: system.id })

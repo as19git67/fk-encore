@@ -13,6 +13,7 @@
  * in parts.service.ts.
  */
 
+import { parseCollectionId } from "../collections/scope";
 import { api, APIError, type Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { requirePermission } from "../user/auth-handler";
@@ -40,13 +41,20 @@ interface ListPartsRequest {
   /** Only parts with none left. */
   empty?: Query<boolean>;
   systemId?: Query<number>;
+  /** Only the parts of this collection. */
+  collection?: Query<number>;
 }
 
 export const listHomeParts = api(
   { expose: true, method: "GET", path: "/home/parts", auth: true },
   async (req: ListPartsRequest): Promise<{ parts: HomePartListItem[] }> => {
     const userId = requireUser("home.view");
-    return { parts: await listParts(userId, { q: req.q, empty: req.empty ?? false, systemId: req.systemId }) };
+    return { parts: await listParts(userId, {
+        q: req.q,
+        empty: req.empty ?? false,
+        systemId: req.systemId,
+        collectionId: parseCollectionId(req.collection),
+      }) };
   },
 );
 

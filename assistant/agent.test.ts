@@ -15,6 +15,7 @@ import { CHECK_ANSWER_NAME, isCheckRequest, ungroundedNudge, unverifiedNote } fr
 const EVERYTHING = [
   "module.finance", "finance.view", "module.documents", "documents.view",
   "module.photos", "photos.view", "module.meters", "meters.view",
+  "module.home", "home.view",
 ];
 const USER = { userID: "7", permissions: EVERYTHING };
 const NOW = new Date(2026, 9, 15, 10, 0, 0); // Thursday, 15 October 2026, local
@@ -247,11 +248,11 @@ describe("the loop", () => {
       { ...answer("Hallo."), usage: { n_ctx: 30000, prompt_tokens: 900, completion_tokens: 4 } },
     ]);
     const res = await runTurn({
-      user: USER, history, question: "Hallo?", tools: [], chat: fn, now: NOW, contextTokens: 7000,
+      user: USER, history, question: "Hallo?", tools: [], chat: fn, now: NOW, contextTokens: 7500,
     });
-    expect(res.context).toMatchObject({ used: 904, window: 30000, historyTurns: 2, keptTurns: 1, digested: 0, budget: 7000 - 1024 });
+    expect(res.context).toMatchObject({ used: 904, window: 30000, historyTurns: 2, keptTurns: 1, digested: 0, budget: 7500 - 1024 });
     expect(res.context.estimated).toBeGreaterThan(0);
-    expect(res.context.estimated).toBeLessThanOrEqual(7000 - 1024);
+    expect(res.context.estimated).toBeLessThanOrEqual(7500 - 1024);
   });
 
   it("budgets against the model's window, learnt from the first reply, and forgets the oldest first", async () => {
@@ -269,9 +270,9 @@ describe("the loop", () => {
       );
       historyDigests[`h${i}`] = `[earlier result of x: turn ${i}]`;
     }
-    const { fn, requests } = scripted([{ ...answer("Ja."), usage: { n_ctx: 8500, prompt_tokens: 3000, completion_tokens: 2 } }]);
+    const { fn, requests } = scripted([{ ...answer("Ja."), usage: { n_ctx: 9000, prompt_tokens: 3000, completion_tokens: 2 } }]);
     const res = await runTurn({
-      user: USER, history, historyDigests, question: "Und?", tools: [], chat: fn, now: NOW, contextWindow: 8500,
+      user: USER, history, historyDigests, question: "Und?", tools: [], chat: fn, now: NOW, contextWindow: 9000,
     });
     const sent = requests[0]!.messages;
     // Every question stays; the oldest results shrank to their digests, the newest are whole.
@@ -281,7 +282,7 @@ describe("the loop", () => {
     expect(results.at(-1)).toBe("zeile 7 ".repeat(400));
     expect(res.context.digested).toBeGreaterThan(0);
     expect(res.context.digested).toBeLessThan(8);
-    expect(res.context.window).toBe(8500);
+    expect(res.context.window).toBe(9000);
     expect(res.context.keptTurns).toBe(8);
     __resetCalibrationForTests();
   });
@@ -776,7 +777,7 @@ describe("the router and the area packages (stage 1 of assistent-wegfindung.md)"
       calls(["list_meters", {}]),
       answer("Keine Zähler."),
     ]);
-    const res = await runTurn({ user: USER, history: [], question: "Was haben wir im Haus so alles installiert?", tools: catalogFor(USER), chat: fn, now: NOW, routeModel: true });
+    const res = await runTurn({ user: USER, history: [], question: "Was haben wir so alles installiert?", tools: catalogFor(USER), chat: fn, now: NOW, routeModel: true });
     expect(requests[0]!.tool_choice).toBe("required");
     expect(names(requests[0]!)).toEqual(["choose_areas"]);
     expect(names(requests[1]!)).toEqual(["describe_tools", "switch_area", "list_meters", "latest_readings", "consumption_report"]);

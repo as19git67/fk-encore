@@ -51,6 +51,7 @@ import {
   mayManageShared,
   resolveShareGroup,
 } from "../lib/household";
+import { collectionScopeCondition } from "../collections/scope";
 import { likePattern, MAX_TEXT, optionalText, requiredText } from "./input";
 import {
   setSystemDocumentLinks,
@@ -229,6 +230,8 @@ export interface ListSystemsOptions {
   category?: string;
   /** false (default): only active systems; true: only archived ones. */
   archived?: boolean;
+  /** Only the systems of this collection, archived or not. */
+  collectionId?: number;
 }
 
 const sharingColumns = {
@@ -262,8 +265,12 @@ export async function listSystems(
   const ownedGroupIds = await loadOwnedGroupIds(userId);
   const conditions: SQL[] = [
     visibleSystemsWhere(userId, groupIds),
-    opts.archived ? isNotNull(homeSystems.archived_at) : isNull(homeSystems.archived_at),
   ];
+  if (opts.collectionId !== undefined) {
+    conditions.push(collectionScopeCondition("home_system", homeSystems.id, opts.collectionId, userId));
+  } else {
+    conditions.push(opts.archived ? isNotNull(homeSystems.archived_at) : isNull(homeSystems.archived_at));
+  }
   if (opts.category) conditions.push(eq(homeSystems.category, normalizeCategory(opts.category)));
 
   const term = (opts.q ?? "").trim();

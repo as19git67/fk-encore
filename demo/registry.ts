@@ -14,6 +14,8 @@ export const DEMO_TABLES = [
   "photos",
   "documents",
   "finance_business",
+  "home_systems",
+  "home_parts",
   "meters",
   "meter_electricity_tariffs",
   "finance_account",

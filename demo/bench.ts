@@ -74,7 +74,7 @@ export async function layBenchHousehold(ownerId: number, opts: BenchHouseholdOpt
     .returning({ id: demoRun.id });
   await executeRun(row.id, {
     today: opts.today,
-    parts: { depot: opts.depot ?? false, photos: opts.photos ?? false },
+    parts: { depot: opts.depot ?? false, photos: opts.photos ?? false, home: false },
     spouseEmail: spouseEmailFor(row.id),
     accountSeries: accountSeriesFor(row.id),
   });

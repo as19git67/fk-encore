@@ -76,7 +76,17 @@ export const clients = {
   collections: {
     createAnyCollection: vi.fn(),
   },
+  home: {
+    listHomeSystems: vi.fn(),
+    getHomeSystem: vi.fn(),
+    listHomeParts: vi.fn(),
+    getHomePart: vi.fn(),
+    createHomeNote: vi.fn(),
+    adjustHomePartStock: vi.fn(),
+  },
   meter: {
+    getMeter: vi.fn(),
+    addReading: vi.fn(),
     listMeters: vi.fn(),
     listReadings: vi.fn(),
     getMeterReport: vi.fn(),
@@ -99,7 +109,7 @@ export const clients = {
 
 /** Forget scripted answers and recorded calls of the service endpoints. */
 export function resetClients(): void {
-  for (const service of [clients.finance, clients.documents, clients.photo, clients.meter, clients.feed, clients.collections]) {
+  for (const service of [clients.finance, clients.documents, clients.photo, clients.meter, clients.home, clients.feed, clients.collections]) {
     for (const fn of Object.values(service)) fn.mockReset();
   }
   clients.push.notifyAssistantAnswer.mockReset();
@@ -110,7 +120,7 @@ export function resetClients(): void {
 export function calledEndpoints(): string[] {
   const calls: Array<{ name: string; order: number }> = [];
   for (const [service, endpoints] of Object.entries({
-    finance: clients.finance, documents: clients.documents, photo: clients.photo, meter: clients.meter, feed: clients.feed, collections: clients.collections,
+    finance: clients.finance, documents: clients.documents, photo: clients.photo, meter: clients.meter, home: clients.home, feed: clients.feed, collections: clients.collections,
   })) {
     for (const [name, fn] of Object.entries(endpoints)) {
       fn.mock.invocationCallOrder.forEach((order) => calls.push({ name: `${service}.${name}`, order }));

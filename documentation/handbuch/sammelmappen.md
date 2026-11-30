@@ -1,7 +1,8 @@
 # Sammelmappen, Basket, Exporte und geteilte Links
 
 Modulübergreifend: Fotos, Alben, Dokumente, Buchungen, Wertpapiere,
-Zähler und Zählerstände lassen sich in benannten Mappen sammeln,
+Zähler, Zählerstände sowie Anlagen und Ersatzteile des Hauses lassen sich
+in benannten Mappen sammeln,
 typisiert oder gemischt. Der Basket ist die eine unbenannte Mappe des
 Nutzers auf dem Server. Exporte gibt es je Typ mit Profilen, Versand
 über Teilen-Menü, E-Mail und Download-Link, anonyme Freigabelinks und
@@ -264,8 +265,8 @@ Fotobuch gestalten).
   2. „Link kopieren“; „Link beenden“ (Dialog „Link beenden?“).
 - **Ergebnis:** Seite `GTL` „immer aktuell“: Fotos ohne Metadaten, Alben
   als Abschnitte, Dokumente zum Herunterladen.
-- **Fehler und Grenzfälle:** Buchungen, Wertpapiere und Zähler erscheinen
-  im Link nicht.
+- **Fehler und Grenzfälle:** Buchungen, Wertpapiere, Zähler, Anlagen und
+  Ersatzteile erscheinen im Link nicht.
 - **Test:** –
 
 ---
@@ -280,7 +281,9 @@ Dialog mit drei Reitern: Zusammenstellen, Verlauf, Regelmäßig.
   gespeichertes), je Typ seine Optionen (Dokumente: Ein PDF oder
   Originale (ZIP); Fotos: Original oder Groß (2560 px); Buchungen: PDF,
   Excel, CSV, Spalten, nach Konto gruppieren mit Reihenfolge der Konten;
-  Zähler: Zeitraum Anfang/heute), „Datei erstellen“
+  Zähler: Zeitraum Anfang/heute; Anlagen und Ersatzteile: ein Handbuch
+  als PDF, Notizen je Anlage „Die neuesten 10“, „Alle“ oder „Keine“),
+  „Datei erstellen“
 - **Recht:** Zugriff
 - **Vorbedingung:** Mappe nicht leer
 - **Schritte:**
