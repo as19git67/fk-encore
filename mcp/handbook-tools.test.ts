@@ -78,6 +78,9 @@ async function cleanup(): Promise<void> {
   if (userIds.length) {
     await db.execute(sql`DELETE FROM meters WHERE owner_user_id IN (${sql.join(userIds, sql`, `)})`);
     await db.execute(sql`DELETE FROM home_systems WHERE owner_user_id IN (${sql.join(userIds, sql`, `)})`);
+    // A part's photos have no system to go with; they go first, or the nightly sweep of another test finds them.
+    await db.execute(sql`DELETE FROM home_media WHERE target_kind = 'part' AND target_id IN (
+      SELECT id FROM home_parts WHERE owner_user_id IN (${sql.join(userIds, sql`, `)}))`);
     await db.execute(sql`DELETE FROM home_parts WHERE owner_user_id IN (${sql.join(userIds, sql`, `)})`);
     await db.delete(users).where(inArray(users.id, userIds));
     userIds.length = 0;
