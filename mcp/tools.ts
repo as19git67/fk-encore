@@ -1,6 +1,9 @@
 /**
- * The tools an AI client calls over /mcp (Haus › Anlagen, stage 6; the table
- * "Tools (first set)" in documentation/plans/haus-anlagen.md). Every tool
+ * The tools an AI client calls over /mcp (Haus › Anlagen, stage 6; the tables
+ * "Tools (first set)" and "Tools (second set)" in
+ * documentation/plans/haus-anlagen.md). The second set is defined once next
+ * to its module (`home/tools.ts`, `meter/tools.ts`) and shared with the
+ * assistant; `fromShared` runs it here and logs the change. Every tool
  * runs as the token's user through the same module functions as the web app
  * — visibility, validation and monotony of counters included — never SQL of
  * its own. Each write is logged in `mcp_changes` with the state before, and
@@ -28,6 +31,9 @@ import {
 import { adjustStock, createPart, getPartDetail, linkPart, listParts, updatePart } from "../home/parts.service";
 import { listMeters } from "../meter/meter.service";
 import { addReading } from "../meter/readings.service";
+import { HOME_MCP_WRITE_TOOLS } from "../home/tools";
+import { METER_SHARED_WRITE_TOOLS } from "../meter/tools";
+import type { SharedWriteTool } from "../lib/tool-kit";
 import { recordChange } from "./changes.service";
 import { McpToolError, resolveNamed } from "./resolve";
 import { scopeUsable, type McpScope } from "./scopes";
@@ -447,7 +453,7 @@ const updatePartStock: McpTool = {
     const before = await partState(p.id);
     let next: number;
     if (stock !== undefined) {
-      await updatePart(caller.userId, p.id, { stock });
+      await updatePart(caller.userId, p.id, { stock, via: caller.clientName });
       next = stock;
     } else {
       if (before.stock === null) {
@@ -535,7 +541,7 @@ const appendToGuide: McpTool = {
   name: "append_to_guide",
   title: "An eine Anleitung anhängen",
   description:
-    "Appends a section in Markdown to a guide of a system, as a new version that can be undone. guide is its title; it may be left out when the system has one guide. Replacing a whole guide is not offered.",
+    "Appends a section in Markdown to a guide of a system, as a new version that can be undone. guide is its title; it may be left out when the system has one guide. A system without a guide gets its first one, \"Anleitung\". Replacing a whole guide is not offered; create_guide adds a further guide.",
   scope: "home:write",
   writes: true,
   inputSchema: {
@@ -553,12 +559,27 @@ const appendToGuide: McpTool = {
     const markdown = required(args, "markdown", MAX_APPEND_CHARS);
     const d = await getSystemDetail(caller.userId, s.id);
     let guide: (typeof d.guides)[number];
+    if (d.guides.length === 0) {
+      // Nothing to append to: the section becomes the first guide.
+      const { id } = await createGuide(caller.userId, s.id, { title: "Anleitung", body: markdown, via: caller.clientName });
+      const row = await dbFirst<{ updated_at: string }>(
+        db.select({ updated_at: homeSystemGuides.updated_at }).from(homeSystemGuides).where(eq(homeSystemGuides.id, id)),
+      );
+      const summary = `Erste Anleitung „Anleitung“ an „${s.name}“ angelegt.`;
+      await recordChange(caller, {
+        tool: "append_to_guide",
+        kind: "guide",
+        targetId: id,
+        summary,
+        previous: null,
+        result: { systemId: s.id, updatedAt: row!.updated_at },
+      });
+      return { text: summary, data: { systemId: s.id, guideId: id, guide: "Anleitung", length: markdown.length } };
+    }
     if (args.guide === undefined || args.guide === null) {
       if (d.guides.length !== 1) {
         throw new McpToolError(
-          d.guides.length
-            ? `„${s.name}“ has ${d.guides.length} guides: ${d.guides.map((g) => g.title).join("; ")}. Say which one.`
-            : `„${s.name}“ has no guide yet; the user adds one in the app.`,
+          `„${s.name}“ has ${d.guides.length} guides: ${d.guides.map((g) => g.title).join("; ")}. Say which one.`,
         );
       }
       guide = d.guides[0]!;
@@ -636,6 +657,35 @@ const createHomeSystem: McpTool = {
   },
 };
 
+/**
+ * A tool of the second set: plan (names resolved, values checked), then
+ * apply as the token's user, then the change goes into the undo log.
+ */
+function fromShared(tool: SharedWriteTool): McpTool {
+  return {
+    name: tool.name,
+    title: tool.title,
+    description: tool.description,
+    scope: tool.scope,
+    writes: true,
+    inputSchema: tool.inputSchema,
+    async run(caller, args) {
+      const as = { userId: caller.userId, permissions: caller.permissions, via: caller.clientName };
+      const planned = await tool.plan(as, args);
+      const done = await tool.apply(as, planned.input);
+      await recordChange(caller, {
+        tool: tool.name,
+        kind: done.change.kind,
+        targetId: done.change.targetId,
+        summary: done.text,
+        previous: done.change.previous,
+        result: done.change.result,
+      });
+      return { text: done.text, data: done.data };
+    },
+  };
+}
+
 export const MCP_TOOLS: readonly McpTool[] = [
   listHomeSystems,
   getHomeSystem,
@@ -646,4 +696,6 @@ export const MCP_TOOLS: readonly McpTool[] = [
   addPart,
   appendToGuide,
   createHomeSystem,
+  ...HOME_MCP_WRITE_TOOLS.map(fromShared),
+  ...METER_SHARED_WRITE_TOOLS.map(fromShared),
 ];

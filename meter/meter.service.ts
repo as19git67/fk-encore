@@ -374,6 +374,7 @@ const meterWithSharingColumns = {
   home_system_id: meters.home_system_id,
   owner_user_id: meters.owner_user_id,
   group_id: meters.group_id,
+  created_via: meters.created_via,
   created_at: meters.created_at,
   updated_at: meters.updated_at,
   owner_name: users.name,
@@ -419,6 +420,8 @@ export interface MeterDetail extends MeterListItem {
   createdAt: string;
   updatedAt: string;
   photoPath: string | null;
+  /** The MCP client that created it; null = the app. */
+  createdVia: string | null;
   /** Full device history, newest installation first. */
   devices: DeviceDto[];
 }
@@ -451,6 +454,8 @@ export interface CreateMeterInput extends MeterLevelInput {
   decimals?: number;
   groupId?: number | null;
   device: InitialDeviceInput;
+  /** The MCP client creating it; omitted for the app. */
+  via?: string | null;
 }
 
 export interface UpdateMeterInput extends MeterLevelInput {
@@ -701,6 +706,7 @@ export async function createMeter(
         home_system_id: homeSystemId,
         owner_user_id: userId,
         group_id: groupId,
+        created_via: input.via ?? null,
       })
       .returning({ id: meters.id });
     await tx.insert(meterDevices).values({
@@ -746,6 +752,22 @@ export async function updateMeter(
       updated_at: new Date().toISOString(),
     })
     .where(eq(meters.id, meterId));
+}
+
+/** A meter's last change and how many readings it has; null when it is gone. */
+export async function meterStamp(meterId: number): Promise<{ updatedAt: string; readings: number } | null> {
+  const [row] = await dbAll<{ updated_at: string }>(
+    db.select({ updated_at: meters.updated_at }).from(meters).where(eq(meters.id, meterId)),
+  );
+  if (!row) return null;
+  const [n] = await dbAll<{ n: number }>(
+    db
+      .select({ n: count() })
+      .from(meterReadings)
+      .innerJoin(meterDevices, eq(meterDevices.id, meterReadings.device_id))
+      .where(eq(meterDevices.meter_id, meterId)),
+  );
+  return { updatedAt: row.updated_at, readings: Number(n?.n ?? 0) };
 }
 
 export async function deleteMeter(userId: number, meterId: number): Promise<void> {
@@ -831,6 +853,7 @@ export async function getMeterDetail(
     ...kindFields(m, activeLatest?.value ?? null),
     ...sharingFields(userId, m, ownedGroupIds),
     photoPath: m.photo_path,
+    createdVia: m.created_via,
     createdAt: m.created_at,
     updatedAt: m.updated_at,
     activeDeviceSerial: active?.serial_number ?? null,

@@ -361,6 +361,7 @@ const homeSystemColumns = {
   group_id: homeSystems.group_id,
   archived_at: homeSystems.archived_at,
   created_via: homeSystems.created_via,
+  updated_via: homeSystems.updated_via,
   created_at: homeSystems.created_at,
   updated_at: homeSystems.updated_at,
 };
@@ -486,6 +487,10 @@ export interface HomeItem {
   partId: number | null;
   partName: string | null;
   sort: number;
+  /** The MCP client that created it, and that changed it last; null = the app. */
+  createdVia: string | null;
+  updatedVia: string | null;
+  updatedAt: string;
 }
 
 export interface HomeNote {
@@ -512,6 +517,8 @@ export interface HomeSystemDetail extends Sharing {
   archived: boolean;
   /** The MCP client that created it; null = the app. */
   createdVia: string | null;
+  /** The MCP client of the last change of its data; null = the app. */
+  updatedVia: string | null;
   createdAt: string;
   updatedAt: string;
   guides: HomeGuide[];
@@ -625,6 +632,7 @@ export async function getSystemDetail(
     description: row.description,
     archived: row.archived_at !== null,
     createdVia: row.created_via,
+    updatedVia: row.updated_via,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...sharingOf(userId, row, ownedGroupIds),
@@ -646,6 +654,9 @@ export async function getSystemDetail(
       partId: i.part_id !== null && partNames.has(i.part_id) ? i.part_id : null,
       partName: i.part_id !== null ? (partNames.get(i.part_id) ?? null) : null,
       sort: i.sort,
+      createdVia: i.created_via,
+      updatedVia: i.updated_via,
+      updatedAt: i.updated_at,
     })),
     notes: notes.map((n) => ({
       id: n.id,
@@ -718,6 +729,8 @@ export async function updateSystem(
   // Changing the sharing is an explicit choice: undefined leaves it alone.
   if (patch.groupId !== undefined) set.group_id = await resolveShareGroup(userId, patch.groupId);
   if (patch.archived !== undefined) set.archived_at = patch.archived ? new Date().toISOString() : null;
+  // A change by the app clears the mark of an MCP client, like a guide's.
+  set.updated_via = patch.via ?? null;
   await db.update(homeSystems).set(set).where(eq(homeSystems.id, systemId));
 }
 
@@ -917,6 +930,8 @@ export interface ItemInput {
   attributes?: HomeItemAttribute[];
   /** The part this unit takes; it is fitted to the system as well. */
   partId?: number | null;
+  /** The MCP client writing it; omitted for the app. */
+  via?: string | null;
 }
 
 /** A part for an item: one the caller sees, then fitted to the system. */
@@ -960,6 +975,7 @@ export async function createItem(
       attributes: normalizeAttributes(input.attributes),
       part_id: await itemPart(userId, systemId, input.partId),
       sort: Number(next),
+      created_via: input.via ?? null,
     })
     .returning({ id: homeSystemItems.id });
   await touchSystem(systemId);
@@ -980,6 +996,8 @@ export async function updateItem(
   if (patch.partId !== undefined) set.part_id = await itemPart(userId, systemId, patch.partId);
   if (patch.sort !== undefined) set.sort = Math.trunc(patch.sort);
   if (Object.keys(set).length === 0) return;
+  set.updated_at = new Date().toISOString();
+  set.updated_via = patch.via ?? null;
   await db.update(homeSystemItems).set(set).where(eq(homeSystemItems.id, item.id));
   await touchSystem(systemId);
 }
@@ -1076,4 +1094,111 @@ export async function setSystemParts(userId: number, systemId: number, partIds: 
   await loadVisibleSystem(userId, systemId);
   await setSystemPartLinks(userId, systemId, partIds);
   await touchSystem(systemId);
+}
+
+// ── For the shared write tools (home/tools.ts) ──────────────────────────────
+
+/** A guide, item or note of a visible system, named for a tool. */
+export interface HandbookEntry {
+  id: number;
+  systemId: number;
+  systemName: string;
+  systemLocation: string | null;
+  /** Title of a guide, label of an item, text of a note. */
+  name: string;
+  location: string | null;
+  /** A note's day. */
+  notedOn: string | null;
+}
+
+/** Every guide, item or note of the systems the caller sees. */
+export async function listHandbookEntries(
+  userId: number,
+  kind: "guide" | "item" | "note",
+): Promise<HandbookEntry[]> {
+  const groupIds = await loadUserGroupIds(userId);
+  const visible = visibleSystemsWhere(userId, groupIds);
+  const system = { systemId: homeSystems.id, systemName: homeSystems.name, systemLocation: homeSystems.location };
+  if (kind === "guide") {
+    const rows = await dbAll<{ id: number; name: string } & Pick<HandbookEntry, "systemId" | "systemName" | "systemLocation">>(
+      db
+        .select({ id: homeSystemGuides.id, name: homeSystemGuides.title, ...system })
+        .from(homeSystemGuides)
+        .innerJoin(homeSystems, eq(homeSystems.id, homeSystemGuides.system_id))
+        .where(visible)
+        .orderBy(asc(homeSystems.name), asc(homeSystemGuides.sort), asc(homeSystemGuides.id)),
+    );
+    return rows.map((r) => ({ ...r, location: null, notedOn: null }));
+  }
+  if (kind === "item") {
+    const rows = await dbAll<{ id: number; name: string; location: string | null } & Pick<HandbookEntry, "systemId" | "systemName" | "systemLocation">>(
+      db
+        .select({ id: homeSystemItems.id, name: homeSystemItems.label, location: homeSystemItems.location, ...system })
+        .from(homeSystemItems)
+        .innerJoin(homeSystems, eq(homeSystems.id, homeSystemItems.system_id))
+        .where(visible)
+        .orderBy(asc(homeSystems.name), asc(homeSystemItems.sort), asc(homeSystemItems.id)),
+    );
+    return rows.map((r) => ({ ...r, notedOn: null }));
+  }
+  const rows = await dbAll<{ id: number; name: string; notedOn: string } & Pick<HandbookEntry, "systemId" | "systemName" | "systemLocation">>(
+    db
+      .select({ id: homeSystemNotes.id, name: homeSystemNotes.body, notedOn: homeSystemNotes.noted_on, ...system })
+      .from(homeSystemNotes)
+      .innerJoin(homeSystems, eq(homeSystems.id, homeSystemNotes.system_id))
+      .where(visible)
+      .orderBy(desc(homeSystemNotes.noted_on), desc(homeSystemNotes.id)),
+  );
+  return rows.map((r) => ({ ...r, location: null }));
+}
+
+/** When a system last changed (it or anything on it); null when it is gone. */
+export async function systemStamp(systemId: number): Promise<string | null> {
+  const row = await dbFirst<{ updated_at: string }>(
+    db.select({ updated_at: homeSystems.updated_at }).from(homeSystems).where(eq(homeSystems.id, systemId)),
+  );
+  return row?.updated_at ?? null;
+}
+
+/** A guide's last change and its author; null when it is gone. */
+export async function guideStamp(
+  guideId: number,
+): Promise<{ systemId: number; updatedAt: string; body: string; by: string | null } | null> {
+  const row = await dbFirst<{ system_id: number; updated_at: string; body: string; by: string | null }>(
+    db
+      .select({
+        system_id: homeSystemGuides.system_id,
+        updated_at: homeSystemGuides.updated_at,
+        body: homeSystemGuides.body,
+        by: users.name,
+      })
+      .from(homeSystemGuides)
+      .leftJoin(users, eq(users.id, homeSystemGuides.updated_by))
+      .where(eq(homeSystemGuides.id, guideId)),
+  );
+  return row ? { systemId: row.system_id, updatedAt: row.updated_at, body: row.body, by: row.by } : null;
+}
+
+/** An item as stored; null when it is gone. */
+export async function itemState(itemId: number): Promise<{
+  systemId: number;
+  label: string;
+  location: string | null;
+  attributes: HomeItemAttribute[];
+  partId: number | null;
+  updatedAt: string;
+} | null> {
+  const row = await dbFirst<typeof homeSystemItems.$inferSelect>(
+    db.select().from(homeSystemItems).where(eq(homeSystemItems.id, itemId)),
+  );
+  return row
+    ? {
+        systemId: row.system_id,
+        label: row.label,
+        location: row.location,
+        attributes: row.attributes ?? [],
+        partId: row.part_id,
+        updatedAt: row.updated_at,
+      }
+    : null;
 }

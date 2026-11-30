@@ -22,6 +22,7 @@ export const MCP_SCOPES: readonly ScopeInfo[] = [
   { scope: "home:write", label: "Notizen, Ersatzteile, Anleitungen und Anlagen schreiben", permissions: ["module.home", "home.view", "home.manage"] },
   { scope: "meters:read", label: "Messwerte und Zählerstände lesen", permissions: ["module.meters", "meters.view"] },
   { scope: "meters:read_entry", label: "Messwerte und Zählerstände erfassen", permissions: ["module.meters", "meters.view", "meters.read_entry"] },
+  { scope: "meters:manage", label: "Neue Zähler und Messpunkte anlegen", permissions: ["module.meters", "meters.view", "meters.manage"] },
 ];
 
 const BY_SCOPE = new Map(MCP_SCOPES.map((s) => [s.scope, s]));

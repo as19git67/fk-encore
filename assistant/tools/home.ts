@@ -9,6 +9,9 @@
  */
 
 import { home, meter } from "~encore/clients";
+import { HOME_SHARED_WRITE_TOOLS } from "../../home/tools";
+import { METER_SHARED_WRITE_TOOLS } from "../../meter/tools";
+import type { SharedWriteTool, ToolCaller } from "../../lib/tool-kit";
 import { bool, digestOf, int, isoDate, str, table } from "../format";
 import type { WriteToolDefinition } from "../proposals";
 import type { ToolSpec } from "../types";
@@ -397,4 +400,54 @@ export const adjustHomePartStock: WriteToolDefinition = {
   },
 };
 
-export const HOME_WRITE_DEFINITIONS: WriteToolDefinition[] = [addHomeNote, recordMeterReading, adjustHomePartStock];
+/**
+ * The schema as the model reads it: a reference that takes a name or an id
+ * is a string here (the grammar of the local model wants one type); a
+ * number in it still resolves as an id.
+ */
+function proposalSchema(schema: SharedWriteTool["inputSchema"]): WriteToolDefinition["parameters"] {
+  const one = (p: Record<string, unknown>): Record<string, unknown> => {
+    const out: Record<string, unknown> = { ...p };
+    if (Array.isArray(out.type)) out.type = "string";
+    if (out.items && typeof out.items === "object") out.items = one(out.items as Record<string, unknown>);
+    return out;
+  };
+  return {
+    type: "object",
+    properties: Object.fromEntries(Object.entries(schema.properties).map(([k, v]) => [k, one(v)])),
+    required: schema.required,
+  };
+}
+
+function callerOf(user: { userID: string; permissions: string[] }): ToolCaller {
+  return { userId: Number(user.userID), permissions: user.permissions, via: null };
+}
+
+/**
+ * A write tool shared with the MCP endpoint (home/tools.ts, meter/tools.ts),
+ * as a proposal: the plan (names resolved, values checked) is the card, and
+ * "Ausführen" applies exactly that as the user.
+ */
+export function proposalOf(tool: SharedWriteTool): WriteToolDefinition {
+  return {
+    name: tool.name,
+    summary: tool.summary ?? tool.description,
+    permissions: tool.permissions,
+    parameters: proposalSchema(tool.inputSchema),
+    async prepare(args, ctx) {
+      const planned = await tool.plan(callerOf(ctx.user), args);
+      return { summary: planned.summary, arguments: planned.input, count: 1, note: planned.note };
+    },
+    async execute(args, ctx) {
+      const done = await tool.apply(callerOf(ctx.user), args);
+      return { summary: done.text, route: done.route };
+    },
+  };
+}
+
+export const HOME_WRITE_DEFINITIONS: WriteToolDefinition[] = [
+  addHomeNote,
+  recordMeterReading,
+  adjustHomePartStock,
+  ...[...HOME_SHARED_WRITE_TOOLS, ...METER_SHARED_WRITE_TOOLS].map(proposalOf),
+];

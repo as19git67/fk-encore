@@ -3371,6 +3371,8 @@ export const meters = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     group_id: integer("group_id").references(() => groups.id, { onDelete: "set null" }),
+    /** The MCP client that created it (migration 0329); null = the app. */
+    created_via: text("created_via"),
     created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
     updated_at: timestamp("updated_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
   },
@@ -5926,6 +5928,8 @@ export const homeSystems = pgTable(
     archived_at: timestamp("archived_at", { mode: "string", withTimezone: true }),
     /** The MCP client that created it (migration 0327); null = the app. */
     created_via: text("created_via"),
+    /** The MCP client of the last change of its data (migration 0329); null = the app. */
+    updated_via: text("updated_via"),
     created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
     updated_at: timestamp("updated_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
   },
@@ -5990,6 +5994,10 @@ export const homeSystemItems = pgTable(
     /** The spare part this unit takes (migration 0324). */
     part_id: integer("part_id").references((): AnyPgColumn => homeParts.id, { onDelete: "set null" }),
     sort: integer("sort").notNull().default(0),
+    /** The MCP client that created it, and that changed it last (migration 0329); null = the app. */
+    created_via: text("created_via"),
+    updated_via: text("updated_via"),
+    updated_at: timestamp("updated_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("home_system_items_system_idx").on(table.system_id, table.sort)],
 );
@@ -6035,6 +6043,8 @@ export const homeParts = pgTable(
     group_id: integer("group_id").references(() => groups.id, { onDelete: "set null" }),
     /** The MCP client that created it (migration 0327); null = the app. */
     created_via: text("created_via"),
+    /** The MCP client of the last change of its data (migration 0329); null = the app. */
+    updated_via: text("updated_via"),
     created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
     updated_at: timestamp("updated_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
   },
@@ -6103,6 +6113,8 @@ export const homeMedia = pgTable(
     width: integer("width").notNull(),
     height: integer("height").notNull(),
     uploaded_by: integer("uploaded_by").references(() => users.id, { onDelete: "set null" }),
+    /** The MCP client that uploaded it (migration 0329); null = the app. */
+    created_via: text("created_via"),
     created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -6114,7 +6126,7 @@ export const homeMedia = pgTable(
 // ── MCP (Haus › Anlagen, stage 6, migration 0327) ───────────────────────────
 
 /** What a personal access token may do; see mcp/scopes.ts. */
-export type McpScope = "home:read" | "home:write" | "meters:read" | "meters:read_entry";
+export type McpScope = "home:read" | "home:write" | "meters:read" | "meters:read_entry" | "meters:manage";
 
 // A token an AI client sends as `Authorization: Bearer` to /mcp. Only the
 // SHA-256 of the token is stored; it is shown once.
@@ -6171,7 +6183,7 @@ export const personalAccessTokens = pgTable(
   (table) => [index("personal_access_tokens_user_idx").on(table.user_id)],
 );
 
-export type McpTargetKind = "note" | "reading" | "part" | "guide" | "system";
+export type McpTargetKind = "note" | "reading" | "part" | "guide" | "system" | "item" | "meter" | "media";
 
 // Every write through MCP with the state before it, for "Rückgängig".
 export const mcpChanges = pgTable(

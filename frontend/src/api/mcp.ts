@@ -3,7 +3,7 @@ import { apiFetch } from './client'
 // Profil › Verbindungen: personal access tokens for AI clients over MCP
 // (Haus › Anlagen, stage 6; documentation/plans/haus-anlagen.md).
 
-export type McpScope = 'home:read' | 'home:write' | 'meters:read' | 'meters:read_entry'
+export type McpScope = 'home:read' | 'home:write' | 'meters:read' | 'meters:read_entry' | 'meters:manage'
 
 export interface McpToken {
   id: number

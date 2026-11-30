@@ -119,7 +119,7 @@ describe("generation from the OpenAPI spec", () => {
 });
 
 describe("catalog per user", () => {
-  const everything = ["module.assistant", "module.finance", "finance.view", "module.documents", "documents.view", "documents.upload", "documents.edit", "module.photos", "photos.view", "photos.upload", "albums.manage", "module.meters", "meters.view", "meters.read_entry", "module.home", "home.view", "home.manage"];
+  const everything = ["module.assistant", "module.finance", "finance.view", "module.documents", "documents.view", "documents.upload", "documents.edit", "module.photos", "photos.view", "photos.upload", "albums.manage", "module.meters", "meters.view", "meters.read_entry", "meters.manage", "module.home", "home.view", "home.manage"];
 
   it("a user without finance.view sees no finance tool", () => {
     const names = catalogFor({ userID: "1", permissions: everything.filter((p) => p !== "finance.view") }).map((t) => t.name);

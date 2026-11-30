@@ -821,7 +821,10 @@ function confirmDeleteNote(note: HomeNote) {
             </thead>
             <tbody>
               <tr v-for="item in system.items" :key="item.id">
-                <td>{{ item.label }}</td>
+                <td>
+                  {{ item.label }}
+                  <span v-if="item.updatedVia ?? item.createdVia" class="hs-meta">via {{ item.updatedVia ?? item.createdVia }}</span>
+                </td>
                 <td>{{ item.location ?? '' }}</td>
                 <td v-for="key in attributeColumns" :key="key">{{ attributeOf(item, key) }}</td>
                 <td v-if="itemsHaveParts">

@@ -213,6 +213,7 @@ describe("consumption paths", () => {
     "readings.service.ts": "records and lists readings of one meter",
     "readings-ocr.ts": "reads a reading from a photo",
     "reading-transactions.service.ts": "links a reading to a booking",
+    "tools.ts": "create_meter checks a new name against every meter, levels included",
   };
 
   it("take their meters from the consumption list or condition", async () => {

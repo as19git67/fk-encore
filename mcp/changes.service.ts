@@ -21,9 +21,23 @@ import {
   users,
   type McpTargetKind,
 } from "../db/schema";
-import { deleteNote, deleteSystem, updateGuide } from "../home/systems.service";
+import {
+  deleteGuide,
+  deleteItem,
+  deleteNote,
+  deleteSystem,
+  guideStamp,
+  itemState,
+  updateGuide,
+  updateItem,
+  updateSystem,
+} from "../home/systems.service";
 import { deletePart, updatePart } from "../home/parts.service";
+import { deleteMedia } from "../home/media.service";
+import { currentPartState, currentSystemFields, itemFields, setPartFitted } from "../home/tools";
+import { deleteMeter, meterStamp } from "../meter/meter.service";
 import { deleteReading } from "../meter/readings.service";
+import { sameValue } from "../lib/tool-kit";
 import type { McpCaller } from "./tokens.service";
 
 export interface ChangeInput {
@@ -70,7 +84,9 @@ export interface ChangeDto {
 function routeOf(kind: McpTargetKind, result: Record<string, unknown>, targetId: number): string | null {
   if (kind === "part") return `/haus/ersatzteile/${targetId}`;
   if (kind === "system") return `/haus/anlagen/${targetId}`;
+  if (kind === "meter") return `/zaehler/${targetId}`;
   if (kind === "reading") return typeof result.meterId === "number" ? `/zaehler/${result.meterId}` : null;
+  if (kind === "media" && typeof result.partId === "number") return `/haus/ersatzteile/${result.partId}`;
   return typeof result.systemId === "number" ? `/haus/anlagen/${result.systemId}` : null;
 }
 
@@ -104,7 +120,10 @@ export const UNDO_PERMISSIONS: Record<McpTargetKind, string[]> = {
   part: ["module.home", "home.manage"],
   guide: ["module.home", "home.manage"],
   system: ["module.home", "home.manage"],
+  item: ["module.home", "home.manage"],
+  media: ["module.home", "home.manage"],
   reading: ["module.meters", "meters.read_entry"],
+  meter: ["module.meters", "meters.manage"],
 };
 
 function changedSince(by?: string | null): never {
@@ -156,6 +175,18 @@ export async function undoChange(userId: number, permissions: string[], changeId
         db.select({ updated_at: homeParts.updated_at }).from(homeParts).where(eq(homeParts.id, id)),
       );
       if (!part) throw APIError.failedPrecondition("the part is gone already");
+      if (previous && "fields" in previous) {
+        // update_part: its fields and systems as they were, unless changed since.
+        const fields = previous.fields as Record<string, unknown>;
+        const now = await currentPartState(userId, id, Object.keys(fields));
+        if (!sameValue(now.fields, result.fields) || !sameValue(now.systems, result.systems)) changedSince();
+        await updatePart(userId, id, fields);
+        const before = new Set(previous.systems as number[]);
+        const after = new Set(result.systems as number[]);
+        for (const s of after) if (!before.has(s)) await setPartFitted(userId, s, id, false);
+        for (const s of before) if (!after.has(s)) await setPartFitted(userId, s, id, true);
+        break;
+      }
       if (!sameTime(part.updated_at, result.updatedAt)) changedSince();
       if (previous === null) await deletePart(userId, id);
       else await updatePart(userId, id, { stock: (previous.stock as number | null) ?? null });
@@ -170,7 +201,9 @@ export async function undoChange(userId: number, permissions: string[], changeId
       );
       if (!guide) throw APIError.failedPrecondition("the guide is gone already");
       if (!sameTime(guide.updated_at, result.updatedAt)) changedSince(guide.by);
-      await updateGuide(userId, guide.system_id, id, { body: String(previous?.body ?? "") });
+      // A guide the tool created goes; an appended one gets its text back.
+      if (previous === null) await deleteGuide(userId, guide.system_id, id);
+      else await updateGuide(userId, guide.system_id, id, { body: String(previous.body ?? "") });
       break;
     }
     case "system": {
@@ -178,10 +211,57 @@ export async function undoChange(userId: number, permissions: string[], changeId
         db.select({ updated_at: homeSystems.updated_at }).from(homeSystems).where(eq(homeSystems.id, id)),
       );
       if (!system) throw APIError.failedPrecondition("the system is gone already");
+      if (previous !== null) {
+        // update_home_system: the fields it changed, unless changed since.
+        const fields = previous.fields as Record<string, unknown>;
+        const now = await currentSystemFields(userId, id, Object.keys(fields));
+        if (!sameValue(now, result.fields)) changedSince();
+        await updateSystem(userId, id, fields);
+        break;
+      }
       // Every guide, item and note touches the system, so this also sees
       // what was added to it since.
       if (!sameTime(system.updated_at, result.updatedAt)) changedSince();
       await deleteSystem(userId, id);
+      break;
+    }
+    case "item": {
+      const item = await itemState(id);
+      if (!item) throw APIError.failedPrecondition("the item is gone already");
+      if (previous === null) {
+        if (!sameTime(item.updatedAt, result.updatedAt)) changedSince();
+        await deleteItem(userId, item.systemId, id);
+        break;
+      }
+      const fields = previous.fields as Record<string, unknown>;
+      const now = Object.fromEntries(Object.keys(fields).map((k) => [k, (itemFields(item) as Record<string, unknown>)[k] ?? null]));
+      if (!sameValue(now, result.fields)) changedSince();
+      await updateItem(userId, item.systemId, id, fields);
+      break;
+    }
+    case "meter": {
+      const meter = await meterStamp(id);
+      if (!meter) throw APIError.failedPrecondition("the meter is gone already");
+      if (meter.readings > 0) throw APIError.failedPrecondition("the meter has readings since; nothing was undone");
+      if (!sameTime(meter.updatedAt, result.updatedAt)) changedSince();
+      await deleteMeter(userId, id);
+      break;
+    }
+    case "media": {
+      // A photo put into a guide comes out of it again, unless the guide changed since.
+      if (typeof result.guideId === "number") {
+        const guide = await guideStamp(result.guideId);
+        if (guide) {
+          if (!sameTime(guide.updatedAt, result.guideUpdatedAt)) changedSince(guide.by);
+          await updateGuide(userId, guide.systemId, result.guideId, { body: String(previous?.body ?? "") });
+        }
+      }
+      try {
+        await deleteMedia(userId, id);
+      } catch (err) {
+        if (err instanceof APIError && err.code === "not_found") throw APIError.failedPrecondition("the photo is gone already");
+        throw err;
+      }
       break;
     }
   }
