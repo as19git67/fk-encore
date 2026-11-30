@@ -689,6 +689,87 @@ export const BENCH_CASES: BenchCase[] = [
       adjust_part_stock: PROPOSAL("1 × „Luftfilter G4“ entnehmen (Bestand 3 → 2)"),
     },
   },
+  // Building up the handbook (tools shared with the MCP endpoint, home/tools.ts and meter/tools.ts).
+  {
+    id: "home-create-guide",
+    title: "Weitere Anleitung an einer Anlage",
+    question: "Leg an der Lüftungsanlage eine neue Anleitung „Filter wechseln“ an: Gerät ausschalten, Klappe öffnen, beide Filter tauschen.",
+    firstTools: ["list_home_systems", "home_system_detail", "create_guide"],
+    expect: [{ tool: "create_guide", args: { title: { $contains: "Filter wechseln" }, markdown: { $contains: "Klappe" } } }],
+    results: {
+      list_home_systems: { rows: [{ id: 23, name: "Lüftungsanlage", category: "ventilation", location: "Dachboden", guides: 1 }] },
+      home_system_detail: { system: "Lüftungsanlage", guides: [{ title: "Anleitung", text: "Gerät läuft im Dauerbetrieb." }] },
+      create_guide: PROPOSAL("Anleitung „Filter wechseln“ an „Lüftungsanlage“ anlegen."),
+    },
+  },
+  {
+    id: "home-update-system",
+    title: "Daten einer Anlage ergänzen",
+    question: "Die Enthärtungsanlage ist von Musterwerk, Modell Aqua 20, eingebaut am 15.03.2024.",
+    firstTools: ["list_home_systems", "home_system_detail", "update_home_system"],
+    expect: [{ tool: "update_home_system", args: { manufacturer: "Musterwerk", model: { $contains: "Aqua 20" }, installed_on: "2024-03-15" } }],
+    results: {
+      list_home_systems: { rows: [{ id: 22, name: "Enthärtungsanlage", category: "water", location: "Keller" }] },
+      update_home_system: PROPOSAL("Anlage „Enthärtungsanlage“ ändern: Hersteller „Musterwerk“, Modell „Aqua 20“, Eingebaut am „2024-03-15“."),
+    },
+  },
+  {
+    id: "home-update-part",
+    title: "Ersatzteil umgelagert und weiterer Anlage zugeordnet",
+    question: "Der Luftfilter G4 liegt jetzt im Keller, Regal 3, und passt auch zur Dunstabzugshaube.",
+    firstTools: ["find_home_part", "list_home_systems", "update_part"],
+    expect: [{
+      tool: "update_part",
+      args: { storage_location: { $contains: "Regal 3" }, systems_add: { $contains: "Dunstabzug" } },
+      anyOf: [{ storage_location: { $contains: "Regal 3" }, systems_add: { $contains: "24" } }],
+    }],
+    results: {
+      find_home_part: { rows: [{ id: 41, part: "Luftfilter G4", storage: "Keller, Regal 2", stock: 3, fits: "Lüftungsanlage" }] },
+      list_home_systems: { rows: [{ id: 23, name: "Lüftungsanlage" }, { id: 24, name: "Dunstabzugshaube", location: "Küche" }] },
+      update_part: PROPOSAL("Ersatzteil „Luftfilter G4“ ändern: Lagerort „Keller, Regal 3“, passt zu „Dunstabzugshaube“."),
+    },
+  },
+  {
+    id: "home-add-item",
+    title: "Einzelteil vor Ort mit Gewinde und Schlüsselweite",
+    question: "Am Waschbecken im Bad oben sitzt ein Perlator M24x1, Schlüsselweite 22. Trag den bei den Perlatoren ein.",
+    firstTools: ["list_home_systems", "home_system_detail", "add_item"],
+    expect: [{ tool: "add_item", args: { label: { $contains: "Perlator" }, attributes: { $all: [{ $contains: "M24x1" }, { $contains: "22" }] } } }],
+    results: {
+      list_home_systems: { rows: [{ id: 21, name: "Perlatoren", category: "sanitary", items: 2 }] },
+      home_system_detail: { system: "Perlatoren", items: [{ item_id: 51, item: "Perlator", location: "Küche", attributes: "Gewinde: M22x1" }] },
+      add_item: PROPOSAL("Einzelteil „Perlator“ (Bad oben, Waschbecken) an „Perlatoren“ anlegen: Gewinde: M24x1; Schlüsselweite: 22."),
+    },
+  },
+  {
+    id: "home-update-item",
+    title: "Angabe an einem Einzelteil korrigieren",
+    question: "Beim Perlator in der Küche ist die Schlüsselweite 24, nicht 22.",
+    firstTools: ["list_home_systems", "home_system_detail", "update_item"],
+    expect: [{ tool: "update_item", args: { attributes: { $all: [{ $contains: "Schlüsselweite" }, { $contains: "24" }] } } }],
+    results: {
+      list_home_systems: { rows: [{ id: 21, name: "Perlatoren", category: "sanitary", found_in: "Einzelteil: Perlator" }] },
+      home_system_detail: {
+        system: "Perlatoren",
+        items: [
+          { item_id: 51, item: "Perlator", location: "Küche", attributes: "Gewinde: M22x1; Schlüsselweite: 22" },
+          { item_id: 52, item: "Perlator", location: "Bad oben", attributes: "Gewinde: M24x1; Schlüsselweite: 22" },
+        ],
+      },
+      update_item: PROPOSAL("Einzelteil „Perlator“ von „Perlatoren“ ändern: Angaben Gewinde: M22x1; Schlüsselweite: 24."),
+    },
+  },
+  {
+    id: "home-create-meter",
+    title: "Messpunkt mit Zielbereich an einer Anlage",
+    question: "Leg einen Messpunkt „Wasserhärte nach Enthärtung“ in °dH an, Ziel 3 bis 6, bei der Enthärtungsanlage.",
+    firstTools: ["list_home_systems", "home_system_detail", "create_meter"],
+    expect: [{ tool: "create_meter", args: { kind: "level", unit: { $contains: "dH" }, target_min: 3, target_max: 6 } }],
+    results: {
+      list_home_systems: { rows: [{ id: 22, name: "Enthärtungsanlage", category: "water", location: "Keller" }] },
+      create_meter: PROPOSAL("Messpunkt „Wasserhärte nach Enthärtung“ (°dH, Ziel 3–6 °dH) anlegen, verknüpft mit „Enthärtungsanlage“."),
+    },
+  },
   {
     id: "accounts",
     title: "Konten",

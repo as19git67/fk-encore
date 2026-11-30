@@ -72,6 +72,8 @@ export interface UploadInput {
   targetId: number;
   caption?: string | null;
   bytes: Buffer;
+  /** The MCP client uploading it; omitted for the app. */
+  via?: string | null;
 }
 
 export async function uploadMedia(userId: number, systemId: number, input: UploadInput): Promise<HomeMedia> {
@@ -84,7 +86,7 @@ export async function uploadMedia(userId: number, systemId: number, input: Uploa
 export async function uploadPartMedia(
   userId: number,
   partId: number,
-  input: { caption?: string | null; bytes: Buffer },
+  input: { caption?: string | null; bytes: Buffer; via?: string | null },
 ): Promise<HomeMedia> {
   await loadVisiblePart(userId, partId);
   return await store(userId, null, { targetKind: "part", targetId: partId, ...input });
@@ -107,6 +109,7 @@ async function store(userId: number, systemId: number | null, input: UploadInput
     targetId: input.targetId,
     caption: normalizeCaption(input.caption),
     uploadedBy: userId,
+    via: input.via ?? null,
     image,
   });
   return toHomeMedia(row);

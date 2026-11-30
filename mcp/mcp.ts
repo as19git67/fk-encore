@@ -15,8 +15,12 @@ import { handleBody, PARSE_ERROR_RESPONSE } from "./protocol";
 import { resolveToken, type McpCaller } from "./tokens.service";
 import { resourceMetadataUrl } from "./oauth.service";
 
-/** Largest request body; a guide section is at most 20,000 characters. */
-const MAX_BODY = 256 * 1024;
+/**
+ * Largest request body: a photo of at most 10 MB as base64 (attach_photo),
+ * with room for the JSON around it. Text arguments have their own, smaller
+ * limits (a guide section is at most 20,000 characters).
+ */
+const MAX_BODY = 14 * 1024 * 1024;
 const REQUESTS_PER_MINUTE = 120;
 
 class HttpError extends Error {

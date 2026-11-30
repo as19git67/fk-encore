@@ -150,7 +150,8 @@ MCP-capable AI client what to record, and the client calls the app:
     kind of token as stage 6. Registered clients that never complete a consent
     expire after a day; registration is rate-limited per IP.
 - **Scopes**: `home:read`, `home:write`, `meters:read`,
-  `meters:read_entry`. A client asks only for what it needs; the consent
+  `meters:read_entry`, and `meters:manage` (new meters and measuring points,
+  "Neue Zähler und Messpunkte anlegen"). A client asks only for what it needs; the consent
   page shows them in plain words. Without the module permission the scope
   is useless (checked on every call, not only at consent time).
 
@@ -167,6 +168,23 @@ MCP-capable AI client what to record, and the client calls the app:
 | `add_part(name, …, systems?)` | `home:write` | New part in the catalog, optionally linked. |
 | `append_to_guide(system, guide, markdown)` | `home:write` | Appends a section to a guide as a new revision (undoable); replacing a whole guide is not offered. |
 | `create_home_system(name, category, location?)` | `home:write` | New system with its first empty guide. |
+
+### Tools (second set)
+
+What was missing when a whole maintenance handbook (seven systems with
+photos) was moved in through a hosted chat app. Defined once next to their
+module (`home/tools.ts`, `meter/tools.ts`) and shared by the MCP endpoint
+and the assistant's area `home` (there as proposals, see *Reuse*).
+
+| Tool | Scope | What it does |
+|---|---|---|
+| `create_guide(system, title, markdown?)` | `home:write` | A further guide; refused when the system has one of that title (then `append_to_guide`). `append_to_guide` on a system without a guide now creates the first one, "Anleitung", instead of refusing. |
+| `update_home_system(system, name?, manufacturer?, model?, location?, installed_on?, description?)` | `home:write` | Changes only the fields given; an empty text clears one (not the name). |
+| `update_part(part, name?, manufacturer?, part_number?, ean?, specification?, supplier_url?, storage_location?, notes?, systems_add?, systems_remove?)` | `home:write` | Changes a part and which systems it fits (through the system's part list, as on the system page). |
+| `add_item(system, label, location?, attributes?, part?)` | `home:write` | An item in place, e.g. the aerator of one tap with thread and wrench size, optionally with the part it takes (fitted to the system as well). |
+| `update_item(item, system?, label?, location?, attributes?, part?)` | `home:write` | Changes an item; attributes merge by key, an empty value removes one; `part: ""` removes the part. `system` narrows a label that is on several systems. |
+| `create_meter(name, kind, unit, system?, target_min?, target_max?, type?, decimals?, location?)` | `meters:manage` | A counter or a level ("Wasserhärte nach Enthärtung", °dH, 3–6), in the user's household like one made in the app, linked to a system (that needs `home.view`). |
+| `attach_photo(target_kind, target, image_base64, mime_type, caption?, insert_into_guide?, system?)` | `home:write` | A photo of a system, guide, item, note or part through the app's upload path (shrunk, upright, metadata and location dropped), at most 10 MB; with `insert_into_guide` also appended to the guide as `![caption](media:<id>)`, as a new version. MCP only: the assistant's chat hands over no image bytes. |
 
 ### Rules
 
@@ -192,14 +210,18 @@ MCP-capable AI client what to record, and the client calls the app:
   sentence, so a voice client can read them back ("Recorded 5 °dH for
   water softener on 15 Nov.").
 - **Rate limit** per token (writes per minute) and a size limit on Markdown.
-- **Not in the first set**: photos (an image argument as base64 is possible
-  later), deleting anything, changing permissions or sharing.
+- **Not offered**: deleting anything, changing permissions or sharing.
+  Photos came with the second set (`attach_photo`).
 - **Reuse.** Both the MCP tools and the in-app assistant (area `home`)
   go through the same module functions, so validation and visibility stay
-  in step. The definitions themselves stay apart: the assistant only
-  proposes and writes after "Ausführen" through the endpoints, MCP writes
-  at once with a change log, and their inputs differ (ids from a previous
-  result there, names here). Other
+  in step. The first set keeps two definitions (ids from a previous result
+  in the assistant, names over MCP). The second set is defined once
+  (`SharedWriteTool` in `lib/tool-kit.ts`): `plan` resolves names and checks
+  every value without writing, `apply` writes as the user and returns the
+  change with the state before. MCP runs both at once and logs the change;
+  the assistant shows `plan` on a proposal card and runs `apply` after
+  "Ausführen" (references there are plain strings, a number still resolves
+  as an id). Other
   modules can join the MCP endpoint later with their own scopes; this plan
   only covers the house.
 
@@ -428,7 +450,8 @@ clients come after the in-app assistant can already take dictation.
    its target) in `assistant/tools/home.ts`. Block kinds `home_systems`
    and `home_parts`. The keyword `haus` matches only the whole word, so a
    company named "…Haustechnik" stays with finance and documents. The full
-   catalog is now about 12,600 tokens; the schema budget rose to 13,500.
+   catalog is now about 12,600 tokens; the schema budget rose to 13,500
+   (with the second set of tools: about 13,800 tokens, budget 15,000).
    Benchmark cases `home-*`.
    *Implemented (collections, handbook, manual, demo):* member types
    `home_system` and `home_part` (migration 0326 widens the type checks and
@@ -514,6 +537,22 @@ clients come after the in-app assistant can already take dictation.
    once, and its writes say "via <client>" like a hand-made token's. A
    client that connects again replaces its earlier connection for that
    user.
+   *Implemented (second set of tools, #1926):* the table "Tools (second
+   set)" above, in `home/tools.ts` and `meter/tools.ts` on the shared
+   `lib/tool-kit.ts` (name resolution moved there from `mcp/resolve.ts`,
+   which re-exports it), run over MCP by `fromShared` in `mcp/tools.ts` and
+   proposed by `proposalOf` in `assistant/tools/home.ts` (benchmark cases
+   `home-create-guide`, `home-update-system`, `home-update-part`,
+   `home-add-item`, `home-update-item`, `home-create-meter`). Migration
+   0329: `updated_via` on systems, parts and items, `created_via` on items,
+   photos and meters, `updated_at` on items, and the change kinds `item`,
+   `meter` and `media` in `mcp_changes`. Undo of a change to existing data
+   (`update_*`) compares the fields it changed with what it left and puts
+   the state before back, so a later note on the system does not block it;
+   undo of something created still refuses after any later change; a meter
+   with readings stays. `/mcp` takes bodies up to 14 MB for a photo; text
+   arguments keep their own limits. The system page shows "via <client>" on
+   items too.
 
 ## Open questions
 

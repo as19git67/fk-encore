@@ -156,6 +156,8 @@ export interface HomePartDetail extends HomePartListItem {
   notes: string | null;
   /** The MCP client that created it; null = the app. */
   createdVia: string | null;
+  /** The MCP client of the last change of its data; null = the app. */
+  updatedVia: string | null;
   createdAt: string;
   /** Items in place that take this part, in systems the caller sees. */
   items: HomePartItemRef[];
@@ -182,6 +184,7 @@ const partColumns = {
   owner_user_id: homeParts.owner_user_id,
   group_id: homeParts.group_id,
   created_via: homeParts.created_via,
+  updated_via: homeParts.updated_via,
   created_at: homeParts.created_at,
   updated_at: homeParts.updated_at,
   owner_name: users.name,
@@ -336,6 +339,7 @@ export async function getPartDetail(userId: number, partId: number): Promise<Hom
     supplierUrl: row.supplier_url,
     notes: row.notes,
     createdVia: row.created_via,
+    updatedVia: row.updated_via,
     createdAt: row.created_at,
     items: items.map((i) => ({
       systemId: i.system_id,
@@ -405,6 +409,8 @@ export async function updatePart(userId: number, partId: number, patch: Partial<
   if (patch.stock !== undefined) set.stock = normalizeStock(patch.stock);
   if (patch.notes !== undefined) set.notes = optionalText(patch.notes, "notes");
   if (patch.groupId !== undefined) set.group_id = await resolveShareGroup(userId, patch.groupId);
+  // A change by the app clears the mark of an MCP client.
+  set.updated_via = patch.via ?? null;
   await db.update(homeParts).set(set).where(eq(homeParts.id, partId));
 }
 
@@ -551,4 +557,11 @@ export async function visiblePartNames(userId: number, ids: number[]): Promise<M
       .where(and(inArray(homeParts.id, [...new Set(ids)]), visiblePartsWhere(userId, groupIds))),
   );
   return new Map(rows.map((r) => [r.id, r.name]));
+}
+
+/** A part's data as stored, for the shared write tools; null when it is gone. */
+export async function partState(partId: number): Promise<PartRow | null> {
+  return (await dbFirst<PartRow>(
+    db.select().from(homeParts).where(eq(homeParts.id, partId)),
+  )) ?? null;
 }

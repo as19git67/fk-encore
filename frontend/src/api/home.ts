@@ -89,6 +89,9 @@ export interface HomeItem {
   partId: number | null
   partName: string | null
   sort: number
+  /** The AI client (MCP) that made it, and that changed it last; null = the app. */
+  createdVia?: string | null
+  updatedVia?: string | null
 }
 
 export interface HomeNote {

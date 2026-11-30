@@ -335,7 +335,11 @@ Karten „Bestand“, „Steckbrief“ mit Fotos und „Passt zu“ (Anlagen und
 Mit `module.assistant` beantwortet der Assistent Fragen zu Anlagen,
 Anleitungen und Ersatzteilen (`assistent.md`) und schlägt Notizen,
 Messwerte und Entnahmen aus dem Bestand als Karten vor, die erst mit
-„Ausführen“ geschrieben werden.
+„Ausführen“ geschrieben werden. Ebenso als Karten: eine weitere Anleitung,
+geänderte Daten einer Anlage, ein geändertes Ersatzteil samt Zuordnung zu
+Anlagen, Einzelteile vor Ort anlegen und ändern und einen neuen Zähler oder
+Messpunkt (mit `meters.manage`). Fotos nimmt nur eine Verbindung an
+(`HAU-VRB-*`), nicht der Chat des Assistenten.
 
 ---
 
@@ -346,8 +350,14 @@ schreibt das Hausbuch über die Adresse `<App-Adresse>/mcp` mit einem
 persönlichen Zugriffstoken (`Authorization: Bearer …`). Er spricht Anlagen,
 Zähler und Ersatzteile mit ihrem Namen an; passt ein Name auf mehrere,
 schreibt er nichts und fragt nach. Was er schreiben darf: Notizen, Messwerte
-und Zählerstände, Bestände, neue Ersatzteile, ein angehängter Abschnitt an
-einer Anleitung und neue Anlagen — nichts löschen, keine Freigaben ändern.
+und Zählerstände, Bestände, neue und geänderte Ersatzteile samt Zuordnung zu
+Anlagen, ein angehängter Abschnitt an einer Anleitung (bei einer Anlage ohne
+Anleitung wird daraus die erste, „Anleitung“), weitere Anleitungen, neue
+Anlagen und ihre Daten, Einzelteile vor Ort, Fotos (bis 10 MB, verkleinert
+und ohne Ort und andere Metadaten wie beim Hochladen; auf Wunsch gleich als
+Bild in eine Anleitung eingefügt) und — nur mit der Berechtigung „Neue Zähler
+und Messpunkte anlegen“ — neue Zähler und Messpunkte, auf Wunsch mit einer
+Anlage verknüpft. Nichts löschen, keine Freigaben ändern.
 
 ### HAU-VRB-01 Token erstellen
 
@@ -374,10 +384,15 @@ einer Anleitung und neue Anlagen — nichts löschen, keine Freigaben ändern.
 - **Wo:** Verbindungen › „Zuletzt geschrieben“ › „Rückgängig“
 - **Recht:** dasselbe wie für die Änderung in der App (`home.manage` bzw.
   `meters.read_entry`)
-- **Ergebnis:** Eine neue Notiz, ein Messwert, ein neues Ersatzteil oder
-  eine neue Anlage ist wieder weg, ein Bestand oder eine Anleitung steht wie
-  vorher. Hat seitdem jemand die Sache in der App geändert, bleibt alles,
-  wie es ist, und die Meldung sagt es (bei Anleitungen mit Namen).
+- **Recht (Zähler):** `meters.manage` für einen neu angelegten Zähler
+- **Ergebnis:** Eine neue Notiz, ein Messwert, ein neues Ersatzteil, eine
+  neue Anlage, Anleitung, ein Einzelteil, ein Foto oder ein neuer Zähler
+  ist wieder weg (ein eingefügtes Foto auch aus seiner Anleitung); ein
+  Bestand, eine Anleitung, die Daten einer Anlage, eines Ersatzteils (samt
+  Zuordnung) oder eines Einzelteils stehen wie vorher. Hat seitdem jemand
+  die Sache in der App geändert, bleibt alles, wie es ist, und die Meldung
+  sagt es (bei Anleitungen mit Namen). Ein Zähler, der seitdem Stände hat,
+  bleibt.
 - **Test:** –
 
 ### HAU-VRB-04 Chat-App als Connector verbinden
@@ -395,5 +410,5 @@ einer Anleitung und neue Anlagen — nichts löschen, keine Freigaben ändern.
   erreichbar (DEPLOYMENT.md › „Connecting an AI chat app (MCP)“).
 - **Test:** –
 
-Auf der Anlage steht an Notizen und Anleitungen „via <Name der
-Verbindung>“, in der Versionsliste einer Anleitung ebenso.
+Auf der Anlage steht an Notizen, Anleitungen und Einzelteilen „via <Name
+der Verbindung>“, in der Versionsliste einer Anleitung ebenso.

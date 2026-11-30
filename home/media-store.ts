@@ -83,6 +83,8 @@ export interface StoreInput {
   targetId: number;
   caption: string | null;
   uploadedBy: number;
+  /** The MCP client uploading it; null = the app. */
+  via?: string | null;
   image: ProcessedImage;
 }
 
@@ -163,6 +165,7 @@ export async function storeMedia(input: StoreInput): Promise<MediaRow> {
         width: input.image.width,
         height: input.image.height,
         uploaded_by: input.uploadedBy,
+        created_via: input.via ?? null,
       })
       .returning();
     return row;
