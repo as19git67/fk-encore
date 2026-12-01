@@ -37,6 +37,17 @@ describe("ordering a day of ideas", () => {
     expect(result.line.entries.map((e) => e.startMinutes)).toEqual([550, 620, 690]);
   });
 
+  it("ends towards where the group goes next when the line has an end", () => {
+    // Either way round walks three units; the way on decides.
+    const stops = [stop("a", 1), stop("b", -1)];
+    expect(orderDay(day(stops)).order).toEqual(["a", "b"]);
+    expect(orderDay(day(stops, { end: { at: at(5), mode: "car" } })).order).toEqual(["b", "a"]);
+    expect(orderDay(day(stops, { end: { at: at(-5), mode: "car" } })).order).toEqual(["a", "b"]);
+    // The way on is travelled after the window, not in it.
+    const ended = orderDay(day(stops, { end: { at: at(5), mode: "car" } }));
+    expect(ended.line.endMinutes).toBe(orderDay(day([stop("b", -1), stop("a", 1)])).line.endMinutes);
+  });
+
   it("puts a booked visit at its hour and waits at the door rather than miss it", () => {
     const result = orderDay(day([
       stop("a", 1), stop("b", 2), stop("tower", 3, { ticketMinutes: 9 * 60 + 30 }),

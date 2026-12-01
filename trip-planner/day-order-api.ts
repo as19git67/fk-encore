@@ -18,7 +18,7 @@ import { getAuthData } from "~encore/auth";
 import db from "../db/database";
 import { tripPlanDays, tripPlans } from "../db/schema";
 import { requirePermission } from "../user/auth-handler";
-import { blockStart } from "./excursions";
+import { blockStart, excursionIdOf } from "./excursions";
 import { dayWalkOfStored } from "./day-walk";
 import { lineOf, orderDay } from "./day-order";
 import { frameOf, orderBreaksOf, orderStopOf, type DayBreak } from "./day-times";
@@ -26,7 +26,7 @@ import { leaveFrom } from "./extent";
 import { recomputeDay } from "./move";
 import { loadPlan, saveMovedDays, type StoredDay, type StoredLeg, type StoredPlan } from "./plan-store";
 import type { CurrentBlock } from "./redistribute";
-import type { Coordinate } from "./travel";
+import { dayTripMode, type Coordinate, type TransportMode } from "./travel";
 import { addDays } from "./leg-dates";
 import { suggestDay, type DaySuggestion } from "./suggest-day";
 
@@ -40,6 +40,12 @@ export interface OrderTripDayRequest {
    * earlier than this; what is done stays where it is.
    */
   fromMinutes?: number;
+  /**
+   * Only these spots blocks, the rest of the day as it is: "Reihenfolge
+   * vorschlagen" on one excursion, or on every destination of a chain
+   * (`excursion:<id>`). Absent: every block of the day.
+   */
+  blockIds?: string[];
 }
 
 export interface OrderTripDayResponse {
@@ -66,8 +72,17 @@ export const orderTripDay = api(
     const { plan, leg, day } = await dayOf(req.planId, req.legIndex ?? 0, req.dayIndex, userId);
     if (!day.detailed) throw APIError.failedPrecondition("dieser Tag ist noch nicht ausgeplant");
     const fromMinutes = validMinute(req.fromMinutes);
+    const only = req.blockIds === undefined ? undefined : new Set(req.blockIds);
+    if (only) {
+      if (only.size === 0) throw APIError.invalidArgument("blockIds must name at least one block");
+      for (const id of only) {
+        if (!day.blocks.some((b) => b.id === id && b.kind === "spots")) {
+          throw APIError.notFound("dieser Tag hat keinen solchen Block für Orte");
+        }
+      }
+    }
 
-    const { blocks, overrunMinutes: overrun, toDrop } = orderBlocks(leg, day, day.blocks, fromMinutes);
+    const { blocks, overrunMinutes: overrun, toDrop } = orderBlocks(leg, day, day.blocks, fromMinutes, only);
     await saveMovedDays(plan.id, [{ day, blocks }]);
 
     const updated = await loadPlan(plan.id, userId);
@@ -79,13 +94,20 @@ export const orderTripDay = api(
 /**
  * The day's spots blocks in their best order, from what is past onward.
  * Shared by "Reihenfolge vorschlagen" and "Tag füllen", which orders the
- * day it fills. Nothing is written.
+ * day it fills. Nothing is written. With `only`, the other blocks keep
+ * their order.
+ *
+ * An excursion's spots are ordered from its destination and towards
+ * where the group goes after the last of them: the next destination of
+ * its chain, or the quarters (Mock 18). That way is never on foot
+ * (`dayTripMode`), like the way there.
  */
 export function orderBlocks(
   leg: StoredLeg,
   day: StoredDay,
   blocks: readonly CurrentBlock[],
   fromMinutes: number | null,
+  only?: ReadonlySet<string>,
 ): { blocks: CurrentBlock[]; overrunMinutes: number; toDrop: string[] } {
   const date = leg.startDate ? addDays(leg.startDate, day.dayIndex) : null;
   const walk = dayWalkOfStored(leg.anchor, day);
@@ -100,7 +122,7 @@ export function orderBlocks(
     // The frame is the stored block's: an inserted stop does not move it.
     const stored = day.blocks.find((b) => b.id === block.id);
     const frame = block.kind === "spots" && stored ? frameOf(stored, day.fixpoints) : null;
-    if (!frame) return { ...block, stops: [...block.stops] };
+    if (!frame || (only && !only.has(block.id))) return { ...block, stops: [...block.stops] };
 
     const settled = block.stops.filter((s) => s.status !== "planned");
     const pending = block.stops.filter((s) => s.status === "planned");
@@ -117,6 +139,7 @@ export function orderBlocks(
       mode: leg.mode,
       date,
       blocked: frame.blocked,
+      end: excursionEnd(block.id, day, walk.home ?? walk.end, leg.mode),
     };
     // Where the line stands once what is past is past.
     const past = lineOf(base, settled.map((s) => orderStopOf(s, frame.tickets)), []);
@@ -136,6 +159,23 @@ export function orderBlocks(
 
   recomputeDay(ordered, walk, leg.mode);
   return { blocks: ordered, overrunMinutes: overrun, toDrop };
+}
+
+/**
+ * Where the group goes after the last spot of an excursion: on to the
+ * excursion that goes on from it, else back to the quarters. Undefined
+ * for a block at the quarters, whose line ends where it ends.
+ */
+export function excursionEnd(
+  blockId: string,
+  day: Pick<StoredDay, "excursions">,
+  quarters: Coordinate,
+  stayMode: TransportMode,
+): { at: Coordinate; mode: TransportMode } | undefined {
+  const id = excursionIdOf(blockId);
+  if (id === null) return undefined;
+  const next = (day.excursions ?? []).find((e) => e.from === id);
+  return { at: next ? { lat: next.lat, lon: next.lon } : quarters, mode: dayTripMode(stayMode) };
 }
 
 /**

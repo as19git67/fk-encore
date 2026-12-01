@@ -869,11 +869,17 @@ final class TripPlannerViewModel {
     /// the ideas on the day on screen and writes the order. Nothing is
     /// dropped; what would make an overfull day fit comes back in
     /// `orderAdvice` for the day screen to mark.
-    func orderDay() async {
+    ///
+    /// `blockIds` orders only those windows of the day, the rest stays as
+    /// it is: one excursion, or every destination of a chain.
+    func orderDay(blockIds: [String]? = nil) async {
         guard requireOnline() else { return }
         busyRequests += 1
         defer { busyRequests -= 1 }
-        struct Body: Encodable { let legIndex: Int }
+        struct Body: Encodable {
+            let legIndex: Int
+            let blockIds: [String]?
+        }
         struct Response: Decodable {
             let plan: TripPlan
             let overrunMinutes: Int
@@ -883,7 +889,7 @@ final class TripPlannerViewModel {
         do {
             let response: Response = try await APIClient.shared.post(
                 "/trip-planner/plans/\(planId)/days/\(day)/order",
-                body: Body(legIndex: legIndex),
+                body: Body(legIndex: legIndex, blockIds: blockIds),
             )
             plan = response.plan
             orderAdvice = TripOrderAdvice(

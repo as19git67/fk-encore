@@ -304,8 +304,13 @@ Karten / Google Maps), Spot hinzufügen, Ort bearbeiten, Gefunden / Fund
   „+ Spot in …“, das um das Ziel sucht und in dieses Fenster legt;
   davor und danach plant der Tag an der Unterkunft. An einem Tag gehen
   mehrere Ausflüge, solange sie sich nicht überschneiden. „⋯“ am
-  Abschnitt ändert die Zeiten, zeigt den Weg oder entfernt den Ausflug;
-  seine Spots gehen dann zurück zu den Ideen.
+  Abschnitt schlägt die Reihenfolge seiner Spots vor, ändert die Zeiten,
+  zeigt den Weg oder entfernt den Ausflug; seine Spots gehen dann zurück
+  zu den Ideen. „Reihenfolge vorschlagen“ ordnet nur die Spots dieses
+  Ausflugs, vom Ziel aus und so, dass der letzte Spot nah am Weg zurück
+  zur Unterkunft (oder weiter zum nächsten Ziel) liegt; bei
+  hintereinander gefahrenen Ausflügen ordnet das „⋯“ oben alle Ziele auf
+  einmal. Der Rest des Tages bleibt, wie er ist.
 - „Spot hinzufügen“ sagt oben unter „Für“, wohin „+“ legt: in den
   Aufenthalt, in einen Ausflug (mit Zeitfenster und „noch … frei“) oder
   auf einen ganztägigen Ausflug; „Ändern“ wählt etwas anderes. Bei einem
