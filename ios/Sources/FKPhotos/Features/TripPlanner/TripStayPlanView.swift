@@ -1172,6 +1172,9 @@ struct TripStayPlanView: View {
                         excursionMenu(first, day: day, leg: leg)
                     } else if let first {
                         Menu {
+                            if editable {
+                                orderButton(chain, day: day)
+                            }
                             moveMenu(first, day: day, leg: leg)
                         } label: {
                             Image(systemName: "ellipsis.circle")
@@ -1281,12 +1284,30 @@ struct TripStayPlanView: View {
         }
     }
 
+    /// "Reihenfolge vorschlagen" for the spots of an excursion, or of
+    /// every destination of a chain: the best way from each destination
+    /// and on to the next one or back to the quarters. Only with two
+    /// spots still to visit in one window, else there is nothing to order.
+    private func orderButton(_ excursions: [TripExcursion], day: TripDay) -> some View {
+        let ids = Set(excursions.map(\.blockId))
+        let orderable = day.blocks.contains { block in
+            ids.contains(block.id) && block.stops.filter { $0.status == "planned" }.count >= 2
+        }
+        return Button {
+            dayAction(.orderExcursions(excursions), day.dayIndex)
+        } label: {
+            Label("Reihenfolge vorschlagen", systemImage: "arrow.triangle.swap")
+        }
+        .disabled(!orderable)
+    }
+
     /// The "⋯" of one destination: its hours, the day it is on, the way
     /// there, going back to the quarters before it, and taking it off.
     private func excursionMenu(_ excursion: TripExcursion, day: TripDay, leg: TripLeg) -> some View {
         let pick = TripExcursionPick(dayIndex: day.dayIndex, excursion: excursion)
         let before = TripExcursionChain.before(excursion, in: day)
         return Menu {
+            orderButton([excursion], day: day)
             Button {
                 dayAction(.excursion(excursion), day.dayIndex)
             } label: {
@@ -2531,6 +2552,9 @@ enum TripStayPlan {
 /// What the "⋯" of a day in the stay's planning view asks the host for.
 enum TripStayDayAction {
     case order
+    /// Order only the spots of these excursions, from their destinations
+    /// on (one, or every destination of a chain).
+    case orderExcursions([TripExcursion])
     case pause(TripBreakPreset)
     case fixedTime
     case dayTrip

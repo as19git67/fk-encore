@@ -393,6 +393,7 @@ struct TripPlanDayView: View {
                 viewModel.select(dayIndex: dayIndex)
                 switch action {
                 case .order: Task { await viewModel.orderDay() }
+                case .orderExcursions(let chain): Task { await viewModel.orderDay(blockIds: chain.map(\.blockId)) }
                 case .pause(let preset): Task { await viewModel.addBreak(label: preset.label, minutes: preset.minutes) }
                 case .fixedTime: Self.afterMenu { addingFixpoint = true }
                 case .dayTrip:

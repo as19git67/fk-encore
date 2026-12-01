@@ -17,6 +17,7 @@ import { placeFromPool } from "./pool";
 import { addTripBreak, orderTripDay, removeTripBreak } from "./day-order-api";
 import { setTripDayShape } from "./day-blocks";
 import { addTripFixpoint } from "./fixpoint-edit";
+import { addTripExcursion } from "./excursions-api";
 
 const TOWN = { lat: 48.37, lon: 10.9 };
 const MUSEUM = { lat: TOWN.lat + 0.004, lon: TOWN.lon };
@@ -136,6 +137,53 @@ describe("a fixed time on a day of ideas", () => {
     expect(day.window).toEqual({ startMinutes: 9 * 60, endMinutes: 19 * 60 });
     expect(namesOf(day)).toHaveLength(3);
     for (const stop of day.blocks[0].stops) expect(stop.etaMinutes!).toBeGreaterThanOrEqual(10 * 60 + 30);
+  });
+});
+
+describe("the spots of an excursion", () => {
+  it("are ordered on their own, from the destination and towards the way back", async () => {
+    const { plan } = await createTripPlan({
+      startEmpty: true,
+      legs: [{ title: "Musterstadt", anchor: TOWN, days: 2, radiusM: 4_000, startDate: "2026-09-05", mode: "foot" }],
+    });
+    // The destination lies east of the quarters; its spots between the two.
+    const there = { lat: TOWN.lat, lon: TOWN.lon + 0.1 };
+    const { plan: withTrip } = await addTripExcursion({
+      planId: plan.id, legIndex: 0, dayIndex: 1, ...there, label: "Seestadt", departAt: "10:00", returnAt: "16:00",
+    });
+    const block = `excursion:${withTrip.legs[0].days[1].excursions![0].id}`;
+    const spots = [
+      { name: "Fern", lon: there.lon - 0.006 },
+      { name: "Nah", lon: there.lon - 0.002 },
+      { name: "Mitte", lon: there.lon - 0.004 },
+      { name: "Hügel", lon: TOWN.lon + 0.008 },
+      { name: "Ecke", lon: TOWN.lon + 0.002 },
+    ];
+    for (const spot of spots) {
+      await addFind({ planId: plan.id, lat: TOWN.lat, lon: spot.lon, name: spot.name, dwellMinutes: 30 });
+    }
+    const pool = (await getTripPlan({ planId: plan.id })).plan.legs[0].pool;
+    const refOf = (name: string) => pool.find((c) => c.name === name)!.osmRef;
+    for (const name of ["Fern", "Nah", "Mitte"]) {
+      await placeFromPool({ planId: plan.id, dayIndex: 1, blockId: block, osmRef: refOf(name) });
+    }
+    for (const name of ["Hügel", "Ecke"]) {
+      await placeFromPool({ planId: plan.id, dayIndex: 1, blockId: "day", osmRef: refOf(name) });
+    }
+    const namesIn = (p: typeof plan, id: string) =>
+      p.legs[0].days[1].blocks.find((b) => b.id === id)!.stops.map((s) => s.name);
+
+    const { plan: ordered } = await orderTripDay({ planId: plan.id, dayIndex: 1, blockIds: [block] });
+    expect(namesIn(ordered, block)).toEqual(["Nah", "Mitte", "Fern"]);
+    // The rest of the day is left as it was.
+    expect(namesIn(ordered, "day")).toEqual(["Hügel", "Ecke"]);
+
+    const { plan: whole } = await orderTripDay({ planId: plan.id, dayIndex: 1 });
+    expect(namesIn(whole, "day")).toEqual(["Ecke", "Hügel"]);
+    expect(namesIn(whole, block)).toEqual(["Nah", "Mitte", "Fern"]);
+
+    await expect(orderTripDay({ planId: plan.id, dayIndex: 1, blockIds: ["excursion:nope"] }))
+      .rejects.toThrow(/keinen solchen Block/);
   });
 });
 

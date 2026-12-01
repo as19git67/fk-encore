@@ -64,6 +64,14 @@ export interface OrderInput {
   date?: string | null;
   blocked?: readonly BlockedSpan[];
   travel?: (from: Coordinate, to: Coordinate, mode: TransportMode) => TravelLeg;
+  /**
+   * Where the group goes once the last stop is done, and how. An
+   * excursion is left for the quarters or the next destination of its
+   * chain (Mock 18), so the way there from the last spot counts towards
+   * the way travelled, never towards the window: the drive back starts
+   * when the window ends. Absent: the line ends at its last stop.
+   */
+  end?: { at: Coordinate; mode: TransportMode };
 }
 
 export interface OrderResult {
@@ -152,7 +160,8 @@ function evaluate(
   breaks: readonly OrderBreak[],
   travel: TravelFn,
 ): { line: TimedLine; cost: Cost } {
-  const { items, travelled } = itemsOf(input, order, breaks, travel);
+  const { items, travelled: way } = itemsOf(input, order, breaks, travel);
+  const travelled = way + (order.length > 0 ? toEnd(input, order[order.length - 1], travel) : 0);
   const line = timeLine({ startMinutes: input.startMinutes, items, date: input.date, blocked: input.blocked });
   let violations = 0;
   let violationMinutes = 0;
@@ -178,6 +187,7 @@ function exactOrder(
   // The ways between every pair, once: the search asks for them often.
   const fromStart = stops.map((s) => travel(input.start, s, input.mode).minutes);
   const between = stops.map((a) => stops.map((b) => travel(leaveFrom(a), b, input.mode).minutes));
+  const home = stops.map((s) => toEnd(input, s, travel));
   const items = stops.map((s) => asItem(s, 0));
   const blocked = [...(input.blocked ?? [])].sort((a, b) => a.from - b.from);
   const date = input.date ?? null;
@@ -200,7 +210,7 @@ function exactOrder(
         clock += Math.max(0, breaks[b].minutes);
         b += 1;
       }
-      const final: Cost = [cost[0], cost[1], Math.max(0, clock - input.endMinutes), cost[3]];
+      const final: Cost = [cost[0], cost[1], Math.max(0, clock - input.endMinutes), cost[3] + home[last]];
       if (!best || compare(final, best.cost) < 0 || (compare(final, best.cost) === 0 && keyOf(order, stops) < keyOf(best.order, stops))) {
         best = { order: [...order], cost: final };
       }
@@ -332,6 +342,11 @@ function breaksAfterDrops(
     const removed = stopsBefore.filter((s) => !keptRefs.has(s.ref)).length;
     return { ...brk, position: brk.position - removed };
   });
+}
+
+/** The way from a stop to where the line ends; zero when it ends there. */
+function toEnd(input: OrderInput, stop: OrderStop, travel: TravelFn): number {
+  return input.end ? travel(leaveFrom(stop), input.end.at, input.end.mode).minutes : 0;
 }
 
 function compare(a: Cost, b: Cost): number {
