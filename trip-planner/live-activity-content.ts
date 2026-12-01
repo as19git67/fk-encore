@@ -27,6 +27,8 @@ export interface ActivityStop {
   travelFromPrevious: { minutes: number };
   /** planned | done | skipped. Missing counts as planned. */
   status?: string;
+  /** When the visit begins, estimated from the order (`withDayTimes`). */
+  etaMinutes?: number;
 }
 
 export interface ActivityBlock {
@@ -43,6 +45,14 @@ export interface ActivityLightWindow {
   kind: LightKind | string;
   fromMinutes: number;
   toMinutes: number;
+}
+
+/** A fixed time of the day (`StoredFixpoint`), as much as the island needs. */
+export interface ActivityFixpoint {
+  label: string;
+  startMinutes: number;
+  blockId?: string | null;
+  spotRef?: string | null;
 }
 
 export interface ActivitySpotLight {
@@ -64,6 +74,11 @@ export interface ActivityContentState {
   stopConfirmed: boolean;
   nextStopName: string | null;
   lightHintText: string | null;
+  /** When the next open spot is due to begin, minutes past midnight. */
+  nextStopEtaMinutes: number | null;
+  /** The next fixed time still ahead on the day (ticket, reservation, departure). */
+  nextFixedLabel: string | null;
+  nextFixedMinutes: number | null;
 }
 
 /** `TripCategory` in the app — what an unnamed place is called. */
@@ -157,6 +172,22 @@ export function isDayDone(blocks: readonly ActivityBlock[]): boolean {
 }
 
 /**
+ * `TripDayActivityContent.nextFixpoint`: the earliest fixed time of the
+ * day that still lies ahead. The frame of a block (an evening outing
+ * for the light) is left out — its hours are the block's own end, which
+ * the state already carries.
+ */
+export function nextFixpoint(fixpoints: readonly ActivityFixpoint[], minutes: number): ActivityFixpoint | null {
+  let best: ActivityFixpoint | null = null;
+  for (const f of fixpoints) {
+    if (f.blockId && f.spotRef) continue;
+    if (f.startMinutes <= minutes) continue;
+    if (!best || f.startMinutes < best.startMinutes) best = f;
+  }
+  return best;
+}
+
+/**
  * The state for `minutes` past midnight, or null when the day has
  * nothing to say then: before its first block, after its last, or a
  * plan without block times.
@@ -165,6 +196,7 @@ export function buildActivityContent(
   blocks: readonly ActivityBlock[],
   minutes: number,
   light: readonly ActivitySpotLight[] = [],
+  fixpoints: readonly ActivityFixpoint[] = [],
 ): ActivityContentState | null {
   const block = blockAt(blocks, minutes);
   if (!block) return null;
@@ -183,6 +215,7 @@ export function buildActivityContent(
     ? `${lightLabel(window.kind)} ${clock(window.fromMinutes)}–${clock(window.toMinutes)}`
     : null;
 
+  const fixed = nextFixpoint(fixpoints, minutes);
   const startsLate = Math.max(0, block.carriedInMinutes ?? 0);
   return {
     blockLabel: block.label,
@@ -193,6 +226,10 @@ export function buildActivityContent(
     stopConfirmed: false,
     nextStopName: next ? displayName(next) : null,
     lightHintText,
+    // An estimate already behind the clock says nothing useful.
+    nextStopEtaMinutes: next?.etaMinutes != null && next.etaMinutes >= minutes ? next.etaMinutes : null,
+    nextFixedLabel: fixed?.label ?? null,
+    nextFixedMinutes: fixed?.startMinutes ?? null,
   };
 }
 
