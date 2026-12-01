@@ -156,7 +156,7 @@ export async function contentFor(
     if (isDayDone(day.blocks)) return { state: null, afterDay: true };
     const horizon = await storedHorizon(day.anchor ?? leg.anchor);
     const light = lightOfDay(leg, day, local.offsetMinutes, horizon);
-    const state = buildActivityContent(day.blocks, local.minutes, light.spots);
+    const state = buildActivityContent(day.blocks, local.minutes, light.spots, day.fixpoints);
     const ends = day.blocks.flatMap((b) => (b.startMinutes === null ? [] : [b.startMinutes + b.budgetMinutes]));
     const afterDay = ends.length > 0 && local.minutes >= Math.max(...ends);
     return { state, afterDay };
@@ -252,6 +252,9 @@ function normalise(s: ActivityContentState): ActivityContentState {
     stopConfirmed: s.stopConfirmed ?? false,
     nextStopName: s.nextStopName ?? null,
     lightHintText: s.lightHintText ?? null,
+    nextStopEtaMinutes: s.nextStopEtaMinutes ?? null,
+    nextFixedLabel: s.nextFixedLabel ?? null,
+    nextFixedMinutes: s.nextFixedMinutes ?? null,
   };
 }
 
@@ -259,6 +262,7 @@ function emptyState(): ActivityContentState {
   return {
     blockLabel: null, blockKind: null, blockEndMinutes: null, overrunMinutes: 0,
     currentStopName: null, stopConfirmed: false, nextStopName: null, lightHintText: null,
+    nextStopEtaMinutes: null, nextFixedLabel: null, nextFixedMinutes: null,
   };
 }
 

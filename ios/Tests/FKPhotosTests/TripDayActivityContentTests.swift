@@ -162,4 +162,48 @@ final class TripDayActivityContentTests: XCTestCase {
         ))
         XCTAssertNil(past.lightHintText)
     }
+
+    // MARK: - Dynamic Island: the next time
+
+    private func fixpoint(_ label: String, at minutes: Int, framing: Bool = false) -> TripFixpoint {
+        TripFixpoint(rowId: minutes, kind: "appointment", label: label, startMinutes: minutes, durationMinutes: 0,
+                     travelMinutes: 0, bufferMinutes: 0, lat: nil, lon: nil,
+                     blockId: framing ? "evening" : nil, spotRef: framing ? "node:9" : nil)
+    }
+
+    func testCarriesTheNextSpotsStartWhileItLiesAhead() throws {
+        var first = stop(1, osmRef: "node:1", name: "Museum", dwell: 90)
+        first.etaMinutes = 9 * 60
+        var second = stop(2, osmRef: "node:2", name: "Aussichtspunkt", dwell: 60, travel: 10)
+        second.etaMinutes = 10 * 60 + 40
+        let timed = day([block("morning", start: 9 * 60, budget: 210, stops: [first, second])])
+
+        let content = try XCTUnwrap(TripDayActivityContent.build(day: timed, at: 9 * 60 + 30))
+        XCTAssertEqual(content.nextStopEtaMinutes, 10 * 60 + 40)
+        XCTAssertEqual(content.nextUp, TripDayNextUp(kind: .spot, minutes: 10 * 60 + 40, name: "Aussichtspunkt"))
+    }
+
+    func testTheNextFixedTimeComesFirstWhenItIsEarlier() throws {
+        var first = stop(1, osmRef: "node:1", name: "Museum", dwell: 90)
+        first.etaMinutes = 9 * 60
+        var second = stop(2, osmRef: "node:2", name: "Aussichtspunkt", dwell: 60, travel: 10)
+        second.etaMinutes = 10 * 60 + 40
+        let timed = TripDay(
+            id: 1, dayIndex: 0, detailed: true, bufferReason: nil,
+            blocks: [block("morning", start: 9 * 60, budget: 210, stops: [first, second])],
+            fixpoints: [
+                fixpoint("Abendlicht", at: 19 * 60, framing: true),
+                fixpoint("Zug", at: 18 * 60),
+                fixpoint("Führung", at: 10 * 60),
+                fixpoint("Frühstück", at: 8 * 60),
+            ]
+        )
+
+        let content = try XCTUnwrap(TripDayActivityContent.build(day: timed, at: 9 * 60 + 30))
+        XCTAssertEqual(content.nextFixedLabel, "Führung")
+        XCTAssertEqual(content.nextFixedMinutes, 10 * 60)
+        XCTAssertEqual(content.nextUp?.kind, .fixed)
+        XCTAssertEqual(TripDayActivityContent.nextFixpoint(in: timed.fixpoints, after: 10 * 60)?.label, "Zug")
+        XCTAssertNil(TripDayActivityContent.nextFixpoint(in: timed.fixpoints, after: 18 * 60))
+    }
 }

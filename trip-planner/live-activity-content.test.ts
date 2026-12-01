@@ -11,6 +11,7 @@ import {
   clock,
   displayName,
   isDayDone,
+  nextFixpoint,
   nextOpenStop,
   staleDate,
   zonedClock,
@@ -47,6 +48,9 @@ describe("the Live Activity's content", () => {
       stopConfirmed: false,
       nextStopName: "Aussichtspunkt",
       lightHintText: null,
+      nextStopEtaMinutes: null,
+      nextFixedLabel: null,
+      nextFixedMinutes: null,
     });
   });
 
@@ -156,5 +160,28 @@ describe("spots already done on the Lock Screen", () => {
     const stops = morning([undefined, "skipped", "done"])[0].stops;
     expect(nextOpenStop(stops, 0)).toBeNull();
     expect(nextOpenStop(morning([undefined, "skipped", undefined])[0].stops, 0)?.name).toBe("Brunnen");
+  });
+
+  it("carries the next spot's estimated start for the Dynamic Island", () => {
+    const timed = [block("morning", 540, 210, [
+      { ...stop("node:1", "Museum", 90), etaMinutes: 540 },
+      { ...stop("node:2", "Aussichtspunkt", 60, 10), etaMinutes: 640 },
+    ])];
+    expect(buildActivityContent(timed, 570)?.nextStopEtaMinutes).toBe(640);
+  });
+
+  it("names the next fixed time still ahead, never a block's own frame", () => {
+    const fixpoints = [
+      { label: "Abendlicht", startMinutes: 1150, blockId: "evening", spotRef: "node:9" },
+      { label: "Zug", startMinutes: 1100 },
+      { label: "Führung", startMinutes: 660 },
+      { label: "Frühstück", startMinutes: 500 },
+    ];
+    expect(nextFixpoint(fixpoints, 570)?.label).toBe("Führung");
+    expect(nextFixpoint(fixpoints, 660)?.label).toBe("Zug");
+    expect(nextFixpoint(fixpoints, 1100)).toBeNull();
+    const state = buildActivityContent(day, 570, [], fixpoints);
+    expect(state?.nextFixedLabel).toBe("Führung");
+    expect(state?.nextFixedMinutes).toBe(660);
   });
 });

@@ -36,6 +36,14 @@ public struct TripDayActivityAttributes: ActivityAttributes {
         /// has one and it still lies ahead (§7.3). Nil otherwise — a
         /// restated schedule line nobody asked for is noise.
         public let lightHintText: String?
+        /// When the next open spot is due to begin, minutes past
+        /// midnight (`etaMinutes` of the stop). Nil where the plan has
+        /// no estimate, and from an older server's push.
+        public let nextStopEtaMinutes: Int?
+        /// The next fixed time still ahead on the day — a ticket, a
+        /// reservation, a departure. Nil when none is left.
+        public let nextFixedLabel: String?
+        public let nextFixedMinutes: Int?
 
         public init(
             blockLabel: String?,
@@ -45,7 +53,10 @@ public struct TripDayActivityAttributes: ActivityAttributes {
             currentStopName: String?,
             stopConfirmed: Bool,
             nextStopName: String?,
-            lightHintText: String?
+            lightHintText: String?,
+            nextStopEtaMinutes: Int? = nil,
+            nextFixedLabel: String? = nil,
+            nextFixedMinutes: Int? = nil
         ) {
             self.blockLabel = blockLabel
             self.blockKind = blockKind
@@ -55,11 +66,38 @@ public struct TripDayActivityAttributes: ActivityAttributes {
             self.stopConfirmed = stopConfirmed
             self.nextStopName = nextStopName
             self.lightHintText = lightHintText
+            self.nextStopEtaMinutes = nextStopEtaMinutes
+            self.nextFixedLabel = nextFixedLabel
+            self.nextFixedMinutes = nextFixedMinutes
+        }
+
+        /// What the compact Dynamic Island shows: the one time that
+        /// comes next — the next fixed time when it comes before the
+        /// next spot (or there is no spot with an estimate), else the
+        /// next spot's start. Nil when neither is known; the island then
+        /// falls back to the block's end.
+        public var nextUp: TripDayNextUp? {
+            let fixed = nextFixedMinutes.map { TripDayNextUp(kind: .fixed, minutes: $0, name: nextFixedLabel) }
+            let spot = nextStopEtaMinutes.map { TripDayNextUp(kind: .spot, minutes: $0, name: nextStopName) }
+            switch (fixed, spot) {
+            case let (f?, s?): return f.minutes <= s.minutes ? f : s
+            case let (f?, nil): return f
+            case let (nil, s?): return s
+            default: return nil
+            }
         }
     }
 
     public let planId: Int
     public let dayTitle: String
+}
+
+/// The next thing with a time on the running day, for the island.
+public struct TripDayNextUp: Hashable, Sendable {
+    public enum Kind: Sendable { case spot, fixed }
+    public let kind: Kind
+    public let minutes: Int
+    public let name: String?
 }
 
 /// Pure content-state arithmetic — no ActivityKit call in sight, so it is
@@ -93,7 +131,9 @@ enum TripDayActivityContent {
         }
         let clockStop = position.stop.flatMap { $0.stopStatus == .planned ? $0 : nil }
         let currentStopName = confirmedStopName ?? clockStop?.displayName
-        let nextStopName = nextOpenStop(in: block.stops, after: confirmedIndex ?? position.stopIndex)?.displayName
+
+        let nextStop = nextOpenStop(in: block.stops, after: confirmedIndex ?? position.stopIndex)
+        let fixed = nextFixpoint(in: day.fixpoints, after: minutes)
 
         let hintStop = position.stop ?? block.stops.first { $0.dwellMinutes > 0 }
         let lightHintText = hintStop.flatMap { lightHint?.hint(for: $0.osmRef)?.best }
@@ -109,8 +149,13 @@ enum TripDayActivityContent {
             overrunMinutes: block.overrunMinutes,
             currentStopName: currentStopName,
             stopConfirmed: confirmedStopName != nil,
-            nextStopName: nextStopName,
-            lightHintText: lightHintText
+            nextStopName: nextStop?.displayName,
+            lightHintText: lightHintText,
+            // An estimate already behind the clock says nothing useful
+            // ("10:40" at eleven); the island then shows what comes after.
+            nextStopEtaMinutes: nextStop?.etaMinutes.flatMap { $0 >= minutes ? $0 : nil },
+            nextFixedLabel: fixed?.label,
+            nextFixedMinutes: fixed?.startMinutes
         )
     }
 
@@ -120,6 +165,16 @@ enum TripDayActivityContent {
     static func nextOpenStop(in stops: [TripStop], after index: Int?) -> TripStop? {
         guard let index else { return nil }
         return stops.indices.first { $0 > index && stops[$0].stopStatus == .planned }.map { stops[$0] }
+    }
+
+    /// The earliest fixed time of the day still ahead of `minutes`. The
+    /// frame of a block (an evening outing for the light) is left out:
+    /// its hours are the block's own end. `nextFixpoint` in
+    /// `live-activity-content.ts` is the same rule.
+    static func nextFixpoint(in fixpoints: [TripFixpoint], after minutes: Int) -> TripFixpoint? {
+        fixpoints
+            .filter { !$0.framesBlock && $0.startMinutes > minutes }
+            .min { $0.startMinutes < $1.startMinutes }
     }
 
     /// Every spot on the day is ticked off or skipped: the Lock Screen
