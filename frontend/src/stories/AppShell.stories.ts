@@ -310,3 +310,26 @@ export const AlbumBreit: Story = {
     if (document.querySelector('[data-testid="list-count"]')) throw new Error('the toolbar still shows its own count line')
   },
 }
+
+/**
+ * The same album on a phone held sideways (874 × 402): wide enough for the
+ * tablet layout, too low for its six rows. The sub-menu drops to icons in the
+ * navbar and the toolbar moves onto the title row, so the photos keep most of
+ * the height.
+ */
+export const AlbumQuer: Story = {
+  name: 'Album auf dem Handy quer (gepackter Kopf)',
+  parameters: {
+    ...AlbumBreit.parameters,
+    testViewport: { width: 874, height: 402 },
+  },
+  render: AlbumBreit.render,
+  play: async () => {
+    await AlbumBreit.play!({} as never)
+    const label = document.querySelector<HTMLElement>('[data-testid="app-submenu"] .submenu-item .p-button-label')
+    if (label && getComputedStyle(label).display !== 'none') throw new Error('the sub-menu still shows its labels')
+    const stack = document.querySelector<HTMLElement>('.app-toolbar-stack')!
+    const height = stack.getBoundingClientRect().height
+    if (height > 402 / 3) throw new Error(`the stack takes ${Math.round(height)}px of 402px`)
+  },
+}

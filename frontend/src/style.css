@@ -117,9 +117,19 @@
    one component (a table that needs 560px) stays a number in that component;
    these five are the page's.
 
+   One more edge is about height: a phone held sideways,
+   `(orientation: landscape) and (max-height: 499px)` (`shortLandscape()`).
+   It gets the packed stack of `xl` (sub-menu as icons in the app bar,
+   toolbar on the title row) and a lower app bar.
+
    The route transition below is the app's only one: a short cross-fade, so a
    new page does not appear mid-scroll without anything having visibly
    happened. It is skipped outright for a reader who asked for less motion. */
+@media (orientation: landscape) and (max-height: 499px) {
+  :root {
+    --app-navbar-height: 2.75rem;
+  }
+}
 .route-fade-enter-active,
 .route-fade-leave-active {
   transition: opacity 120ms ease;

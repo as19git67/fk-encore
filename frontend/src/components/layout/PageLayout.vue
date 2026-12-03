@@ -14,7 +14,7 @@ import {
 } from '../../utils/listAnchor'
 import type { ListAnchor } from '../../utils/listAnchor'
 import { navigatedFromHistory, readScrollOffset } from '../../utils/scrollMemory'
-import { useAtLeast } from '../../composables/useBreakpoint'
+import { useAtLeast, useShortLandscape } from '../../composables/useBreakpoint'
 
 /**
  * The one page skeleton every view fills (issue #1272, stage 1).
@@ -115,8 +115,8 @@ const props = withDefaults(
      */
     titleHidden?: boolean
     /**
-     * From `xl` on, put the toolbar on the title row (needs `sticky-header`)
-     * and the hint under the title. For a detail page whose toolbar carries
+     * From `xl` on, and on a phone held sideways, put the toolbar on the
+     * title row (needs `sticky-header`) and the hint under the title. For a detail page whose toolbar carries
      * the page (the album).
      */
     inlineToolbar?: boolean
@@ -163,9 +163,12 @@ function isBareHeader(): boolean {
   return !!props.titleHidden && !props.hint && !slots.actions && !slots.back && !slots.menu
 }
 const wideScreen = useAtLeast('xl')
+// A phone held sideways has the width for one line but not the height for
+// two, so it packs the title row like a wide screen does.
+const shortLandscape = useShortLandscape()
 // A function, not a computed, for the same reason as `isBareHeader`.
 function toolbarInline(): boolean {
-  return props.stickyHeader && props.inlineToolbar && !!slots.toolbar && wideScreen.value
+  return props.stickyHeader && props.inlineToolbar && !!slots.toolbar && (wideScreen.value || shortLandscape.value)
 }
 const hasStackContent = computed(() => props.stickyHeader || !!(slots.toolbar || slots.notice || slots.selection))
 
@@ -572,6 +575,19 @@ defineExpose({ contentEl })
 }
 .page-stack--toolbar-inline .page-title {
   line-height: 1.2;
+}
+
+/* A phone held sideways: the packed row has to fit in a third of 400px. */
+@media (orientation: landscape) and (max-height: 499px) {
+  .page-stack--toolbar-inline {
+    padding-top: var(--space-1);
+  }
+  .page-stack--toolbar-inline .page-title {
+    font-size: var(--text-lg);
+  }
+  .page-stack--toolbar-inline .page-hint--sub {
+    font-size: var(--text-sm);
+  }
 }
 
 /* Without the app shell the block sits above the header, looking the same. */

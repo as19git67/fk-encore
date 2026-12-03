@@ -19,7 +19,7 @@ import { useFeedBadgeStore } from './stores/feedBadge'
 import { modules, detectModule, moduleEntryPath } from './config/modules'
 import type { ModuleConfig, ModuleMenuItem } from './config/modules'
 import { useReferenceData } from './composables/useReferenceData'
-import { useAtLeast } from './composables/useBreakpoint'
+import { useAtLeast, useShortLandscape } from './composables/useBreakpoint'
 import { devBarText, devEnvironment, loadDevEnvironment } from './utils/devEnvironment'
 import { submenuFitsNavbar } from './utils/navbarLayout'
 import { usePhotoNavStore } from './stores/photoNav'
@@ -351,6 +351,10 @@ const navbarStartRef = ref<HTMLElement | null>(null)
 const navbarEndRef = ref<HTMLElement | null>(null)
 const submenuRef = ref<HTMLElement | null>(null)
 const wideScreen = useAtLeast('xl')
+// A phone held sideways (less than 500px high) has no height to spare for a
+// row of its own: the sub-menu drops to icons, as on a phone held upright,
+// and moves up into the navbar when it fits there.
+const shortLandscape = useShortLandscape()
 const submenuInline = ref(false)
 let navbarObserver: ResizeObserver | null = null
 
@@ -370,7 +374,7 @@ function submenuContentWidth(menu: HTMLElement): number {
 function measureSubmenu() {
   const navbar = navbarRef.value
   const menu = submenuRef.value
-  if (!wideScreen.value || !navbar || !menu) {
+  if (!(wideScreen.value || shortLandscape.value) || !navbar || !menu) {
     submenuInline.value = false
     return
   }
@@ -400,7 +404,7 @@ onMounted(() => {
 })
 watch(navbarRef, observeNavbar)
 watch(
-  [wideScreen, stripItems, actionItems, submenuRef],
+  [wideScreen, shortLandscape, stripItems, actionItems, submenuRef],
   () => nextTick(measureSubmenu),
   { deep: true },
 )
@@ -498,7 +502,7 @@ onMounted(() => {
         v-if="activeModule && (stripItems.length || actionItems.length)"
         ref="submenuRef"
         class="app-submenu"
-        :class="{ 'app-submenu--inline': submenuInline }"
+        :class="{ 'app-submenu--inline': submenuInline, 'app-submenu--icons': shortLandscape }"
         data-testid="app-submenu"
         :aria-label="`Untermenü ${activeModule.label}`"
       >
@@ -798,6 +802,21 @@ body {
   .submenu-strip .p-button {
     padding: 0.4rem 0.75rem;
   }
+}
+
+/* A phone held sideways: icons only, like below `sm` (see `shortLandscape`).
+   A class rather than a media query, so the width `measureSubmenu` takes
+   is the width the menu will have in the navbar. */
+.app-submenu--icons .submenu-item .p-button-label,
+.app-submenu--icons .submenu-action .p-button-label {
+  display: none;
+}
+.app-submenu--icons .submenu-item .p-button-icon,
+.app-submenu--icons .submenu-action .p-button-icon {
+  margin: 0;
+}
+.app-submenu--icons .submenu-strip .p-button {
+  padding: 0.4rem 0.75rem;
 }
 
 /* The dev stack on a copy of prod: one thin line above the navigation. */

@@ -458,6 +458,14 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentKeydown)
     justify-content: flex-end;
   }
 }
+/* A phone held sideways shares the title row with the toolbar: the search
+   asks for less up front, so the buttons beside it keep room for themselves
+   and the "more" menu instead of being squeezed to nothing. */
+@media (orientation: landscape) and (max-height: 499px) {
+  .list-toolbar--compact .list-toolbar__search {
+    flex: 1 1 12rem;
+  }
+}
 .list-toolbar--compact .list-toolbar__meta {
   flex-basis: 100%;
 }
