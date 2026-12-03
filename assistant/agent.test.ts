@@ -270,9 +270,9 @@ describe("the loop", () => {
       );
       historyDigests[`h${i}`] = `[earlier result of x: turn ${i}]`;
     }
-    const { fn, requests } = scripted([{ ...answer("Ja."), usage: { n_ctx: 9000, prompt_tokens: 3000, completion_tokens: 2 } }]);
+    const { fn, requests } = scripted([{ ...answer("Ja."), usage: { n_ctx: 10000, prompt_tokens: 3000, completion_tokens: 2 } }]);
     const res = await runTurn({
-      user: USER, history, historyDigests, question: "Und?", tools: [], chat: fn, now: NOW, contextWindow: 9000,
+      user: USER, history, historyDigests, question: "Und?", tools: [], chat: fn, now: NOW, contextWindow: 10000,
     });
     const sent = requests[0]!.messages;
     // Every question stays; the oldest results shrank to their digests, the newest are whole.
@@ -282,7 +282,7 @@ describe("the loop", () => {
     expect(results.at(-1)).toBe("zeile 7 ".repeat(400));
     expect(res.context.digested).toBeGreaterThan(0);
     expect(res.context.digested).toBeLessThan(8);
-    expect(res.context.window).toBe(9000);
+    expect(res.context.window).toBe(10000);
     expect(res.context.keptTurns).toBe(8);
     __resetCalibrationForTests();
   });
@@ -336,6 +336,7 @@ describe("the loop", () => {
 
 describe("list routes", () => {
   it("a search within one account links to that account's list with the same filters", async () => {
+    clients.finance.listTags.mockResolvedValue({ items: [{ name: "Strom" }] });
     clients.finance.listTransactions.mockResolvedValue({ items: [], total: 0 });
     clients.finance.getOverview.mockResolvedValue({ sections: [], unassigned: [] });
     const tool = catalogFor(USER).find((t) => t.name === "list_transactions")!;

@@ -26,6 +26,7 @@ import { FINANCE_TOOLS } from "./tools/finance";
 import { HOME_READ_TOOLS } from "./tools/home";
 import { METER_TOOLS } from "./tools/meters";
 import { PHOTO_TOOLS } from "./tools/photos";
+import { listTags } from "./tools/tags";
 import { TRIP_TOOLS } from "./tools/trips";
 import { WRITE_TOOLS } from "./tools/writes";
 import type { AssistantUser, JsonSchema, ToolSpec } from "./types";
@@ -35,6 +36,7 @@ export const HAND_TOOLS: ToolSpec[] = [
   ...DEPOT_TOOLS,
   ...BUSINESS_TOOLS,
   ...DOCUMENT_TOOLS,
+  listTags,
   ...PHOTO_TOOLS,
   ...METER_TOOLS,
   ...HOME_READ_TOOLS,
