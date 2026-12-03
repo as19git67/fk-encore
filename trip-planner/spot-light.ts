@@ -16,6 +16,7 @@
  * answers `applies: false`, and the details show nothing.
  */
 
+import { ideasOfLeg } from "./place-ideas";
 import { api, APIError, type Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { requirePermission } from "../user/auth-handler";
@@ -134,7 +135,7 @@ export const acceptTripSpotLight = api(
     // The spot goes onto that day first: a fixed time does not fetch an
     // idea out of the list on a trip of ideas, and a fixed time on a day
     // the spot is not on would be a ticket for nothing.
-    if (leg.pool.some((c) => c.osmRef === spot.osmRef)) {
+    if (ideasOfLeg(leg).some((c) => c.osmRef === spot.osmRef)) {
       await placeFromPool({ planId: plan.id, legIndex: leg.position, dayIndex: day.dayIndex, osmRef: spot.osmRef });
     } else if (light.onDayIndex !== day.dayIndex) {
       const now = await loadPlan(plan.id, userId);
@@ -243,7 +244,7 @@ async function lightOf(leg: StoredLeg, spot: LightSpot, now: Date = new Date()):
 
 function spotOf(leg: StoredLeg, osmRef: string): LightSpot {
   const ref = osmRef.trim();
-  const idea = leg.pool.find((c) => c.osmRef === ref);
+  const idea = ideasOfLeg(leg).find((c) => c.osmRef === ref);
   const stop = idea ? null : leg.days.flatMap((d) => d.blocks.flatMap((b) => b.stops)).find((s) => s.osmRef === ref);
   const spot = idea ?? stop;
   if (!spot) throw APIError.notFound("dieser Spot gehört nicht zu diesem Aufenthalt");

@@ -21,6 +21,7 @@
  * its purest form.
  */
 
+import { ideasOfLeg } from "./place-ideas";
 import { api, APIError } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { requirePermission } from "../user/auth-handler";
@@ -328,7 +329,8 @@ function spotOfLeg(
   osmRef: string,
 ): { osmRef: string; name: string | null } {
   const ref = osmRef.trim();
-  const candidate = leg.pool.find((c) => c.osmRef === ref);
+  // An idea of another stay at the same place counts (`place-ideas.ts`).
+  const candidate = ideasOfLeg(leg).find((c) => c.osmRef === ref);
   if (candidate) return { osmRef: ref, name: candidate.name ?? null };
   for (const day of leg.days) {
     for (const block of day.blocks) {

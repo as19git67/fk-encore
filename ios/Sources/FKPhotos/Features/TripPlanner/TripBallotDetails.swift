@@ -42,7 +42,7 @@ enum TripBallotDetails {
                 note: cleaned(spot.note),
             )
         }
-        if let candidate = leg.pool.first(where: { $0.osmRef == osmRef }) {
+        if let candidate = leg.ideas.first(where: { $0.osmRef == osmRef }) {
             let spot = TripSpotDetail(candidate)
             return Details(
                 spot: spot,

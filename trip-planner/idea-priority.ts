@@ -10,6 +10,7 @@ import { api, APIError } from "encore.dev/api";
 import { and, eq, inArray } from "drizzle-orm";
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
+import { ideaLegIds } from "./place-ideas";
 import { tripPlanBlocks, tripPlanDays, tripPlanPool, tripPlanStops } from "../db/schema";
 import { requirePermission } from "../user/auth-handler";
 import { loadPlan, type StoredPlan } from "./plan-store";
@@ -40,7 +41,11 @@ export const setIdeaPriority = api(
     const [row] = await db
       .select({ id: tripPlanPool.id, score: tripPlanPool.score, priority: tripPlanPool.priority })
       .from(tripPlanPool)
-      .where(and(eq(tripPlanPool.leg_id, leg.id), eq(tripPlanPool.osm_ref, req.osmRef)));
+      .where(and(
+        // Every stay at the same place shows the idea (`place-ideas.ts`).
+        inArray(tripPlanPool.leg_id, ideaLegIds(plan.legs, leg)),
+        eq(tripPlanPool.osm_ref, req.osmRef),
+      ));
     if (row) {
       await db.update(tripPlanPool)
         .set({ priority: req.priority, score: rescored(row.score, priorityOf(row.priority), req.priority) })

@@ -11,6 +11,7 @@
  * not offered. Nothing is written; the tap places it.
  */
 
+import { ideasOfLeg } from "./place-ideas";
 import { api, APIError } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { requirePermission } from "../user/auth-handler";
@@ -98,7 +99,7 @@ export const suggestTripDay = api(
     if (leg.kind !== "stay" && !isStoppableJourney(leg)) {
       return { suggestions: req.spots.map((s) => ({ osmRef: s.osmRef, dayIndex: null, blockId: null, full: false })) };
     }
-    const ideas = new Map(leg.pool.map((c) => [c.osmRef, c]));
+    const ideas = new Map(ideasOfLeg(leg).map((c) => [c.osmRef, c]));
     const today = new Date().toISOString().slice(0, 10);
     const days: StoredDay[] = leg.days;
     return {

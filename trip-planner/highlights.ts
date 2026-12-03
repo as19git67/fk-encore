@@ -13,6 +13,7 @@
  * name search (`search.ts`).
  */
 
+import { ideasOfLeg } from "./place-ideas";
 import { api, APIError } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { inArray } from "drizzle-orm";
@@ -148,7 +149,7 @@ export const tripHighlights = api(
     const [images, descriptions, summaries, picturesPending] = await Promise.all([
       imagesFor(refs), descriptionsFor(refs), summariesFor(refs), finishLookups(refs, leg.anchor),
     ]);
-    const inPool = new Set(leg.pool.map((c) => c.osmRef));
+    const inPool = new Set(ideasOfLeg(leg).map((c) => c.osmRef));
     const planned = plannedRefs(leg);
 
     return {

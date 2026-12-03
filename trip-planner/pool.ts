@@ -28,6 +28,7 @@ import { getAuthData } from "~encore/auth";
 import { requirePermission } from "../user/auth-handler";
 import { dayWalkOfStored } from "./day-walk";
 import { insertStop, MoveError } from "./move";
+import { ideaHolder } from "./place-ideas";
 import {
   findInPool,
   loadPlan,
@@ -86,7 +87,9 @@ export const placeFromPool = api(
     const blockId = req.blockId ?? day.blocks.find((b) => b.kind === "spots")?.id;
     if (!blockId) throw APIError.failedPrecondition("dieser Tag hat keinen Block für Orte");
 
-    const candidate = await findInPool(leg.id, req.osmRef);
+    // The idea may sit in another stay at the same place (`place-ideas.ts`).
+    const holder = ideaHolder(plan.legs, leg, req.osmRef) ?? leg;
+    const candidate = await findInPool(holder.id, req.osmRef);
     if (!candidate) throw APIError.notFound("dieser Spot liegt nicht im Vorrat dieser Etappe");
 
     let placed;
@@ -154,7 +157,7 @@ export const placeFromPool = api(
     // Out of the pool only once it is safely in a day: the pool is
     // where it lives until then, and losing it between the two writes
     // would lose it altogether.
-    await removeFromPool(leg.id, req.osmRef);
+    await removeFromPool(holder.id, req.osmRef);
 
     const updated = await loadPlan(plan.id, userId);
     if (!updated) throw APIError.internal("plan vanished while placing a spot");
@@ -184,7 +187,8 @@ export const dropFromPool = api(
     const leg = plan.legs.find((l) => l.position === legIndex);
     if (!leg) throw APIError.notFound(`leg ${legIndex} not found in this plan`);
 
-    const dropped = await removeFromPool(leg.id, req.osmRef);
+    const holder = ideaHolder(plan.legs, leg, req.osmRef) ?? leg;
+    const dropped = await removeFromPool(holder.id, req.osmRef);
     if (!dropped) throw APIError.notFound("dieser Spot liegt nicht im Vorrat dieser Etappe");
 
     const updated = await loadPlan(plan.id, userId);

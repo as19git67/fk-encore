@@ -108,7 +108,7 @@ struct TripStayRoutesList: View {
     }
 
     private func isTaken(_ route: TripNearbyRoute) -> Bool {
-        route.inPool || done[route.osmRef] != nil || leg.pool.contains { $0.osmRef == route.osmRef }
+        route.inPool || done[route.osmRef] != nil || leg.ideas.contains { $0.osmRef == route.osmRef }
     }
 
     private func row(_ route: TripNearbyRoute) -> some View {
