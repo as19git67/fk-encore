@@ -39,6 +39,8 @@ defineEmits<{
         </button>
       </div>
       <Button icon="pi pi-search" label="Suchen"
+        class="ns__submit"
+        aria-label="Suchen"
         :loading="loading"
         :disabled="!modelValue.trim()"
         @click="$emit('search')"
@@ -67,6 +69,14 @@ defineEmits<{
 
 <style scoped>
 .ns { display: flex; flex-direction: column; gap: 0.25rem; }
+
+/* A phone held sideways: the search shares the title row, so the button
+   keeps its icon only (Enter searches too). */
+@media (orientation: landscape) and (max-height: 499px) {
+  .ns__submit :deep(.p-button-label) { display: none; }
+  .ns__submit :deep(.p-button-icon) { margin: 0; }
+  .ns__bar { padding-top: 0; }
+}
 
 .ns__bar {
   display: flex;

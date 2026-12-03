@@ -1207,6 +1207,11 @@ das Paar heißt also `(max-width: 767px)` / `(min-width: 768px)` — nie
 - Eine Schwelle, die nur eine Komponente betrifft (eine Tabelle, die 560px
   pro Spalte braucht), bleibt eine Zahl in dieser Komponente. Die fünf Namen
   gehören der Seite.
+- Dazu eine Höhen-Kante: das Handy quer, `(orientation: landscape) and
+  (max-height: 499px)` (`shortLandscape()`/`useShortLandscape()`). Es bekommt
+  den gepackten Kopf von `xl` (Untermenü als Symbole in der App-Leiste,
+  `inline-toolbar` auf der Titelzeile, niedrigere App-Leiste), weil die Breite
+  allein ihm sechs Zeilen über 400px Höhe gäbe.
 
 ## Knöpfe im Frontend
 

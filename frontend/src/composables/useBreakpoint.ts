@@ -89,3 +89,23 @@ export function useAtLeast(name: BreakpointName): Ref<boolean> {
 export function useBelow(name: BreakpointName): Ref<boolean> {
   return useMediaQuery(upTo(name))
 }
+
+/**
+ * A phone held sideways: wide enough for the tablet layout, but with less
+ * than 500px of height. Width alone would hand it the full stack of rows
+ * (app bar, sub-menu, title, toolbar, count) and leave a third of the screen
+ * to the content, so the app packs those rows the way it does from `xl` on:
+ * the sub-menu as icons in the app bar, the toolbar on the title row.
+ *
+ * In CSS: `(orientation: landscape) and (max-height: 499px)`.
+ */
+export const SHORT_LANDSCAPE_HEIGHT = 500
+
+export function shortLandscape(): string {
+  return `(orientation: landscape) and (max-height: ${SHORT_LANDSCAPE_HEIGHT - 1}px)`
+}
+
+/** Whether the viewport is a phone held sideways (see `shortLandscape`). */
+export function useShortLandscape(): Ref<boolean> {
+  return useMediaQuery(shortLandscape())
+}

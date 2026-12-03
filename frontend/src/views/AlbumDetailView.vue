@@ -32,7 +32,7 @@ import ListToolbar from '../components/layout/ListToolbar.vue'
 import EmptyState from '../components/layout/EmptyState.vue'
 import PageSkeleton from '../components/layout/PageSkeleton.vue'
 import ErrorBanner from '../components/layout/ErrorBanner.vue'
-import { upTo, useAtLeast, useBelow, useMediaQuery } from '../composables/useBreakpoint'
+import { shortLandscape, upTo, useAtLeast, useBelow, useMediaQuery, useShortLandscape } from '../composables/useBreakpoint'
 import { formatCount } from '../components/layout/listToolbar'
 import { useFocusTrap } from '../composables/useFocusTrap'
 import { useFilter, usePhotoFilterChips } from '../composables/useFilter'
@@ -175,11 +175,12 @@ const album = ref<AlbumWithPhotos | null>(null)
 const loading = ref(true)
 const error = ref('')
 
-// On a phone in portrait the header runs out of width, so the metadata wraps
+// On a phone in portrait (or held sideways, where the title shares its row
+// with the toolbar) the header runs out of width, so the metadata wraps
 // onto a second line. There we compact it: drop the "Fotos" unit word (CSS) and
 // shorten the date range (start without year, end with a 2-digit year), e.g.
 // "484 • 1.1. – 1.6.26" instead of "484 Fotos • 1.1.2026 – 1.6.2026".
-const compactHeader = useMediaQuery(`${upTo('md')} and (orientation: portrait)`)
+const compactHeader = useMediaQuery(`${upTo('md')} and (orientation: portrait), ${shortLandscape()}`)
 
 const headerDateRange = computed(() => {
   const o = album.value?.oldest_photo_at
@@ -200,7 +201,10 @@ const headerDateRange = computed(() => {
 // hint sits under the title. The toolbar's own count line ("2.008 von 2.020")
 // would then be a row of its own saying nearly what the hint says, so the
 // hint carries the count instead and the toolbar drops it.
-const wideHeader = useAtLeast('xl')
+// A phone held sideways packs the title row the same way (`PageLayout`).
+const wideAtLeastXl = useAtLeast('xl')
+const sidewaysPhone = useShortLandscape()
+const wideHeader = computed(() => wideAtLeastXl.value || sidewaysPhone.value)
 
 /** Photo count and date range under the title (PageLayout's hint line). */
 const headerHint = computed(() => {
@@ -3674,9 +3678,10 @@ onUnmounted(() => { if (scanRefreshTimer) clearTimeout(scanRefreshTimer) })
 }
 
 /* ── Mobile Breakpoint ───────────────────────────────────────────────────── */
-/* Phone + portrait: the role badge shrinks; the date range is shortened in
-   `headerDateRange` (kept in sync with this same media query). */
-@media (max-width: 767px) and (orientation: portrait) {
+/* Phone (upright, or sideways and low): the role badge shrinks; the date
+   range is shortened in `headerDateRange` (kept in sync with this same
+   media query). */
+@media (max-width: 767px) and (orientation: portrait), (orientation: landscape) and (max-height: 499px) {
   .header__badge { font-size: 0.6em; }
 }
 

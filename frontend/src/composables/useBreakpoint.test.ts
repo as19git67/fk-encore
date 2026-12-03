@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { createApp, defineComponent, nextTick, type Ref } from 'vue'
-import { BREAKPOINTS, from, upTo, useAtLeast, useBelow, useMediaQuery } from './useBreakpoint'
+import { BREAKPOINTS, from, shortLandscape, upTo, useAtLeast, useBelow, useMediaQuery } from './useBreakpoint'
 
 /**
  * The pair of edges is the whole point: a width must belong to exactly one
@@ -72,6 +72,12 @@ describe('breakpoint queries', () => {
       expect(from(name)).toBe(`(min-width: ${value}px)`)
       expect(upTo(name)).toBe(`(max-width: ${value - 1}px)`)
     }
+  })
+
+  it('spells the sideways phone the way the stylesheets repeat it', () => {
+    // style.css, PageLayout, ListToolbar, NaturalSearchBar and the album
+    // write this query by hand; it has to stay the same string.
+    expect(shortLandscape()).toBe('(orientation: landscape) and (max-height: 499px)')
   })
 })
 
