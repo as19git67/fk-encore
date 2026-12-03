@@ -11,9 +11,13 @@
  * stop whose day no longer exists goes back to the stay's ideas
  * instead of disappearing.
  *
- * Done and skipped stops are not carried: a re-plan of a stay somebody
- * has begun is refused before it gets here (`firstSettledStop`,
- * `refuseSettled`).
+ * Done and skipped stops are carried too, ticked as they were: a new
+ * end for an excursion on the day the group is out there re-plans that
+ * day, and a visit is a fact, not a plan to redo. Dropped, the spots
+ * were gone from the day and their visits — whose link the rewrite sets
+ * to null — read as unplanned stops (`replanPlan` points them at the
+ * new rows). A settled stop never goes back to the ideas: when its
+ * block is gone it stays on its day.
  */
 
 import { dayWalkOfStored } from "./day-walk";
@@ -53,10 +57,7 @@ export function carryStops(
 
   for (const old of before.days) {
     carryBreaks(old, days[old.dayIndex]);
-    const stops = old.blocks.flatMap((block) =>
-      block.stops
-        .filter((stop) => stop.status === "planned")
-        .map((stop) => ({ blockId: block.id, stop })));
+    const stops = old.blocks.flatMap((block) => block.stops.map((stop) => ({ blockId: block.id, stop })));
     if (stops.length === 0) continue;
 
     const target = days[old.dayIndex];
@@ -71,9 +72,12 @@ export function carryStops(
         }
         // A spot of an excursion that is gone was chosen around a place
         // the day no longer goes to (`excursions.ts`): back to the
-        // ideas, not into the day at the quarters.
-        back.push(asIdea(stop));
-        continue;
+        // ideas, not into the day at the quarters — unless the group
+        // has already been there.
+        if (stop.status === "planned" || !target || target.blocks.length === 0) {
+          back.push(asIdea(stop));
+          continue;
+        }
       }
       if (!target || target.blocks.length === 0) {
         back.push(asIdea(stop));
@@ -137,7 +141,9 @@ function carried(stop: CurrentStop): CurrentStop {
     dwellMinutes: stop.dwellMinutes,
     score: stop.score,
     travelFromPrevious: stop.travelFromPrevious,
-    status: "planned",
+    status: stop.status,
+    doneAt: stop.doneAt ?? null,
+    placedBy: stop.placedBy,
     pinned: stop.pinned,
     note: stop.note ?? null,
     sourceUrl: stop.sourceUrl ?? null,

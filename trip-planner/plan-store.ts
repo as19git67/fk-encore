@@ -917,6 +917,10 @@ async function insertDays(
           // A stop the frame placed stays where it is (§7.3); the
           // solver's own choices are free to move.
           pinned: stop.pinned ?? false,
+          // A stop carried through a re-plan keeps its tick, and when
+          // (`carry-stops.ts`); a fresh one is planned.
+          status: (stop as { status?: StopStatus }).status ?? "planned",
+          done_at: (stop as { doneAt?: string | null }).doneAt ?? null,
           // A stop carried through a re-plan keeps why it was saved
           // (ideas plan, stage 1, `carry-stops.ts`).
           note: (stop as { note?: string | null }).note ?? null,
@@ -1130,6 +1134,45 @@ async function relinkVisits(
 ): Promise<void> {
   for (const link of links) {
     const stopId = idByRef.get(link.osmRef);
+    if (stopId === undefined) continue;
+    await db.update(tripPlanVisits).set({ stop_id: stopId }).where(eq(tripPlanVisits.id, link.visitId));
+  }
+}
+
+/**
+ * Which visits point at a stop of this leg, by day and place. A re-plan
+ * rewrites every day of the leg, and the same place may stand on two
+ * days, so the day is part of the key.
+ */
+async function legVisitLinks(
+  legId: number,
+  db: Db,
+): Promise<{ visitId: number; dayIndex: number; osmRef: string }[]> {
+  return await db
+    .select({ visitId: tripPlanVisits.id, dayIndex: tripPlanDays.day_index, osmRef: tripPlanStops.osm_ref })
+    .from(tripPlanVisits)
+    .innerJoin(tripPlanStops, eq(tripPlanStops.id, tripPlanVisits.stop_id))
+    .innerJoin(tripPlanBlocks, eq(tripPlanBlocks.id, tripPlanStops.block_id))
+    .innerJoin(tripPlanDays, eq(tripPlanDays.id, tripPlanBlocks.day_id))
+    .where(eq(tripPlanDays.leg_id, legId));
+}
+
+/** Point each visit at the row holding its place on its day, after the rewrite. */
+async function relinkLegVisits(
+  legId: number,
+  links: readonly { visitId: number; dayIndex: number; osmRef: string }[],
+  db: Db,
+): Promise<void> {
+  if (links.length === 0) return;
+  const rows = await db
+    .select({ id: tripPlanStops.id, dayIndex: tripPlanDays.day_index, osmRef: tripPlanStops.osm_ref })
+    .from(tripPlanStops)
+    .innerJoin(tripPlanBlocks, eq(tripPlanBlocks.id, tripPlanStops.block_id))
+    .innerJoin(tripPlanDays, eq(tripPlanDays.id, tripPlanBlocks.day_id))
+    .where(eq(tripPlanDays.leg_id, legId));
+  const idOf = new Map(rows.map((r) => [`${r.dayIndex}|${r.osmRef}`, r.id]));
+  for (const link of links) {
+    const stopId = idOf.get(`${link.dayIndex}|${link.osmRef}`);
     if (stopId === undefined) continue;
     await db.update(tripPlanVisits).set({ stop_id: stopId }).where(eq(tripPlanVisits.id, link.visitId));
   }
@@ -1727,8 +1770,13 @@ export async function replanPlan(
   await db.update(tripPlans).set({ constraints }).where(eq(tripPlans.id, planId));
 
   for (const leg of perLeg) {
+    // The days are written anew, and with them every stop row a visit
+    // points at (§6.4): read the links first, point them at the rows
+    // that hold the same place on the same day afterwards.
+    const links = await legVisitLinks(leg.legId, db);
     await db.delete(tripPlanDays).where(eq(tripPlanDays.leg_id, leg.legId));
     await insertDays(leg.legId, leg.days, db);
+    await relinkLegVisits(leg.legId, links, db);
 
     await db
       .delete(tripPlanPool)
