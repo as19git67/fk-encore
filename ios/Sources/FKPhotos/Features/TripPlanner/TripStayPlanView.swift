@@ -841,7 +841,7 @@ struct TripStayPlanView: View {
         Button {
             picking = TripPickerRequest()
         } label: {
-            Label(leg.pool.isEmpty ? "Ideen und Suche" : "Ideen (\(leg.pool.count)) und Suche",
+            Label(leg.ideas.isEmpty ? "Ideen und Suche" : "Ideen (\(leg.ideas.count)) und Suche",
                   systemImage: "plus.circle")
                 .font(.headline)
                 .frame(maxWidth: .infinity, minHeight: 36)
@@ -1973,7 +1973,7 @@ struct TripStayPlanView: View {
             return nil
         }()
         let idea: TripCandidate? = {
-            if case .idea(let osmRef) = marker.kind { return leg.pool.first { $0.osmRef == osmRef } }
+            if case .idea(let osmRef) = marker.kind { return leg.ideas.first { $0.osmRef == osmRef } }
             return nil
         }()
         let targets = days(of: leg).filter { $0.dayIndex != marker.dayIndex }
@@ -2187,7 +2187,7 @@ struct TripStayPlanView: View {
         guard let target = TripStayPlan.dropTarget(day: day, before: nil) else { return }
         switch marker.kind {
         case .idea(let osmRef):
-            guard let candidate = leg.pool.first(where: { $0.osmRef == osmRef }) else { return }
+            guard let candidate = leg.ideas.first(where: { $0.osmRef == osmRef }) else { return }
             _ = await viewModel.place(candidate, inBlock: target.blockId, onDay: day.dayIndex)
         case .stop(let rowId):
             guard let stop = TripStayPlan.stop(rowId: rowId, in: leg) else { return }
@@ -2545,7 +2545,7 @@ enum TripStayPlan {
             }
         }
         if ideas {
-            for candidate in leg.pool {
+            for candidate in leg.ideas {
                 out.append(TripStayMarker(
                     id: "idea-\(candidate.osmRef)",
                     kind: .idea(osmRef: candidate.osmRef),

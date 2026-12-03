@@ -1760,7 +1760,7 @@ final class TripPlannerViewModel {
     /// line rather than a made-up one (§15.3).
     func reasons(for stop: TripStop) -> [String] {
         if let own = stop.reasons, !own.isEmpty { return own }
-        return leg?.pool.first { $0.osmRef == stop.osmRef }?.reasons ?? []
+        return leg?.ideas.first { $0.osmRef == stop.osmRef }?.reasons ?? []
     }
 
     /// Take a plan an endpoint just returned.

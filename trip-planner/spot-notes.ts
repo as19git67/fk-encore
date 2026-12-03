@@ -39,6 +39,7 @@ import { getAuthData } from "~encore/auth";
 import { requirePermission } from "../user/auth-handler";
 import { findSpotNote, loadPlan, saveSpotNote, type SpotNote } from "./plan-store";
 import { resolveDwellMinutes, resolveText, validateUrl } from "./field-edit";
+import { ideaHolder } from "./place-ideas";
 
 const MAX_TITLE_LENGTH = 120;
 const MAX_NOTE_LENGTH = 1_000;
@@ -96,11 +97,14 @@ export const saveTripSpotNote = api(
     // Not a permission check — everybody here may write — but a
     // typo check: a note against a reference this leg has never heard
     // of is a note nobody will ever see again.
-    if (!knowsSpot(leg, osmRef)) {
+    // An idea of another stay at the same place keeps its note where
+    // the idea lives, so both stays read the same one (`place-ideas.ts`).
+    const holder = knowsSpot(leg, osmRef) ? leg : ideaHolder(plan.legs, leg, osmRef);
+    if (!holder) {
       throw APIError.notFound("dieser Spot gehört nicht zu dieser Etappe");
     }
 
-    const existing = await findSpotNote(leg.id, osmRef);
+    const existing = await findSpotNote(holder.id, osmRef);
     const fields = {
       title: resolveText(req.title, existing?.title ?? null, MAX_TITLE_LENGTH, "title"),
       note: resolveText(req.note, existing?.note ?? null, MAX_NOTE_LENGTH, "note"),
@@ -109,9 +113,9 @@ export const saveTripSpotNote = api(
       photoStop: req.photoStop ?? existing?.photoStop ?? false,
     };
 
-    await saveSpotNote(leg.id, osmRef, fields, userId);
+    await saveSpotNote(holder.id, osmRef, fields, userId);
 
-    const written = await findSpotNote(leg.id, osmRef);
+    const written = await findSpotNote(holder.id, osmRef);
     return { spotNote: written ?? null };
   },
 );

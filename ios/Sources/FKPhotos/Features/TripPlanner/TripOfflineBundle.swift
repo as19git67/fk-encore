@@ -37,7 +37,7 @@ struct TripOfflineBundle: Codable, Sendable {
     /// sea; the galleries are not, they are a thing to browse online.
     var thumbnailURLs: [URL] {
         let pictures = plan.legs.flatMap { leg in
-            leg.pool.compactMap(\.image)
+            leg.ideas.compactMap(\.image)
                 + leg.days.flatMap { $0.blocks.flatMap { $0.stops.compactMap(\.image) } }
         }
         return Array(Set(pictures.compactMap { URL(string: $0.thumbUrl) }))

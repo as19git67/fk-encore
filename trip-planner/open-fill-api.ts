@@ -38,6 +38,7 @@ import { dayLabel, localToday, stayWeather } from "./stay-weather-api";
 import type { DayWeather } from "./stay-weather";
 import { zoneAt } from "./time-zone";
 import { candidateOfStop, stopOfCandidate } from "./to-pool";
+import { ideaHolder, ideasOfLeg } from "./place-ideas";
 import type { CurrentBlock } from "./redistribute";
 
 /** The journal kind of an accepted fill; undone by taking its soft stops off again. */
@@ -92,7 +93,7 @@ export const fillTripDay = api(
     const today = localToday(zoneAt(leg.anchor), now);
     if (isPast(leg, day, today)) throw APIError.failedPrecondition("dieser Tag ist schon vorbei");
     const { weather, degraded } = await stayWeather(leg, now);
-    const proposal = proposeDay(leg, day, leg.pool, { weather, today, fromMinutes: validMinute(req.fromMinutes) });
+    const proposal = proposeDay(leg, day, ideasOfLeg(leg), { weather, today, fromMinutes: validMinute(req.fromMinutes) });
     return { proposal, degraded };
   },
 );
@@ -119,7 +120,7 @@ export const fillTripStay = api(
     const today = localToday(zoneAt(leg.anchor), now);
     const { weather, degraded } = await stayWeather(leg, now);
     const fromMinutes = validMinute(req.fromMinutes);
-    let open: readonly StoredCandidate[] = leg.pool;
+    let open: readonly StoredCandidate[] = ideasOfLeg(leg);
     const proposals: FillProposal[] = [];
     for (const day of [...leg.days].sort((a, b) => a.dayIndex - b.dayIndex)) {
       if (!day.detailed || isPast(leg, day, today)) continue;
@@ -162,7 +163,7 @@ export const acceptTripFill = api(
     const { plan, leg } = await stayOf(req.planId, req.legIndex, userId);
     const fromMinutes = validMinute(req.fromMinutes);
     const today = localToday(zoneAt(leg.anchor), new Date());
-    const ideas = new Map(leg.pool.map((idea) => [idea.osmRef, idea]));
+    const ideas = new Map(ideasOfLeg(leg).map((idea) => [idea.osmRef, idea]));
     const used = new Set<string>();
 
     const writes: Array<{ day: StoredDay; blocks: CurrentBlock[] }> = [];
@@ -185,7 +186,11 @@ export const acceptTripFill = api(
     if (filled.length === 0) throw APIError.failedPrecondition("diese Spots sind nicht mehr offen");
 
     await saveMovedDays(plan.id, writes);
-    for (const day of filled) for (const spot of day.spots) await removeFromPool(leg.id, spot.osmRef);
+    for (const day of filled) {
+      for (const spot of day.spots) {
+        await removeFromPool((ideaHolder(plan.legs, leg, spot.osmRef) ?? leg).id, spot.osmRef);
+      }
+    }
 
     const sentence = fillSentence(leg, filled);
     const [op] = await db

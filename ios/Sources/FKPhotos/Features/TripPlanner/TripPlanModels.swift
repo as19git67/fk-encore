@@ -135,6 +135,11 @@ struct TripLeg: Codable, Identifiable, Sendable {
     /// whole replanning mechanic turns on (§5), and at trip resolution
     /// the actual planning result (§4.3).
     let pool: [TripCandidate]
+    /// The ideas of the other stays at the same place (`place-ideas.ts`):
+    /// a trip that comes back to a town shows its ideas at every stay
+    /// there. They stay the other stay's; the server finds them there
+    /// whatever acts on them. Nil from an older server and when none.
+    var sharedIdeas: [TripCandidate]? = nil
     /// Does the open part of the stay fit its coming days (stage 8)?
     /// Only on a trip of ideas; nil elsewhere and from an older server.
     var capacity: TripStayCapacity? = nil
@@ -156,6 +161,9 @@ struct TripLeg: Codable, Identifiable, Sendable {
     var tenderPort: Bool? = nil
 
     var transportMode: TripTransportMode { TripTransportMode(raw: mode) }
+
+    /// Every idea this stay shows: its own, then the shared ones.
+    var ideas: [TripCandidate] { pool + (sharedIdeas ?? []) }
 
     /// Is this the journey between two legs rather than a place (§22.7)?
     var isTransit: Bool { kind == "transit" }
@@ -209,7 +217,7 @@ struct TripLeg: Codable, Identifiable, Sendable {
                 }
             }
         }
-        for candidate in pool where seen.insert(candidate.osmRef).inserted {
+        for candidate in ideas where seen.insert(candidate.osmRef).inserted {
             out.append(TripSpotChoice(osmRef: candidate.osmRef, name: candidate.displayName, plannedOn: nil))
         }
         return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }

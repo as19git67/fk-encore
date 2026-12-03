@@ -20,6 +20,7 @@ import { withIdeaHints } from "./idea-hints";
 import { withDayTimes, type DayBreak, type DayWindow } from "./day-times";
 import { loadSegmentChoices } from "./segments";
 import { isIdeasTrip } from "./ideas-mode";
+import { sharedIdeasOf } from "./place-ideas";
 import { DEFAULT_PRIORITY, priorityOf } from "./priority";
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { visibleToUser } from "./plan-access";
@@ -156,6 +157,12 @@ export interface StoredLeg {
   days: StoredDay[];
   /** This leg's pool — redistribution never reaches across legs. */
   pool: StoredCandidate[];
+  /**
+   * The ideas of the other stays at the same place (`place-ideas.ts`),
+   * read on load and never written back: they stay rows of the pool
+   * they came from. Absent when there are none.
+   */
+  sharedIdeas?: StoredCandidate[];
   /**
    * Whether the open spots fit the days still to come (stage 8), on a
    * stay of a trip of ideas; computed on read.
@@ -1517,15 +1524,7 @@ export async function loadPlan(
     poolByLeg.set(row.leg_id, list);
   }
 
-  return {
-    id: plan.id,
-    ownerId: plan.owner_id,
-    title: plan.title,
-    constraints: (plan.constraints ?? {}) as Record<string, unknown>,
-    home: plan.home_lat === null || plan.home_lon === null
-      ? null
-      : { lat: plan.home_lat, lon: plan.home_lon, label: plan.home_label },
-    legs: legRows.map((l) => ({
+  const legs = legRows.map((l) => ({
       id: l.id,
       position: l.position,
       title: l.title,
@@ -1576,8 +1575,35 @@ export async function loadPlan(
         poolByLeg.get(l.id) ?? [],
         l.start_date,
       ),
-    })).map((leg) => withCapacity(leg, isIdeasTrip(plan.constraints as Record<string, unknown>))),
+    }));
+  const ideas = isIdeasTrip(plan.constraints as Record<string, unknown>);
+
+  return {
+    id: plan.id,
+    ownerId: plan.owner_id,
+    title: plan.title,
+    constraints: (plan.constraints ?? {}) as Record<string, unknown>,
+    home: plan.home_lat === null || plan.home_lon === null
+      ? null
+      : { lat: plan.home_lat, lon: plan.home_lon, label: plan.home_label },
+    legs: legs
+      .map((leg) => withSharedIdeas(leg, legs, (other) => poolByLeg.get(other.id) ?? []))
+      .map((leg) => withCapacity(leg, ideas)),
   };
+}
+
+/**
+ * The ideas of the other stays at the same place (`place-ideas.ts`),
+ * with this stay's own dates for "closed on" and tickets.
+ */
+function withSharedIdeas<L extends StoredLeg>(
+  leg: L,
+  legs: readonly L[],
+  poolOf: (leg: L) => StoredCandidate[],
+): L {
+  const shared = sharedIdeasOf(legs, leg, poolOf);
+  if (shared.length === 0) return leg;
+  return { ...leg, sharedIdeas: withIdeaHints(leg.days, shared, leg.startDate).pool };
 }
 
 /**
@@ -1591,7 +1617,7 @@ function withCapacity<L extends StoredLeg>(leg: L, ideas: boolean, now: Date = n
     ...leg,
     capacity: capacityOf({
       days: leg.days,
-      open: leg.pool,
+      open: [...leg.pool, ...(leg.sharedIdeas ?? [])],
       startDate: leg.startDate,
       today: localDateIn(zoneAt(leg.anchor), now),
     }),

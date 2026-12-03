@@ -20,6 +20,7 @@ import { api, APIError } from "encore.dev/api";
 import { and, eq, inArray } from "drizzle-orm";
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
+import { ideaLegIds } from "./place-ideas";
 import { tripPlanBlocks, tripPlanDays, tripPlanPool, tripPlanStops } from "../db/schema";
 import { requirePermission } from "../user/auth-handler";
 import { DEFAULT_DWELL_MINUTES } from "./candidates";
@@ -56,7 +57,11 @@ export const setIdeaCategory = api(
     const poolRows = await db
       .select({ id: tripPlanPool.id, category: tripPlanPool.category })
       .from(tripPlanPool)
-      .where(and(eq(tripPlanPool.leg_id, leg.id), eq(tripPlanPool.osm_ref, req.osmRef)));
+      .where(and(
+        // Every stay at the same place shows the idea (`place-ideas.ts`).
+        inArray(tripPlanPool.leg_id, ideaLegIds(plan.legs, leg)),
+        eq(tripPlanPool.osm_ref, req.osmRef),
+      ));
 
     const dayIds = leg.days.map((d) => d.id);
     const stopRows = dayIds.length === 0 ? [] : await db

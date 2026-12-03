@@ -99,7 +99,7 @@ struct TripSpotPickerView: View {
         TripSpotPicker.items(
             chip: chip,
             query: search.query,
-            ideas: viewModel.leg?.pool ?? [],
+            ideas: viewModel.leg?.ideas ?? [],
             highlights: search.highlights,
             results: search.results,
             link: link,
@@ -764,7 +764,7 @@ struct TripSpotPickerView: View {
     /// trip's own food ideas are on the phone, so they stand here as a
     /// list (offline review O11).
     private func offlineFood(_ leg: TripLeg) -> some View {
-        let ideas = leg.pool.filter { $0.category == "food" || $0.category == "cafe" }
+        let ideas = leg.ideas.filter { $0.category == "food" || $0.category == "cafe" }
         return List {
             Section {
                 if ideas.isEmpty {

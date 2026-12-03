@@ -22,7 +22,7 @@ enum TripOpenSpots {
     /// The open spots of a stay: its ideas without a day, Muss first.
     /// Food is chosen on the spot and never counted (`open-capacity.ts`).
     static func open(of leg: TripLeg) -> [TripCandidate] {
-        leg.pool
+        leg.ideas
             .filter { $0.category != "food" }
             .sorted { lhs, rhs in
                 let left = rank(lhs.ideaPriority), right = rank(rhs.ideaPriority)
