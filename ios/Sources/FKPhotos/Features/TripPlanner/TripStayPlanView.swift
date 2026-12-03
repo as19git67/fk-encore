@@ -31,7 +31,9 @@ struct TripStayPlanView: View {
     @AppStorage("trip.stayPlan.layout") private var layout = Layout.list.rawValue
     /// The day the map shows numbered; nil is every day.
     @State private var mapDay: Int?
-    @State private var showIdeasOnMap = true
+    /// Ideas are off when the map opens (Anton, 3.12.): the map shows
+    /// the plan first, the chip adds the ideas.
+    @State private var showIdeasOnMap = false
     /// The marker tapped on the map, for its "+ Tag n".
     @State private var picked: TripStayMapPick?
     /// What a button of the marker's sheet opens once that sheet is gone.
@@ -1938,6 +1940,11 @@ struct TripStayPlanView: View {
             }
         }
         .onChange(of: mapDay) { sliderMinutes = nil }
+        // While the trip runs, the map opens on today (Anton, 3.12.);
+        // otherwise it keeps the day chosen last, "Alle Tage" at first.
+        .onAppear {
+            if let running { mapDay = running.dayIndex }
+        }
         // A tap on a marker opens the same things the card offers
         // (mock "Kartenvarianten", B): Details, Route, the actions.
         .sheet(item: $picked, onDismiss: {
