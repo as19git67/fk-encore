@@ -958,7 +958,7 @@ struct TripStayPlanView: View {
                         settledCard(stop, day: day, now: now, diary: diary)
                     }
                     ForEach(diary?.unplanned ?? []) { stay in
-                        stayRow(stay, dayIndex: day.dayIndex)
+                        stayRow(stay, day: day)
                     }
                     if phase == .running {
                         nowLine(nowMinutes)
@@ -990,7 +990,7 @@ struct TripStayPlanView: View {
                         }
                     }
                     ForEach(diary?.unplanned ?? []) { stay in
-                        stayRow(stay, dayIndex: day.dayIndex)
+                        stayRow(stay, day: day)
                     }
                     if phase == .running && nowBefore == nil {
                         nowLine(nowMinutes)
@@ -1657,7 +1657,7 @@ struct TripStayPlanView: View {
     }
 
     /// A place the group stayed at without a plan.
-    private func stayRow(_ stay: TripDiaryStay, dayIndex: Int) -> some View {
+    private func stayRow(_ stay: TripDiaryStay, day: TripDay) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "mappin.and.ellipse")
                 .font(.title3)
@@ -1682,8 +1682,13 @@ struct TripStayPlanView: View {
             }
             Spacer(minLength: 0)
             Menu {
+                ForEach(TripDiaryStay.adoptTargets(in: day), id: \.blockId) { target in
+                    Button(target.title, systemImage: "checkmark.circle") {
+                        Task { await viewModel.adoptStay(stay, dayIndex: day.dayIndex, blockId: target.blockId) }
+                    }
+                }
                 Button("Aus dem Tag entfernen", systemImage: "trash", role: .destructive) {
-                    Task { await viewModel.removeStay(stay, dayIndex: dayIndex) }
+                    Task { await viewModel.removeStay(stay, dayIndex: day.dayIndex) }
                 }
             } label: {
                 Image(systemName: "ellipsis")

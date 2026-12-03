@@ -190,6 +190,34 @@ export async function undoVisit(
   return toStoredVisit(row);
 }
 
+/** One visit of the plan, whoever made it; null when it is not there. */
+export async function findVisit(
+  planId: number,
+  visitId: number,
+  db: Db = dbDefault,
+): Promise<StoredVisit | null> {
+  const [row] = await db
+    .select()
+    .from(tripPlanVisits)
+    .where(and(eq(tripPlanVisits.id, visitId), eq(tripPlanVisits.plan_id, planId)))
+    .limit(1);
+  return row ? toStoredVisit(row) : null;
+}
+
+/** Point a visit at the stop it confirms. */
+export async function linkVisit(
+  planId: number,
+  visitId: number,
+  stopId: number,
+  db: Db = dbDefault,
+): Promise<void> {
+  await db
+    .update(tripPlanVisits)
+    .set({ stop_id: stopId })
+    .where(and(eq(tripPlanVisits.id, visitId), eq(tripPlanVisits.plan_id, planId)));
+  await touchPlan(planId, db);
+}
+
 /**
  * Every confirmed visit of a stop taken back, whoever made it: the
  * stop is the group's, and "not visited" on it is said for all.

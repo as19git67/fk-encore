@@ -975,6 +975,27 @@ final class TripPlannerViewModel {
         }
     }
 
+    /// Takes an unplanned stay onto the day as the done stop it was,
+    /// into the excursion or the part at the quarters it names.
+    func adoptStay(_ stay: TripDiaryStay, dayIndex: Int, blockId: String) async {
+        guard requireOnline() else { return }
+        struct Body: Encodable {
+            let legIndex: Int
+            let dayIndex: Int
+            let blockId: String
+        }
+        do {
+            let response: TripPlanResponse = try await APIClient.shared.post(
+                "/trip-planner/plans/\(planId)/visits/\(stay.visitId)/adopt",
+                body: Body(legIndex: legIndex, dayIndex: dayIndex, blockId: blockId))
+            plan = response.plan
+            errorMessage = nil
+            await loadDiary(dayIndex: dayIndex)
+        } catch {
+            errorMessage = TripErrorText.describe(error)
+        }
+    }
+
     /// Takes an unplanned stay out of the diary.
     func removeStay(_ stay: TripDiaryStay, dayIndex: Int) async {
         guard requireOnline() else { return }

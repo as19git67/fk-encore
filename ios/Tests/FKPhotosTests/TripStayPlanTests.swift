@@ -67,6 +67,16 @@ final class TripStayPlanTests: XCTestCase {
         XCTAssertEqual(TripSpotPicker.block(of: d, focus: focus, leg: nil)?.id, "excursion:a")
     }
 
+    func testAnUnplannedStayCanGoIntoEachExcursionOrTheDay() {
+        var d = day(0, [block("day", [stop(1)]), block("excursion:a", []), block("day@a", [])])
+        d.excursions = [TripExcursion(id: "a", lat: 48.4, lon: 11.0, label: "Seestadt", radiusM: nil,
+                                      departMinutes: 600, returnMinutes: 780, travelMinutes: 40)]
+        XCTAssertEqual(TripDiaryStay.adoptTargets(in: d), [
+            .init(blockId: "excursion:a", title: "In „Ausflug nach Seestadt“ übernehmen"),
+            .init(blockId: "day", title: "In den Tag übernehmen"),
+        ])
+    }
+
     func testOnTheRunningDayTheQuartersAheadTakeNewSpots() {
         // Out on the excursion (Anton, 30.11.): the morning is gone, a new
         // spot is for the quarters after the excursion.

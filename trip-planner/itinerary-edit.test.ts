@@ -13,9 +13,10 @@
  * Coordinates sit near a river town in Bavaria; every place is invented.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
-import { osmRegionImports, tripPlans, users } from "../db/schema";
+import { osmRegionImports, tripPlanVisits, tripPlans, users } from "../db/schema";
 import { clearRouterCache } from "../osm-admin/region-router";
 import type { GeoPoiSearchSpot } from "../osm-admin/geo-client";
 import { resetGeoClient, setGeoClient } from "../osm-admin/geo-client";
@@ -52,6 +53,7 @@ import { suggestTripDay } from "./suggest-day";
 import { placeFromPool } from "./pool";
 import { addTripExcursion, moveTripExcursion, removeTripExcursion, updateTripExcursion } from "./excursions-api";
 import { setTripDayAnchor } from "./day-anchor-edit";
+import { adoptTripVisit, reportVisit } from "./visit";
 
 const ANCHOR = { lat: 48.37, lon: 10.9 };
 const NEXT = { lat: 48.37, lon: 11.4 };
@@ -1054,6 +1056,79 @@ describe("day trips with a time window on a trip of ideas", () => {
     expect(after.days[1].excursions).toHaveLength(1);
     expect(stopRefs(after)).toEqual([turm]);
     expect(after.pool.map((c) => c.osmRef)).toContain(dom);
+  });
+
+  it("keeps the spots the group already visited when the excursion's end changes on the day", async () => {
+    // On the road: two spots in the excursion, one already ticked off.
+    // A new end re-plans the day; the visited spot must stay on it,
+    // ticked, with its visit still pointing at it — not turn into an
+    // unplanned stop of the day's diary.
+    const { plan } = await createTripPlan({
+      startEmpty: true,
+      legs: [{ title: "Bergdorf", anchor: ANCHOR, anchorLabel: "Hotel", days: 1, startDate: "2027-09-05", mode: "car" }],
+    });
+    const there = { lat: 48.37, lon: 11.0 };
+    const { plan: one } = await addTripExcursion({
+      planId: plan.id, legIndex: 0, dayIndex: 0, ...there, label: "Seestadt", departAt: "10:00", returnAt: "15:00",
+    });
+    const id = one.legs[0].days[0].excursions![0].id;
+    await addFind({ planId: plan.id, lat: there.lat, lon: there.lon, name: "Dom", legIndex: 0, dwellMinutes: 45 });
+    await addFind({ planId: plan.id, lat: there.lat + 0.002, lon: there.lon, name: "Brunnen", legIndex: 0, dwellMinutes: 20 });
+    const pool = (await getTripPlan({ planId: plan.id })).plan.legs[0].pool;
+    const dom = pool.find((c) => c.name === "Dom")!.osmRef;
+    const brunnen = pool.find((c) => c.name === "Brunnen")!.osmRef;
+    await placeFromPool({ planId: plan.id, legIndex: 0, dayIndex: 0, blockId: `excursion:${id}`, osmRef: dom });
+    await placeFromPool({ planId: plan.id, legIndex: 0, dayIndex: 0, blockId: `excursion:${id}`, osmRef: brunnen });
+    const placed = (await getTripPlan({ planId: plan.id })).plan.legs[0].days[0];
+    const domStop = placed.blocks.flatMap((b) => b.stops).find((s) => s.osmRef === dom)!;
+    await setTripStopStatus({ planId: plan.id, stopId: domStop.rowId, status: "done" });
+
+    const { plan: shorter } = await updateTripExcursion({
+      planId: plan.id, legIndex: 0, dayIndex: 0, excursionId: id, returnAt: "14:02",
+    });
+    const block = shorter.legs[0].days[0].blocks.find((b) => b.id === `excursion:${id}`)!;
+    expect(block.stops.map((s) => s.osmRef)).toEqual([dom, brunnen]);
+    const done = block.stops.find((s) => s.osmRef === dom)!;
+    expect(done.status).toBe("done");
+    expect(done.doneAt).toBeTruthy();
+    expect(block.stops.find((s) => s.osmRef === brunnen)!.status).toBe("planned");
+    expect(shorter.legs[0].pool.map((c) => c.osmRef)).not.toContain(dom);
+
+    const visits = await db.select().from(tripPlanVisits).where(eq(tripPlanVisits.plan_id, plan.id));
+    expect(visits.length).toBeGreaterThan(0);
+    expect(visits.every((v) => v.stop_id === done.rowId)).toBe(true);
+  });
+
+  it("takes an unplanned stay of the diary into the excursion as a done stop", async () => {
+    const { plan } = await createTripPlan({
+      startEmpty: true,
+      legs: [{ title: "Bergdorf", anchor: ANCHOR, anchorLabel: "Hotel", days: 1, startDate: "2027-09-05", mode: "car" }],
+    });
+    const there = { lat: 48.37, lon: 11.0 };
+    const { plan: one } = await addTripExcursion({
+      planId: plan.id, legIndex: 0, dayIndex: 0, ...there, label: "Seestadt", departAt: "10:00", returnAt: "15:00",
+    });
+    const id = one.legs[0].days[0].excursions![0].id;
+    const res = await reportVisit({
+      planId: plan.id, lat: there.lat, lon: there.lon + 0.001, name: "Alter Markt",
+      arrivedAt: "2027-09-05T10:40:00Z", leftAt: "2027-09-05T11:10:00Z",
+    });
+    expect(res.visit?.stopId).toBeNull();
+
+    const { plan: adopted } = await adoptTripVisit({
+      planId: plan.id, visitId: res.visit!.id, legIndex: 0, dayIndex: 0, blockId: `excursion:${id}`,
+    });
+    const stop = adopted.legs[0].days[0].blocks.find((b) => b.id === `excursion:${id}`)!.stops[0];
+    expect(stop.name).toBe("Alter Markt");
+    expect(stop.status).toBe("done");
+    expect(stop.dwellMinutes).toBe(30);
+    const [visit] = await db.select().from(tripPlanVisits).where(eq(tripPlanVisits.id, res.visit!.id));
+    expect(visit.stop_id).toBe(stop.rowId);
+
+    // Once on the day, not twice.
+    await expect(adoptTripVisit({
+      planId: plan.id, visitId: res.visit!.id, legIndex: 0, dayIndex: 0, blockId: "day",
+    })).rejects.toThrow(/schon auf dem Tag/);
   });
 
   it("goes from one excursion straight on to the next and back to the quarters only from the last", async () => {

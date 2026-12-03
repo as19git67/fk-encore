@@ -61,6 +61,30 @@ struct TripDiaryStay: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+extension TripDiaryStay {
+    /// Where an unplanned stay can go as a done stop: each excursion of
+    /// the day by name, and the day at the quarters. For a stay whose
+    /// stop a re-plan lost, or one the plan never had.
+    struct AdoptTarget: Equatable, Sendable {
+        let blockId: String
+        let title: String
+    }
+
+    static func adoptTargets(in day: TripDay) -> [AdoptTarget] {
+        let spots = day.blocks.filter { $0.kind == "spots" }
+        var out: [AdoptTarget] = []
+        for excursion in day.excursions ?? [] {
+            let blockId = excursion.blockId
+            guard spots.contains(where: { $0.id == blockId }) else { continue }
+            out.append(AdoptTarget(blockId: blockId, title: "In „\(excursion.title)“ übernehmen"))
+        }
+        if let home = spots.first(where: { !$0.id.hasPrefix("excursion:") }) {
+            out.append(AdoptTarget(blockId: home.id, title: "In den Tag übernehmen"))
+        }
+        return out
+    }
+}
+
 /// `GET …/legs/:legIndex/days/:dayIndex/diary`.
 struct TripDayDiary: Codable, Sendable, Equatable {
     let date: String?
