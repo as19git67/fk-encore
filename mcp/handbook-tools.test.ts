@@ -492,6 +492,57 @@ describe("attach_photo", () => {
   });
 });
 
+describe("attach_photo with a source_url", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("loads the image from a public https address and refuses what is unsafe", async () => {
+    const { id: partId } = await createPart(owner, { name: "Dichtung" });
+    const caller = await callerWith(owner, WRITE);
+    const photo = await photoWithPosition();
+    const fetcher = vi.fn(async () => new Response(new Uint8Array(photo), { status: 200, headers: { "content-type": "image/jpeg" } }));
+    vi.stubGlobal("fetch", fetcher);
+
+    const ok = await call(caller, "attach_photo", { target_kind: "part", target: "Dichtung", source_url: "https://203.0.113.7/bilder/dichtung.jpg" });
+    expect(ok.error).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect((await getPartDetail(owner, partId)).media).toHaveLength(1);
+    const before = await changeCount(owner);
+
+    const refused: [Record<string, unknown>, RegExp][] = [
+      [{ source_url: "http://203.0.113.7/a.jpg" }, /https/],
+      [{ source_url: "https://127.0.0.1/a.jpg" }, /internen Netz/],
+      [{ source_url: "https://169.254.169.254/latest" }, /internen Netz/],
+      [{ source_url: "https://[::1]/a.jpg" }, /internen Netz/],
+      [{ source_url: "https://nutzer:geheim@203.0.113.7/a.jpg" }, /Zugangsdaten/],
+      [{ source_url: "https://203.0.113.7/a.jpg", image_base64: "AAAA", mime_type: "image/jpeg" }, /not both/],
+    ];
+    for (const [extra, pattern] of refused) {
+      const res = await call(caller, "attach_photo", { target_kind: "part", target: partId, ...extra });
+      expect(res.error, JSON.stringify(extra)).toBe(true);
+      expect(res.text).toMatch(pattern);
+    }
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } })));
+    const html = await call(caller, "attach_photo", { target_kind: "part", target: partId, source_url: "https://203.0.113.7/seite" });
+    expect(html.error).toBe(true);
+    expect(html.text).toContain("does not point to an image");
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 302, headers: { location: "https://10.0.0.5/intern.jpg" } })));
+    const bounce = await call(caller, "attach_photo", { target_kind: "part", target: partId, source_url: "https://203.0.113.7/weiter" });
+    expect(bounce.error).toBe(true);
+    expect(bounce.text).toMatch(/internen Netz/);
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("x", { status: 200, headers: { "content-type": "image/jpeg", "content-length": String(MAX_TOOL_PHOTO_BYTES + 1) } })));
+    const big = await call(caller, "attach_photo", { target_kind: "part", target: partId, source_url: "https://203.0.113.7/gross.jpg" });
+    expect(big.error).toBe(true);
+    expect(big.text).toContain("zu groß");
+
+    expect(await changeCount(owner)).toBe(before);
+    expect((await getPartDetail(owner, partId)).media).toHaveLength(1);
+  });
+});
+
 describe("the same tools in the assistant", () => {
   it("proposes with the plan and applies it as the user, without a client mark", async () => {
     const { id } = await createSystem(owner, { name: "Enthärtungsanlage", category: "water" });

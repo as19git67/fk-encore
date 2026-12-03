@@ -155,7 +155,7 @@ const dnsResolver: HostResolver = async (host) =>
  * All of them, not just the first: a host that resolves to a public
  * address and a private one is a host trying something.
  */
-async function assertHostIsPublic(url: URL, resolver: HostResolver): Promise<void> {
+export async function assertHostIsPublic(url: URL, resolver: HostResolver): Promise<void> {
   const host = url.hostname.startsWith("[")
     ? url.hostname.slice(1, -1)
     : url.hostname;
@@ -297,7 +297,7 @@ export async function resolveRedirect(
 const USER_AGENT =
   "fk-encore/trip-planner (+https://github.com/as19git67/fk-encore) Node.js";
 
-function redirectTarget(response: Response, from: URL): URL | null {
+export function redirectTarget(response: Response, from: URL): URL | null {
   if (response.status < 300 || response.status >= 400) return null;
   const location = response.headers.get("location");
   if (!location) return null;
@@ -345,4 +345,79 @@ async function readCapped(
   }
   if (!truncated) text += decoder.decode();
   return { text, truncated };
+}
+
+export interface FetchedFile {
+  finalUrl: string;
+  contentType: string | null;
+  bytes: Buffer;
+}
+
+/**
+ * Fetch a file (an image, say) under the same guards as a page: https
+ * only, no internal address on any hop, redirects by hand, a timeout and
+ * a hard size cap. Unlike a page, a file past the cap is refused, never
+ * cut: half an image is not an image.
+ */
+export async function fetchSharedFile(
+  rawUrl: string,
+  opts: FetchOptions & { accept?: string } = {},
+): Promise<FetchedFile> {
+  const fetcher = opts.fetcher ?? fetch;
+  const resolver = opts.resolver ?? dnsResolver;
+  const maxBytes = opts.maxBytes ?? MAX_PAGE_BYTES;
+  let url = assertFetchableUrl(rawUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? FETCH_TIMEOUT_MS);
+  try {
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+      await assertHostIsPublic(url, resolver);
+      let response: Response;
+      try {
+        response = await fetcher(url.toString(), {
+          method: "GET",
+          redirect: "manual",
+          headers: { accept: opts.accept ?? "*/*", "user-agent": USER_AGENT },
+          signal: controller.signal,
+        });
+      } catch (err) {
+        throw new PageFetchError(`die Datei ließ sich nicht laden: ${(err as Error)?.message ?? err}`);
+      }
+      const location = redirectTarget(response, url);
+      if (location) {
+        url = assertFetchableUrl(location.toString());
+        continue;
+      }
+      if (!response.ok) throw new PageFetchError(`der Server antwortete mit HTTP ${response.status}`);
+      const declared = Number(response.headers.get("content-length"));
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        await response.body?.cancel().catch(() => {});
+        throw new PageFetchError("die Datei ist zu groß");
+      }
+      const reader = response.body?.getReader();
+      const chunks: Buffer[] = [];
+      let seen = 0;
+      if (reader) {
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+            seen += value.byteLength;
+            if (seen > maxBytes) throw new PageFetchError("die Datei ist zu groß");
+            chunks.push(Buffer.from(value));
+          }
+        } catch (err) {
+          if (err instanceof PageFetchError) throw err;
+          throw new PageFetchError(`die Datei ließ sich nicht laden: ${(err as Error)?.message ?? err}`);
+        } finally {
+          await reader.cancel().catch(() => {});
+        }
+      }
+      return { finalUrl: url.toString(), contentType: response.headers.get("content-type"), bytes: Buffer.concat(chunks) };
+    }
+    throw new PageFetchError("die Adresse leitet im Kreis weiter");
+  } finally {
+    clearTimeout(timer);
+  }
 }

@@ -249,3 +249,41 @@ describe("resolveRedirect", () => {
       .rejects.toThrow(PageFetchError);
   });
 });
+
+describe("fetchSharedFile", () => {
+  const publicHost = async () => ["203.0.113.9"];
+
+  it("returns the bytes of a public file", async () => {
+    const { fetchSharedFile } = await import("./page-fetch");
+    const fetcher = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "image/png" } }));
+    const file = await fetchSharedFile("https://bilder.beispiel.test/a.png", { fetcher: fetcher as unknown as typeof fetch, resolver: publicHost });
+    expect([...file.bytes]).toEqual([1, 2, 3]);
+    expect(file.contentType).toBe("image/png");
+  });
+
+  it("refuses a name that resolves to an internal address", async () => {
+    const { fetchSharedFile } = await import("./page-fetch");
+    const fetcher = vi.fn();
+    await expect(
+      fetchSharedFile("https://bilder.beispiel.test/a.png", { fetcher: fetcher as unknown as typeof fetch, resolver: async () => ["203.0.113.9", "192.168.1.5"] }),
+    ).rejects.toThrow(/interne[nm]? Netz|ins interne Netz/);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("checks every redirect hop and stops a body past the cap", async () => {
+    const { fetchSharedFile } = await import("./page-fetch");
+    const hostile = vi.fn(async () => new Response(null, { status: 301, headers: { location: "https://intern.beispiel.test/x" } }));
+    await expect(
+      fetchSharedFile("https://bilder.beispiel.test/a.png", {
+        fetcher: hostile as unknown as typeof fetch,
+        resolver: async (h) => (h.startsWith("intern") ? ["10.1.2.3"] : ["203.0.113.9"]),
+      }),
+    ).rejects.toThrow(/interne[nm]? Netz|ins interne Netz/);
+    expect(hostile).toHaveBeenCalledTimes(1);
+
+    const endless = vi.fn(async () => new Response(new Uint8Array(100), { status: 200 }));
+    await expect(
+      fetchSharedFile("https://bilder.beispiel.test/a.png", { fetcher: endless as unknown as typeof fetch, resolver: publicHost, maxBytes: 50 }),
+    ).rejects.toThrow(/zu groß/);
+  });
+});

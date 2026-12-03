@@ -65,6 +65,7 @@ import {
 } from "./parts.service";
 import { uploadMedia, uploadPartMedia } from "./media.service";
 import { MAX_TEXT } from "./input";
+import { fetchSharedFile, PageFetchError } from "../trip-planner/page-fetch";
 
 const HOME_WRITE = ["module.home", "home.view", "home.manage"];
 
@@ -599,6 +600,26 @@ export function decodePhoto(raw: string): Buffer {
   return bytes;
 }
 
+/** What the server loads from a source_url: https only, public hosts, size-capped, and it must look like an image. */
+export async function loadPhotoFromUrl(
+  url: string,
+  opts: Parameters<typeof fetchSharedFile>[1] = {},
+): Promise<Buffer> {
+  let file;
+  try {
+    file = await fetchSharedFile(url, { accept: "image/*", maxBytes: MAX_TOOL_PHOTO_BYTES, ...opts });
+  } catch (err) {
+    if (err instanceof PageFetchError) throw new ToolInputError(`source_url: ${err.message}. Nothing was written.`);
+    throw err;
+  }
+  const type = (file.contentType ?? "").split(";")[0].trim().toLowerCase();
+  if (type && !type.startsWith("image/") && type !== "application/octet-stream") {
+    throw new ToolInputError(`source_url does not point to an image (${type}). Nothing was written.`);
+  }
+  if (file.bytes.length === 0) throw new ToolInputError("source_url returned an empty file. Nothing was written.");
+  return file.bytes;
+}
+
 type PhotoTarget = "system" | "guide" | "item" | "part" | "note";
 
 export const attachPhotoTool: SharedWriteTool = {
@@ -614,12 +635,13 @@ export const attachPhotoTool: SharedWriteTool = {
       target_kind: { type: "string", enum: ["system", "guide", "item", "part", "note"] },
       target: { ...REF, description: "name or id of the system, guide title, item label, note text or part" },
       system: { ...REF, description: "the system, when a guide, item or note name is on several" },
-      image_base64: { type: "string", description: "the image file, base64" },
-      mime_type: { type: "string", enum: [...PHOTO_MIME_TYPES] },
+      image_base64: { type: "string", description: "the image file, base64; give this or source_url" },
+      source_url: { type: "string", description: "https address the server loads the image from instead (public hosts only, same size limit); give this or image_base64" },
+      mime_type: { type: "string", enum: [...PHOTO_MIME_TYPES], description: "required with image_base64; with source_url optional" },
       caption: { type: "string" },
       insert_into_guide: { type: "boolean", description: "only with target_kind guide" },
     },
-    required: ["target_kind", "target", "image_base64", "mime_type"],
+    required: ["target_kind", "target"],
     additionalProperties: false,
   },
   async plan(caller, args) {
@@ -627,13 +649,28 @@ export const attachPhotoTool: SharedWriteTool = {
     if (!["system", "guide", "item", "part", "note"].includes(kind)) {
       throw new ToolInputError("target_kind must be one of system, guide, item, part, note.");
     }
-    const mime = required(args, "mime_type", 40).toLowerCase();
-    if (!(PHOTO_MIME_TYPES as readonly string[]).includes(mime)) {
-      throw new ToolInputError(`mime_type must be one of ${PHOTO_MIME_TYPES.join(", ")}.`);
+    const sourceUrl = text(args, "source_url", 2000);
+    if (sourceUrl && args.image_base64 !== undefined) {
+      throw new ToolInputError("Give either image_base64 or source_url, not both.");
     }
-    const raw = args.image_base64;
-    if (typeof raw !== "string") throw new ToolInputError("image_base64 is required.");
-    decodePhoto(raw);
+    let raw: string;
+    if (sourceUrl) {
+      if (args.mime_type !== undefined) {
+        const m = String(args.mime_type).toLowerCase();
+        if (!(PHOTO_MIME_TYPES as readonly string[]).includes(m)) {
+          throw new ToolInputError(`mime_type must be one of ${PHOTO_MIME_TYPES.join(", ")}.`);
+        }
+      }
+      raw = (await loadPhotoFromUrl(sourceUrl)).toString("base64");
+    } else {
+      const mime = required(args, "mime_type", 40).toLowerCase();
+      if (!(PHOTO_MIME_TYPES as readonly string[]).includes(mime)) {
+        throw new ToolInputError(`mime_type must be one of ${PHOTO_MIME_TYPES.join(", ")}.`);
+      }
+      if (typeof args.image_base64 !== "string") throw new ToolInputError("Give image_base64 or source_url.");
+      raw = args.image_base64;
+      decodePhoto(raw);
+    }
     const caption = text(args, "caption", 500) ?? null;
     const insert = bool(args, "insert_into_guide") ?? false;
     if (insert && kind !== "guide") throw new ToolInputError("insert_into_guide works only with target_kind guide.");
