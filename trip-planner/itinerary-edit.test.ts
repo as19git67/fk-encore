@@ -53,6 +53,7 @@ import { suggestTripDay } from "./suggest-day";
 import { placeFromPool } from "./pool";
 import { addTripExcursion, moveTripExcursion, removeTripExcursion, updateTripExcursion } from "./excursions-api";
 import { setTripDayAnchor } from "./day-anchor-edit";
+import { adoptTripVisit, reportVisit } from "./visit";
 
 const ANCHOR = { lat: 48.37, lon: 10.9 };
 const NEXT = { lat: 48.37, lon: 11.4 };
@@ -1096,6 +1097,38 @@ describe("day trips with a time window on a trip of ideas", () => {
     const visits = await db.select().from(tripPlanVisits).where(eq(tripPlanVisits.plan_id, plan.id));
     expect(visits.length).toBeGreaterThan(0);
     expect(visits.every((v) => v.stop_id === done.rowId)).toBe(true);
+  });
+
+  it("takes an unplanned stay of the diary into the excursion as a done stop", async () => {
+    const { plan } = await createTripPlan({
+      startEmpty: true,
+      legs: [{ title: "Bergdorf", anchor: ANCHOR, anchorLabel: "Hotel", days: 1, startDate: "2027-09-05", mode: "car" }],
+    });
+    const there = { lat: 48.37, lon: 11.0 };
+    const { plan: one } = await addTripExcursion({
+      planId: plan.id, legIndex: 0, dayIndex: 0, ...there, label: "Seestadt", departAt: "10:00", returnAt: "15:00",
+    });
+    const id = one.legs[0].days[0].excursions![0].id;
+    const res = await reportVisit({
+      planId: plan.id, lat: there.lat, lon: there.lon + 0.001, name: "Alter Markt",
+      arrivedAt: "2027-09-05T10:40:00Z", leftAt: "2027-09-05T11:10:00Z",
+    });
+    expect(res.visit?.stopId).toBeNull();
+
+    const { plan: adopted } = await adoptTripVisit({
+      planId: plan.id, visitId: res.visit!.id, legIndex: 0, dayIndex: 0, blockId: `excursion:${id}`,
+    });
+    const stop = adopted.legs[0].days[0].blocks.find((b) => b.id === `excursion:${id}`)!.stops[0];
+    expect(stop.name).toBe("Alter Markt");
+    expect(stop.status).toBe("done");
+    expect(stop.dwellMinutes).toBe(30);
+    const [visit] = await db.select().from(tripPlanVisits).where(eq(tripPlanVisits.id, res.visit!.id));
+    expect(visit.stop_id).toBe(stop.rowId);
+
+    // Once on the day, not twice.
+    await expect(adoptTripVisit({
+      planId: plan.id, visitId: res.visit!.id, legIndex: 0, dayIndex: 0, blockId: "day",
+    })).rejects.toThrow(/schon auf dem Tag/);
   });
 
   it("goes from one excursion straight on to the next and back to the quarters only from the last", async () => {

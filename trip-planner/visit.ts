@@ -17,10 +17,12 @@ import { api, APIError } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { requirePermission } from "../user/auth-handler";
 import { dayWalkOfStored } from "./day-walk";
-import { MoveError, moveStop } from "./move";
-import { loadPlan, saveMovedDays, setStopStatus, type StoredPlan } from "./plan-store";
+import { insertStop, MoveError, moveStop } from "./move";
+import { findInPool, loadPlan, removeFromPool, saveMovedDays, setStopStatus, type StoredPlan } from "./plan-store";
 import {
   answerVisit,
+  findVisit,
+  linkVisit,
   listVisits,
   recordVisit,
   setVisitWeather,
@@ -235,6 +237,109 @@ export const undoTripVisit = api(
     }
     const updated = await loadPlan(planId, userId);
     if (!updated) throw APIError.notFound("plan not found");
+    return { plan: updated };
+  },
+);
+
+export interface AdoptVisitRequest {
+  planId: number;
+  visitId: number;
+  legIndex: number;
+  dayIndex: number;
+  /** The spots block it goes into: the day at the quarters or an excursion. */
+  blockId: string;
+}
+
+/**
+ * An unplanned stay of the diary taken onto the day as the done stop it
+ * was: "In den Ausflug übernehmen" in the ⋯ of the stay.
+ *
+ * For a stay the plan never had, and for one whose stop a re-plan lost
+ * before visited stops were carried (`carry-stops.ts`): the visit still
+ * knows the place, the name and the moment, which is all a done stop
+ * needs. It goes after the stops ticked off before it, so the block
+ * reads in the order it was lived, and the visit points at it. An idea
+ * of the same place leaves the list, as when it is put on a day.
+ */
+export const adoptTripVisit = api(
+  { expose: true, method: "POST", path: "/trip-planner/plans/:planId/visits/:visitId/adopt", auth: true },
+  async (req: AdoptVisitRequest): Promise<UndoVisitResponse> => {
+    const userId = requireUser();
+    const plan = await loadPlan(req.planId, userId);
+    if (!plan) throw APIError.notFound("plan not found");
+    const visit = await findVisit(plan.id, req.visitId);
+    if (!visit || visit.dismissed) throw APIError.notFound("visit not found");
+    const leg = plan.legs.find((l) => l.position === req.legIndex);
+    if (!leg) throw APIError.notFound(`leg ${req.legIndex} not found in this plan`);
+    const day = leg.days.find((d) => d.dayIndex === req.dayIndex);
+    if (!day) throw APIError.notFound(`day ${req.dayIndex} not found in this leg`);
+    const block = day.blocks.find((b) => b.id === req.blockId);
+    if (!block || block.kind !== "spots") throw APIError.invalidArgument("dieser Block nimmt keine Orte auf");
+    if (visit.stopId !== null && day.blocks.some((b) => b.stops.some((s) => s.rowId === visit.stopId))) {
+      throw APIError.failedPrecondition("dieser Besuch steht schon auf dem Tag");
+    }
+
+    const osmRef = visit.osmRef ?? `manual:visit-${visit.id}`;
+    const idea = visit.osmRef ? await findInPool(leg.id, visit.osmRef) : undefined;
+    const arrived = new Date(visit.arrivedAt);
+    const stayed = visit.leftAt
+      ? Math.round((new Date(visit.leftAt).getTime() - arrived.getTime()) / 60_000)
+      : 0;
+    const position = block.stops.reduce(
+      (at, stop, index) =>
+        stop.status === "done" && (!stop.doneAt || new Date(stop.doneAt).getTime() <= arrived.getTime())
+          ? index + 1
+          : at,
+      0,
+    );
+
+    let placed;
+    try {
+      placed = insertStop({
+        blocks: day.blocks,
+        stop: {
+          osmRef,
+          name: idea?.name ?? visit.name ?? "Halt",
+          localName: idea?.localName ?? null,
+          wikipediaUrl: idea?.wikipediaUrl ?? null,
+          facadeAzimuth: idea?.facadeAzimuth ?? null,
+          kind: idea?.kind ?? null,
+          extent: idea?.extent,
+          lat: idea?.lat ?? visit.lat,
+          lon: idea?.lon ?? visit.lon,
+          category: idea?.category ?? "unknown",
+          dwellMinutes: stayed >= 5 ? stayed : (idea?.dwellMinutes ?? 30),
+          score: idea?.score ?? 0,
+          travelFromPrevious: { minutes: 0, distanceM: 0, travelClass: "short_walk" },
+          status: "done",
+          doneAt: visit.arrivedAt,
+          pinned: true,
+          note: idea?.note ?? null,
+          sourceUrl: idea?.sourceUrl ?? null,
+          origin: idea?.origin ?? "manual",
+          priority: idea?.priority,
+          openingHours: idea?.openingHours ?? null,
+          reasons: idea?.reasons ?? [],
+        },
+        toBlockId: block.id,
+        toPosition: position,
+        walk: dayWalkOfStored(leg.anchor, day),
+        mode: leg.mode,
+      });
+    } catch (err) {
+      if (err instanceof MoveError) throw APIError.failedPrecondition("dieser Ort steht schon auf dem Tag");
+      throw err;
+    }
+    await saveMovedDays(plan.id, [{ day, blocks: placed.blocks }]);
+    if (idea) await removeFromPool(leg.id, osmRef);
+
+    const written = await loadPlan(plan.id, userId);
+    if (!written) throw APIError.internal("plan vanished while taking a visit onto the day");
+    const stop = written.legs.find((l) => l.id === leg.id)?.days.find((d) => d.dayIndex === day.dayIndex)
+      ?.blocks.find((b) => b.id === block.id)?.stops.find((s) => s.osmRef === osmRef);
+    if (stop) await linkVisit(plan.id, visit.id, stop.rowId);
+    const updated = await loadPlan(plan.id, userId);
+    if (!updated) throw APIError.internal("plan vanished while taking a visit onto the day");
     return { plan: updated };
   },
 );
