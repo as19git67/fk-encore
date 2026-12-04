@@ -16,6 +16,7 @@
  * next tick.
  */
 
+import { withPlanLock } from "./plan-lock";
 import { and, eq, inArray } from "drizzle-orm";
 import db from "../db/database";
 import { tripPlanBlocks, tripPlanDays, tripPlanLegs, tripPlanOps, tripPlanStops, tripPlanVisits } from "../db/schema";
@@ -165,7 +166,9 @@ export async function plansWithSoftStops(): Promise<number[]> {
 export async function tickReturnOpen(now: Date = new Date()): Promise<number> {
   let changed = 0;
   for (const planId of await plansWithSoftStops()) {
-    changed += await returnOpenSpots(planId, now);
+    // Under the trip's lock: the traveller may be placing a spot on
+    // the same stay right now (`plan-lock.ts`).
+    changed += await withPlanLock(planId, () => returnOpenSpots(planId, now));
   }
   return changed;
 }

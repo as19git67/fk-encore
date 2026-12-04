@@ -23,6 +23,7 @@
  * added since are matched right at the source.
  */
 
+import { withPlanLock } from "./plan-lock";
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import log from "encore.dev/log";
 import db from "../db/database";
@@ -216,7 +217,7 @@ export async function tickFindRepair(limit: number = PLANS_PER_TICK): Promise<nu
   let repaired = 0;
   for (const planId of await plansToRepair(limit)) {
     try {
-      const fixed = await repairPlanFinds(planId);
+      const fixed = await withPlanLock(planId, () => repairPlanFinds(planId));
       for (const f of fixed) log.info("trip find re-matched", { planId, legId: f.legId, from: f.from, to: f.to });
       repaired += fixed.length;
       await mark(planId, true);

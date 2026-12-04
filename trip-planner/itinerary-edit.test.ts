@@ -51,6 +51,7 @@ import { planJournal, undoPlanOp } from "./plan-ops";
 import { tripHighlights } from "./highlights";
 import { suggestTripDay } from "./suggest-day";
 import { placeFromPool } from "./pool";
+import { setIdeaPriority } from "./idea-priority";
 import { addTripExcursion, moveTripExcursion, removeTripExcursion, updateTripExcursion } from "./excursions-api";
 import { setTripDayAnchor } from "./day-anchor-edit";
 import { adoptTripVisit, reportVisit } from "./visit";
@@ -928,6 +929,71 @@ describe("taking a change of the itinerary back", () => {
     const stays = plan.legs.filter((l) => l.kind === "stay");
     expect(stays.map((l) => l.title)).toEqual(["Westort", "Ostort"]);
     expect(stopRefs(stays[1])).toEqual(refsBefore);
+  });
+
+  it("keeps on a trip of ideas what was planned after the change it takes back", async () => {
+    const { plan } = await createTripPlan({
+      startEmpty: true,
+      legs: [{ title: "Westort", anchor: ANCHOR, anchorLabel: "Hotel", days: 3, startDate: "2027-09-05", mode: "car" }],
+    });
+    for (const [n, name] of ["Dom", "Turm", "Brunnen"].entries()) {
+      await addFind({ planId: plan.id, lat: ANCHOR.lat, lon: ANCHOR.lon + 0.001 * (n + 1), name, legIndex: 0, dwellMinutes: 30 });
+    }
+    const refOf = async (name: string) =>
+      (await getTripPlan({ planId: plan.id })).plan.legs[0].pool.find((c) => c.name === name)!.osmRef;
+    const dom = await refOf("Dom");
+    const turm = await refOf("Turm");
+    const brunnen = await refOf("Brunnen");
+    await placeFromPool({ planId: plan.id, legIndex: 0, dayIndex: 2, blockId: "day", osmRef: dom });
+    await placeFromPool({ planId: plan.id, legIndex: 0, dayIndex: 0, blockId: "day", osmRef: turm });
+
+    // A day shorter: the Dom loses its day and goes to the ideas.
+    await editStay(plan.id, 0, { days: 2 });
+    const [entry] = await itineraryRows(plan.id);
+    expect(entry.undoable).toBe(true);
+
+    // Planned afterwards, before the undo: these must survive it.
+    await placeFromPool({ planId: plan.id, legIndex: 0, dayIndex: 1, blockId: "day", osmRef: brunnen });
+    await setIdeaPriority({ planId: plan.id, legIndex: 0, osmRef: turm, priority: "must" });
+
+    await undoPlanOp({ planId: plan.id, opId: entry.id });
+
+    const leg = (await getTripPlan({ planId: plan.id })).plan.legs[0];
+    expect(leg.days).toHaveLength(3);
+    const onDay = (i: number) => leg.days[i].blocks.flatMap((b) => b.stops.map((s) => s.osmRef));
+    expect(onDay(0)).toEqual([turm]);
+    expect(onDay(1)).toEqual([brunnen]);
+    expect(onDay(2)).toEqual([dom]);
+    // As it is now, not as the snapshot had it.
+    expect(leg.days[0].blocks.flatMap((b) => b.stops)[0].priority).toBe("must");
+    // Each spot once: on a day, not also among the ideas.
+    expect(leg.pool.map((c) => c.osmRef).filter((r) => [dom, turm, brunnen].includes(r))).toEqual([]);
+  });
+
+  it("brings a removed stay of a trip of ideas back with its spots and its ideas", async () => {
+    const { plan } = await createTripPlan({
+      startEmpty: true,
+      legs: [
+        { title: "Westort", anchor: ANCHOR, days: 2, startDate: "2027-09-05", mode: "car" },
+        { title: "Ostort", anchor: NEXT, days: 2, startDate: "2027-09-07", mode: "car" },
+      ],
+    });
+    await addFind({ planId: plan.id, lat: NEXT.lat, lon: NEXT.lon + 0.001, name: "Dom", legIndex: 1, dwellMinutes: 30 });
+    await addFind({ planId: plan.id, lat: NEXT.lat, lon: NEXT.lon + 0.002, name: "Turm", legIndex: 1, dwellMinutes: 30 });
+    const pool = (await getTripPlan({ planId: plan.id })).plan.legs[1].pool;
+    const dom = pool.find((c) => c.name === "Dom")!.osmRef;
+    const turm = pool.find((c) => c.name === "Turm")!.osmRef;
+    await placeFromPool({ planId: plan.id, legIndex: 1, dayIndex: 1, blockId: "day", osmRef: dom });
+
+    const chain = await chainOf(plan.id);
+    await write(plan.id, { ...chain, items: chain.items.slice(0, stayAt(chain.items, 0) + 1) });
+    const [entry] = await itineraryRows(plan.id);
+    await undoPlanOp({ planId: plan.id, opId: entry.id });
+
+    const back = (await getTripPlan({ planId: plan.id })).plan.legs.filter((l) => l.kind === "stay")[1];
+    expect(back.title).toBe("Ostort");
+    expect(back.days[1].blocks.flatMap((b) => b.stops.map((s) => s.osmRef))).toEqual([dom]);
+    expect(back.pool.map((c) => c.osmRef)).toEqual([turm]);
   });
 
   it("only offers the newest change, and journals nothing when no planned day was touched", async () => {

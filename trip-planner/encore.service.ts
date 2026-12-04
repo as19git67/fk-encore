@@ -70,6 +70,7 @@ import { describeSpots } from "./spot-description";
 import { summariseSpots } from "./spot-summary";
 import { tickReturnOpen } from "./open-return";
 import { tickFindRepair } from "./find-repair";
+import { planWriteLock } from "./plan-write-lock";
 
 // A trip planned for a place with no imported region is saved framed
 // and empty, and the import that follows takes hours (§4.3). This is
@@ -185,4 +186,8 @@ schedule({
 
 startLocalCron();
 
-export default new Service("trip-planner");
+// One change to a trip at a time (`plan-lock.ts`): two writes that each
+// read the plan and write a day back whole took each other's spots away.
+export default new Service("trip-planner", {
+  middlewares: [planWriteLock],
+});
