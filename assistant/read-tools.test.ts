@@ -424,6 +424,41 @@ describe("list_photos", () => {
     expect(out.ref?.ids).toEqual([1, 2, 4]);
   });
 
+  it("goes through albums one by one in one call ('in welchen dieser Alben ist Lena') and names the albums without a match", async () => {
+    clients.photo.listAlbums.mockResolvedValue({ albums: [
+      { id: 51, name: "Sommerurlaub" }, { id: 52, name: "Gartenfest" }, { id: 53, name: "Herbstwanderung" },
+    ] });
+    clients.photo.listPhotos.mockImplementation(async (req: { albumIds?: string }) => ({
+      photos: req.albumIds === "51" ? [{ id: 1, taken_at: "2025-07-12T10:00:00Z" }, { id: 2, taken_at: "2025-07-13T10:00:00Z" }]
+        : req.albumIds === "53" ? [{ id: 1, taken_at: "2025-07-12T10:00:00Z" }]
+        : [],
+    }));
+    const withPrevious: ToolContext = { ...ctx(), previous: (type) => (type === "album" ? [51, 52, 53] : undefined) };
+    const out = await tool("list_photos").run({ person_ids: [42], albums_from_previous_result: true, group_by: "album", per_group: 1 }, withPrevious);
+    expect(clients.photo.listPhotos).toHaveBeenCalledWith(expect.objectContaining({ personIds: "42", albumIds: "52" }));
+    expect(out.text).toContain('album 51 "Sommerurlaub" | 1 |');
+    expect(out.text).toContain('album 53 "Herbstwanderung" | 1 |');
+    expect(out.text).toContain('Albums looked at: 3; with matches: 2; without any match: album 52 "Gartenfest".');
+    expect(out.block?.route).toBeUndefined();
+  });
+
+  it("filters by album ids, and needs them (or an earlier album list) for group_by album", async () => {
+    clients.photo.listPhotos.mockResolvedValue({ photos: [{ id: 7, taken_at: "2025-06-21T10:00:00Z" }] });
+    await tool("list_photos").run({ person_ids: [41], album_ids: [52] }, ctx());
+    expect(clients.photo.listPhotos).toHaveBeenCalledWith(expect.objectContaining({ personIds: "41", albumIds: "52" }));
+    await expect(tool("list_photos").run({ group_by: "album" }, ctx())).rejects.toThrow("album_ids");
+    await expect(tool("list_photos").run({ albums_from_previous_result: true }, ctx())).rejects.toThrow("list_albums");
+  });
+
+  it("hands its albums to a follow-up", async () => {
+    clients.photo.listAlbums.mockResolvedValue({ albums: [
+      { id: 51, user_id: 711, name: "Sommerurlaub", event_name: "Urlaub", oldest_photo_at: "2025-07-01", newest_photo_at: "2025-07-20", photo_count: 80, is_shared: false },
+      { id: 52, user_id: 711, name: "Gartenfest", event_name: null, oldest_photo_at: "2025-06-21", newest_photo_at: "2025-06-21", photo_count: 64, is_shared: true },
+    ] });
+    const out = await tool("list_albums").run({}, ctx());
+    expect(out.ref).toEqual({ type: "album", ids: [51, 52] });
+  });
+
   it("refuses group_by person without person_ids", async () => {
     await expect(tool("list_photos").run({ group_by: "person" }, ctx())).rejects.toThrow("person_ids");
   });

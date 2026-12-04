@@ -8,10 +8,10 @@
  */
 
 import { documents, finance, photo } from "~encore/clients";
-import type { AssistantUser, RefType } from "./types";
+import type { AssistantUser, ContextType } from "./types";
 
 export interface ContextRef {
-  type: RefType;
+  type: ContextType;
   id: number;
 }
 
@@ -19,13 +19,13 @@ export interface ContextRef {
 export const MAX_CONTEXT = 25;
 const SUMMARY_CHARS = 400;
 
-const NEEDS: Record<RefType, string[]> = {
+const NEEDS: Record<ContextType, string[]> = {
   document: ["module.documents", "documents.view"],
   photo: ["module.photos", "photos.view"],
   transaction: ["module.finance", "finance.view"],
 };
 
-const LABEL: Record<RefType, string> = { document: "document", photo: "photo", transaction: "booking" };
+const LABEL: Record<ContextType, string> = { document: "document", photo: "photo", transaction: "booking" };
 
 /** Valid, distinct refs, in the order given, capped. */
 export function cleanContext(raw: unknown): ContextRef[] {
@@ -69,7 +69,7 @@ export function documentTitle(d: { id: number; title: string | null; original_fi
 
 /** What the model reads about an object, and what the chip above the chat says. */
 export interface ContextEntry {
-  type: RefType;
+  type: ContextType;
   id: number;
   label: string;
   brief: string;
@@ -135,7 +135,7 @@ async function photoBriefs(ids: number[]): Promise<Map<number, { brief: string; 
  * than dropped, so the model does not look for it elsewhere.
  */
 export async function describeContext(refs: ContextRef[], user: AssistantUser): Promise<ContextEntry[]> {
-  const may = (type: RefType) => NEEDS[type].every((p) => user.permissions.includes(p));
+  const may = (type: ContextType) => NEEDS[type].every((p) => user.permissions.includes(p));
   const photos = refs.filter((r) => r.type === "photo" && may("photo")).map((r) => r.id);
   const photoLines = photos.length
     ? await photoBriefs(photos).catch(() => new Map<number, { brief: string; label: string }>())

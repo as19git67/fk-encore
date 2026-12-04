@@ -76,7 +76,9 @@ export interface ResultBlock {
 }
 
 /** The kinds of objects a later tool can take over from an earlier result. */
-export type RefType = "photo" | "document" | "transaction";
+export type RefType = "photo" | "document" | "transaction" | "album";
+/** What a working set (#1534) can hold: an album is a result to go through, never handed over as context. */
+export type ContextType = Exclude<RefType, "album">;
 
 /**
  * The ids an earlier result held — all of them, not just the rows shown — so
@@ -132,7 +134,7 @@ export interface ToolContext {
    */
   pickedThisTurn?: (type: RefType) => number | undefined;
   /** The working set the user handed over for this conversation (#1534). */
-  context?: Array<{ type: RefType; id: number }>;
+  context?: Array<{ type: ContextType; id: number }>;
   /** The tool results of this turn so far, with the call behind each: what a letter can be held against. */
   turnResults?: () => Array<{ tool: string; arguments: string; content: string }>;
 }

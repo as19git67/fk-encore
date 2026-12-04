@@ -53,6 +53,7 @@ const GROUPS = {
   country: "of the place",
   city: "of the place",
   person: "of person_ids, each person on its own (needs person_ids)",
+  album: "of album_ids, each album on its own, albums without a match named (needs album_ids)",
 } as const;
 type PhotoGroup = keyof typeof GROUPS;
 
@@ -63,6 +64,8 @@ interface PhotoRow {
   curation_status?: string; orientation?: string | null; rank_value?: number;
   /** Set when the rows were read per person (`group_by person`). */
   person_id?: number;
+  /** Set when the rows were read per album (`group_by album`): its key, id and name. */
+  album?: string;
 }
 
 /** The value of a field a row carries itself, for ranking an earlier result without the service. */
@@ -90,6 +93,7 @@ function rankCell(p: PhotoRow, field: PhotoRankField): number | string | undefin
 
 function groupKey(p: PhotoRow, by: PhotoGroup): string | undefined {
   if (by === "person") return p.person_id === undefined ? undefined : `person ${p.person_id}`;
+  if (by === "album") return p.album;
   const date = p.taken_at ?? p.created_at;
   if (isDateUnit(by)) return dateKey(date, by);
   return by === "country" ? p.location_country || undefined : p.location_city || undefined;
@@ -197,7 +201,7 @@ function excerpt(text: string | undefined, max = 60): string | undefined {
 interface PhotoFilter {
   favorite?: boolean; dateFrom?: string; dateTo?: string; personIds?: string; personMode?: string; personMatch?: string; withoutPersonIds?: string;
   locationText?: string; hasDescription?: boolean; text?: string; keyword?: string; sight?: string;
-  orientation?: string; mediaTypes?: string; hasGps?: boolean; qualityMin?: number;
+  orientation?: string; mediaTypes?: string; hasGps?: boolean; qualityMin?: number; albumIds?: string;
 }
 
 /** Photos a probe reads at most; past it the hint says "200+". */
@@ -223,6 +227,7 @@ async function emptyPhotosHint(filter: PhotoFilter, hidden: HiddenChoice, previo
   if (filter.personIds) probes.push({ label: `person_ids ${filter.personIds}`, args: ["person_ids"], count: without({ personIds: undefined, personMode: undefined, personMatch: undefined }) });
   if (filter.personMatch === "all") probes.push({ label: "person_match all", args: ["person_match"], count: without({ personMatch: undefined }) });
   if (filter.withoutPersonIds) probes.push({ label: `without_person_ids ${filter.withoutPersonIds}`, args: ["without_person_ids"], count: without({ withoutPersonIds: undefined }) });
+  if (filter.albumIds) probes.push({ label: `album_ids ${filter.albumIds}`, args: ["album_ids", "albums_from_previous_result"], count: without({ albumIds: undefined }) });
   if (filter.locationText) probes.push({ label: `place ${JSON.stringify(filter.locationText)}`, args: ["place"], count: without({ locationText: undefined }) });
   if (filter.text) probes.push({ label: `text ${JSON.stringify(filter.text)}`, args: ["text"], count: without({ text: undefined }) });
   if (filter.keyword) probes.push({ label: `keyword ${JSON.stringify(filter.keyword)}`, args: ["keyword"], count: without({ keyword: undefined }) });
@@ -237,10 +242,40 @@ async function emptyPhotosHint(filter: PhotoFilter, hidden: HiddenChoice, previo
   return loosenAdvice("photos", probes);
 }
 
+/** Albums one `group_by album` call reads, one service call each (times the persons when grouped by both). */
+const ALBUM_GROUP_MAX = 60;
+
+/** The persons and albums one read of a grouped list is limited to. */
+interface Slice { persons: number[]; albums: number[] }
+
+/** `album_ids`, or the albums of the previous album list (`albums_from_previous_result`). */
+function albumIdsOf(args: Record<string, unknown>, ctx: { previous?: (type: "album") => number[] | undefined }): number[] {
+  const given = Array.isArray(args.album_ids)
+    ? args.album_ids.map((v) => int(v)).filter((v): v is number => v !== undefined && v > 0)
+    : [];
+  if (bool(args.albums_from_previous_result) !== true) return [...new Set(given)];
+  const previous = ctx.previous?.("album");
+  if (!previous) throw new Error("there is no earlier album list in this conversation: call list_albums first, or pass album_ids");
+  if (given.length) throw new Error("pass album_ids or albums_from_previous_result, not both");
+  return [...new Set(previous)];
+}
+
+/** Every album the user sees, by id, for the group names. */
+async function albumNamesOf(): Promise<Map<number, string>> {
+  const res = (await photo.listAlbums()) as unknown as { albums: Array<{ id: number; name: string }> };
+  return new Map(res.albums.map((a) => [a.id, a.name]));
+}
+
+/** The key of an album's group: its id, for the link, and its name, for the answer. */
+function albumLabel(id: number, names: ReadonlyMap<number, string>): string {
+  const name = names.get(id);
+  return name ? `album ${id} "${name}"` : `album ${id}`;
+}
+
 export const listPhotos: ToolSpec = {
   name: "list_photos",
   kind: "read",
-  summary: `Photos by metadata (favorite, dates, persons (any, all, or without), place, description, keywords, text, sights, shape, type, GPS, quality), ranked by date, quality, aesthetics, a person's face, favourites of all users or comments (rank_by, direction), ${groupSummary(GROUPS)}; or narrows the previous photo result. For what the image shows ('Strand', 'Hund') use search_photos instead.`,
+  summary: `Photos by metadata (favorite, dates, persons (any, all, or without), albums, place, description, keywords, text, sights, shape, type, GPS, quality), ranked by date, quality, aesthetics, a person's face, favourites of all users or comments (rank_by, direction), ${groupSummary(GROUPS)}; or narrows the previous photo result. For what the image shows ('Strand', 'Hund') use search_photos instead.`,
   permissions: PHOTOS,
   source: "hand",
   parameters: {
@@ -251,6 +286,8 @@ export const listPhotos: ToolSpec = {
       date_to: { type: "string", description: "taken on or before, YYYY-MM-DD" },
       person_ids: { type: "array", items: { type: "integer" }, description: "ids from list_persons" },
       ...PERSON_FILTER_PARAMS,
+      album_ids: { type: "array", items: { type: "integer" }, description: "only photos in these albums, ids from list_albums; with group_by album each album on its own ('ist Lena in Album X', 'in welchen Alben')" },
+      albums_from_previous_result: { type: "boolean", description: "album_ids = the albums of the previous album list" },
       place: { type: "string", description: "country, region or city, any language, e.g. 'Italien', 'Rom'" },
       has_description: { type: "boolean", description: "with (true) or without (false) a description" },
       text: { type: "string", description: "word in description, keywords, file name or text in the photo" },
@@ -278,6 +315,7 @@ export const listPhotos: ToolSpec = {
       ? args.person_ids.map((v) => int(v)).filter((v): v is number => v !== undefined)
       : [];
     const { personMatch, withoutPersonIds } = personFilterOf(args, personIds);
+    const albumIds = albumIdsOf(args, ctx);
     const placeTerm = str(args.place);
     const hasDescription = bool(args.has_description);
     const text = str(args.text);
@@ -293,6 +331,9 @@ export const listPhotos: ToolSpec = {
     const perPerson = grouping?.by === "person" || grouping?.thenBy === "person";
     if (perPerson && personIds.length === 0) throw new Error("group_by person needs person_ids (ids from list_persons)");
     if (perPerson && personMatch === "all") throw new Error("group_by person reads each person on its own, so person_match all would give every group the same photos: leave out group_by person, or use person_match any");
+    const perAlbum = grouping?.by === "album" || grouping?.thenBy === "album";
+    if (perAlbum && albumIds.length === 0) throw new Error("group_by album needs album_ids (ids from list_albums, or albums_from_previous_result = true)");
+    if (perAlbum && albumIds.length > ALBUM_GROUP_MAX) throw new Error(`group_by album reads each album on its own, at most ${ALBUM_GROUP_MAX} albums per call: split album_ids into several calls`);
     const distinct = bool(args.distinct) === true;
     const oldest = ranking.direction === "asc";
     const limit = int(args.limit, { min: 1, max: 60 }) ?? 15;
@@ -305,6 +346,7 @@ export const listPhotos: ToolSpec = {
       personMode: personIds.length ? "include" : undefined,
       personMatch: personMatch === "all" ? "all" : undefined,
       withoutPersonIds: withoutPersonIds.length ? withoutPersonIds.join(",") : undefined,
+      albumIds: albumIds.length ? albumIds.join(",") : undefined,
       // The place is matched on the server, which knows its other names and
       // outline: filtering the newest 2000 here missed every older photo.
       locationText: placeTerm,
@@ -319,6 +361,7 @@ export const listPhotos: ToolSpec = {
     };
     const serverFilter = Object.values(filter).some((v) => v !== undefined);
 
+    const albumNames = perAlbum ? await albumNamesOf() : new Map<number, string>();
     const previous = fromPrevious ? ctx.previous?.("photo") : undefined;
     if (fromPrevious && !previous) throw new Error("there is no earlier photo result in this conversation");
 
@@ -330,10 +373,11 @@ export const listPhotos: ToolSpec = {
       // Grouped, every group needs its own best rows: the top of one capped
       // ranking holds only the groups that rank high overall.
       const cap = previous || grouping ? NARROW_CAP : PHOTO_COUNT_CAP;
-      const read = async (persons: number[], period?: Period, limit = cap + 1) => (await (photo.listPhotos({
+      const read = async (slice: Slice, period?: Period, limit = cap + 1) => (await (photo.listPhotos({
         ...filter,
         ...(period ? { dateFrom: period.from, dateTo: period.to } : {}),
-        personIds: persons.length ? persons.join(",") : undefined,
+        personIds: slice.persons.length ? slice.persons.join(",") : undefined,
+        albumIds: slice.albums.length ? slice.albums.join(",") : undefined,
         hiddenMode: hidden,
         sortBy: period?.edge ? "date" : RANK_FIELDS[ranking.field].sortBy,
         sortDir: period?.edge ?? ranking.direction,
@@ -342,26 +386,30 @@ export const listPhotos: ToolSpec = {
       // Grouped, every group needs its own best rows: a read cut at the cap
       // holds only the groups that rank high overall. Such a read is split by
       // time until each part fits (readComplete), whatever the groups are.
-      const readGroup = async (persons: number[]) => {
+      const readGroup = async (slice: Slice) => {
         if (!grouping || previous) {
-          const all = await read(persons);
+          const all = await read(slice);
           return { rows: all.slice(0, cap), capped: all.length > cap, split: false };
         }
-        return readComplete((period) => read(persons, period), (edge) => read(persons, { from: dateFrom, to: dateTo, edge }, 1), cap, { from: dateFrom, to: dateTo });
+        return readComplete((period) => read(slice, period), (edge) => read(slice, { from: dateFrom, to: dateTo, edge }, 1), cap, { from: dateFrom, to: dateTo });
       };
       const rankOf = (p: PhotoRow) => ownValue(p, ranking.field);
-      if (perPerson) {
-        // One read per person: a photo of both is in both groups.
-        rows = [];
-        for (const id of personIds) {
-          const own = await readGroup([id]);
-          capped ||= own.capped;
-          rows.push(...(own.split ? rankedMerge(own.rows, rankOf, ranking.direction) : own.rows).map((p) => ({ ...p, person_id: id })));
+      // One read per person and per album that is a group of its own: a
+      // photo of both persons, or in two albums, is in both groups.
+      const personSlices = perPerson ? personIds.map((id) => [id]) : [personIds];
+      const albumSlices = perAlbum ? albumIds.map((id) => [id]) : [albumIds];
+      rows = [];
+      for (const persons of personSlices) {
+        for (const albums of albumSlices) {
+          const part = await readGroup({ persons, albums });
+          capped ||= part.capped;
+          const tagged = (part.split ? rankedMerge(part.rows, rankOf, ranking.direction) : part.rows).map((p) => ({
+            ...p,
+            ...(perPerson ? { person_id: persons[0] } : {}),
+            ...(perAlbum ? { album: albumLabel(albums[0]!, albumNames) } : {}),
+          }));
+          rows.push(...tagged);
         }
-      } else {
-        const all = await readGroup(personIds);
-        capped = all.capped;
-        rows = all.split ? rankedMerge(all.rows, rankOf, ranking.direction) : all.rows;
       }
       if (previous) {
         const keep = new Set(previous);
@@ -402,6 +450,12 @@ export const listPhotos: ToolSpec = {
     }
     const shownRows = groups ? groups.flatMap((g) => g.rows.map((p) => ({ ...p, group: g.key }))) : ungrouped.map((p) => ({ ...p, group: undefined as string | undefined }));
     const rankColumn = ranking.field === "taken_at" ? [] : [ranking.field];
+    // "In welchen Alben ist Lena?": an album without a match makes no group,
+    // and silence would read as "not looked at".
+    const emptyAlbums = perAlbum ? albumIds.filter((id) => !rows.some((p) => p.album === albumLabel(id, albumNames))) : [];
+    const albumNote = perAlbum
+      ? ` Albums looked at: ${albumIds.length}; with matches: ${albumIds.length - emptyAlbums.length}; without any match: ${emptyAlbums.length ? emptyAlbums.map((id) => albumLabel(id, albumNames)).join("; ") : "none"}.`
+      : "";
     const columns = [...(groups ? ["group"] : []), "id", "taken", ...rankColumn, "place", "description", "keywords", "quality"];
     const tableRows = shownRows.map((p) => [
       ...(groups ? [p.group] : []),
@@ -419,7 +473,7 @@ export const listPhotos: ToolSpec = {
     const truncated = !picks && capped;
     const countText = capped ? `more than ${PHOTO_COUNT_CAP}` : String(count);
     // The gallery knows neither a place by name, the text filters, nor "the previous result".
-    const galleryCanShow = !previous && !withoutPersonIds.length && personMatch !== "all" && !placeTerm && hasDescription === undefined && !text && !keyword && !sight && !orientation;
+    const galleryCanShow = !previous && !albumIds.length && !withoutPersonIds.length && personMatch !== "all" && !placeTerm && hasDescription === undefined && !text && !keyword && !sight && !orientation;
     // The gallery sorts by date, quality and aesthetics; a grouped result is no gallery page.
     const gallerySort = ranking.field === "quality" ? "ai_quality_score" : ranking.field === "aesthetics" ? "aesthetics" : ranking.field === "taken_at" ? undefined : null;
     const route = galleryCanShow && !groups && gallerySort !== null ? `/fotos/galerie${query({
@@ -435,7 +489,7 @@ export const listPhotos: ToolSpec = {
         {
           cap: rowCap,
           total: groups ? shownRows.length : count,
-          note: `photo count: ${countText}, ${rankNote(ranking, grouping, groups?.length ?? 0)}${distinct ? ", look-alikes left out" : ""}, ${HIDDEN_NOTE[hidden]}${previous ? " (narrowed from the previous result)" : ""}. ${followUpNote(resultIds.length, picks, truncated)} For everything known about a few photos call photo_details(ids).`,
+          note: `photo count: ${countText}, ${rankNote(ranking, grouping, groups?.length ?? 0)}${distinct ? ", look-alikes left out" : ""}, ${HIDDEN_NOTE[hidden]}${previous ? " (narrowed from the previous result)" : ""}. ${followUpNote(resultIds.length, picks, truncated)}${albumNote} For everything known about a few photos call photo_details(ids).`,
         },
       ),
       digest: digestOf("list_photos", groups ? shownRows.length : count, resultIds),
@@ -773,6 +827,8 @@ export const listAlbums: ToolSpec = {
       ),
       digest: digestOf("list_albums", rows.length, rows.map((a) => a.id)),
       rowCount: rows.length,
+      // "Geh die Alben durch": list_photos(albums_from_previous_result) takes them all.
+      ref: { type: "album", ids: rows.map((a) => a.id) },
       block: {
         kind: "albums",
         tool: "list_albums",

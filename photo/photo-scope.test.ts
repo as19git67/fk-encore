@@ -192,4 +192,15 @@ describe("photo scope (#1435)", () => {
       await expect(assertPhotoInPublicLink(shared.id, linkId)).rejects.toSatisfy(notFound);
     });
   });
+  describe("listing by album", () => {
+    it("lists the photos of a shared album for a member who names it, and nothing of an album they cannot see", async () => {
+      const ids = async (userId: number, filter: Parameters<typeof service.listPhotosLogic>[1]) =>
+        (await service.listPhotosLogic(userId, filter)).photos.map((p: { id: number }) => p.id);
+      expect(await ids(member.id, {})).toEqual([]);
+      expect(await ids(member.id, { albumIds: [album.id] })).toEqual([shared.id]);
+      expect(await ids(member.id, { albumIds: [album.id], albumMode: "exclude" })).toEqual([]);
+      expect(await ids(stranger.id, { albumIds: [album.id] })).toEqual([]);
+      expect(await ids(owner.id, { albumIds: [album.id] })).toEqual([shared.id]);
+    });
+  });
 });

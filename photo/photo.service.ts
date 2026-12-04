@@ -3031,13 +3031,35 @@ function photoRankSql(sortBy: PhotoSortField, userId: number, facePersonIds: num
   }
 }
 
+/**
+ * Whose photos `GET /photos` lists: the caller's own, and — when the filter
+ * names albums to look in — also the photos of those albums that someone
+ * else owns, as long as the caller sees the album (its owner, or shared
+ * with them). "Is anyone of X in album Y" must not miss the photos a
+ * partner added to a shared album. The access check sits in the subquery,
+ * so an album the caller cannot see adds nothing.
+ */
+export function listScopeCondition(userId: number, filter: PhotoFilterParams): SQL {
+  const own = eq(photos.user_id, userId);
+  if (!filter.albumIds?.length || (filter.albumMode ?? "include") !== "include") return own;
+  const ids = sql.join(filter.albumIds.map((id) => sql`${id}`), sql`, `);
+  return or(own, sql`${photos.id} IN (
+    SELECT ap.photo_id
+    FROM ${albumPhotos} ap
+    JOIN ${albums} a ON a.id = ap.album_id
+    LEFT JOIN ${albumShares} s ON s.album_id = a.id AND s.user_id = ${userId}
+    WHERE ap.album_id IN (${ids})
+      AND (a.user_id = ${userId} OR s.user_id IS NOT NULL)
+  )`)!;
+}
+
 export async function listPhotosLogic(
   userId: number,
   filter: PhotoFilterParams = {},
   options: ListPhotosOptions = {}
 ): Promise<ListPhotosResponse> {
   const filterConds = buildPhotoFilterConditions(userId, filter);
-  const whereClause = and(eq(photos.user_id, userId), ...filterConds);
+  const whereClause = and(listScopeCondition(userId, filter), ...filterConds);
   const dateOrder = options.order === "asc" ? sql`${photoDateOrder} ASC NULLS LAST` : sql`${photoDateOrder} DESC`;
   const rankSql = photoRankSql(options.sortBy ?? "date", userId, options.facePersonIds ?? []);
   const rankOrder = rankSql === null

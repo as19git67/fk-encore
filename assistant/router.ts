@@ -93,7 +93,7 @@ export function areasOfLastTurn(history: ChatMessage[]): AreaId[] {
   return [];
 }
 
-const REF_AREAS: Record<RefType, AreaId> = { photo: "photos", document: "documents", transaction: "finance" };
+const REF_AREAS: Record<RefType, AreaId> = { photo: "photos", document: "documents", transaction: "finance", album: "photos" };
 
 /** The areas of a working set: what the user handed over is what they ask about. */
 export function areasOfContext(refs: Array<{ type: RefType }>): AreaId[] {
