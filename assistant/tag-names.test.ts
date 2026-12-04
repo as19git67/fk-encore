@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { resolveTagNames } from "./tools/finance";
+import { resolveTagNames, tagNamesToAdd } from "./tools/tags";
 
 const KNOWN = ["Umbuchung", "Lebensmittel", "Auto", "Versicherungen"];
 
@@ -22,5 +22,18 @@ describe("resolveTagNames", () => {
 
   it("asks which one when a name could mean two tags", () => {
     expect(() => resolveTagNames(["Spend"], ["Spende", "Spenden"])).toThrow(/could mean "Spende" or "Spenden"/);
+  });
+});
+
+describe("tagNamesToAdd", () => {
+  it("takes the existing tag a name means and keeps any other name as a new one", () => {
+    expect(tagNamesToAdd(["lebensmittel", "Garten", "Umbuchungen", "Garten"], KNOWN)).toEqual({
+      names: ["Lebensmittel", "Garten", "Umbuchung"],
+      fresh: ["Garten"],
+    });
+  });
+
+  it("asks which one when a name could mean two tags", () => {
+    expect(() => tagNamesToAdd(["Spend"], ["Spende", "Spenden"])).toThrow(/could mean "Spende" or "Spenden"/);
   });
 });

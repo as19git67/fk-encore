@@ -20,6 +20,7 @@ import { renderLetter } from "./letters";
 import { appendToTextDocument, createTextDocument, rewriteTextDocument } from "./text-documents";
 import { euerPdf, taxWorksheetPdf } from "./tax";
 import { findInDocuments, pageCount, type Box } from "./text-boxes";
+import { knownTagNames, resolveTagNames, tagNamesToAdd, type TagKind } from "./tags";
 import { CRITERIA_PROPERTIES, GROUP_PROPERTIES, criteriaFromArgs, groupByFromArgs, totalsText } from "./finance";
 import type { TransactionCriteria } from "../../finance/transaction-conditions";
 import type { TotalsGroupBy, TransactionTotals } from "../../finance/transaction-totals";
@@ -357,6 +358,33 @@ const createDocumentFollowUp: WriteToolDefinition = {
   },
 };
 
+/**
+ * The tags a proposal adds and removes, as the user's tags are named: an
+ * added name that means an existing tag takes that tag, a removed one must
+ * be a tag there is. The card says which added tags are new.
+ */
+async function tagChange(args: Record<string, unknown>, kind: TagKind): Promise<{ add: string[]; remove: string[]; text: string }> {
+  const clean = (v: unknown) => (Array.isArray(v) ? v.map((t) => str(t)).filter((t): t is string => !!t) : []);
+  const named = { add: clean(args.add), remove: clean(args.remove) };
+  if (!named.add.length && !named.remove.length) throw new Error("say which tags to add or remove");
+  const known = await knownTagNames(kind);
+  const { names: add, fresh } = tagNamesToAdd(named.add, known);
+  const remove = named.remove.length ? resolveTagNames(named.remove, known) : [];
+  const both = add.filter((t) => remove.includes(t));
+  if (both.length) throw new Error(`${both.map((t) => JSON.stringify(t)).join(", ")} is to be added and removed at once`);
+  const quote = (t: string) => `„${t}“${fresh.includes(t) ? " (neu)" : ""}`;
+  const text = [
+    add.length ? `${add.map(quote).join(", ")} setzen` : null,
+    remove.length ? `${remove.map(quote).join(", ")} entfernen` : null,
+  ].filter(Boolean).join(" und ");
+  return { add, remove, text };
+}
+
+const TAG_CHANGE_PROPERTIES = {
+  add: { type: "array", items: { type: "string" }, description: "tags to add; an existing tag is taken by its name, any other name makes a new tag" },
+  remove: { type: "array", items: { type: "string" }, description: "tags to remove" },
+};
+
 const tagTransactions: WriteToolDefinition = {
   name: "tag_transactions",
   summary: "Propose adding or removing the user's tags on bookings (ids from list_transactions).",
@@ -366,24 +394,16 @@ const tagTransactions: WriteToolDefinition = {
     properties: {
       transaction_ids: { type: "array", items: { type: "integer" } },
       from_previous_result: FROM_PREVIOUS("bookings"),
-      add: { type: "array", items: { type: "string" }, description: "tags to add" },
-      remove: { type: "array", items: { type: "string" }, description: "tags to remove" },
+      ...TAG_CHANGE_PROPERTIES,
     },
   },
   async prepare(args, ctx) {
     const transactionIds = idsOrPrevious(args, "transaction_ids", "transaction", ctx);
     if (!transactionIds.length) throw new Error("transaction_ids or from_previous_result is required");
     if (transactionIds.length > MAX_TRANSACTIONS) throw new Error(`at most ${MAX_TRANSACTIONS} bookings at once`);
-    const clean = (v: unknown) => (Array.isArray(v) ? v.map((t) => str(t)).filter((t): t is string => !!t) : []);
-    const add = clean(args.add);
-    const remove = clean(args.remove);
-    if (!add.length && !remove.length) throw new Error("say which tags to add or remove");
-    const parts = [
-      add.length ? `${add.map((t) => `„${t}“`).join(", ")} setzen` : null,
-      remove.length ? `${remove.map((t) => `„${t}“`).join(", ")} entfernen` : null,
-    ].filter(Boolean);
+    const { add, remove, text } = await tagChange(args, "transaction");
     return {
-      summary: `Bei ${transactionIds.length} Buchungen ${parts.join(" und ")}`,
+      summary: `Bei ${plural(transactionIds.length, "Buchung", "Buchungen")} ${text}`,
       arguments: { transaction_ids: transactionIds, add, remove },
       count: transactionIds.length,
     };
@@ -395,6 +415,39 @@ const tagTransactions: WriteToolDefinition = {
       remove: (args.remove as string[]) ?? [],
     })) as unknown as { affected_transactions: number };
     return { summary: `Tags an ${res.affected_transactions} Buchungen geändert` };
+  },
+};
+
+const tagDocuments: WriteToolDefinition = {
+  name: "tag_documents",
+  summary: "Propose adding or removing the user's tags on documents (ids from search_documents).",
+  permissions: ["module.documents", "documents.view", "documents.edit"],
+  parameters: {
+    type: "object",
+    properties: {
+      document_ids: { type: "array", items: { type: "integer" } },
+      from_previous_result: FROM_PREVIOUS("documents"),
+      ...TAG_CHANGE_PROPERTIES,
+    },
+  },
+  async prepare(args, ctx) {
+    const documentIds = idsOrPrevious(args, "document_ids", "document", ctx);
+    if (!documentIds.length) throw new Error("document_ids or from_previous_result is required");
+    if (documentIds.length > MAX_DOCUMENTS) throw new Error(`at most ${MAX_DOCUMENTS} documents at once`);
+    const { add, remove, text } = await tagChange(args, "document");
+    return {
+      summary: `Bei ${plural(documentIds.length, "Dokument", "Dokumenten")} ${text}`,
+      arguments: { document_ids: documentIds, add, remove },
+      count: documentIds.length,
+    };
+  },
+  async execute(args) {
+    const res = (await documents.batchUpdateTags({
+      document_ids: ids(args.document_ids),
+      add: (args.add as string[]) ?? [],
+      remove: (args.remove as string[]) ?? [],
+    })) as unknown as { affected_documents: number };
+    return { summary: `Tags an ${plural(res.affected_documents, "Dokument", "Dokumenten")} geändert` };
   },
 };
 
@@ -773,6 +826,7 @@ export const WRITE_TOOL_DEFINITIONS: WriteToolDefinition[] = [
   createPhotoBookTool,
   createDocumentFollowUp,
   tagTransactions,
+  tagDocuments,
   createCollection,
   buildCollectionPdf,
   transactionReport,

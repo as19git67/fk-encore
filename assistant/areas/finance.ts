@@ -12,6 +12,7 @@ export const FINANCE_AREA: Area = {
     "transaction_report",
     "create_transaction_folder",
   ],
+  borrows: ["list_tags"],
   rules: [
     'A Sammelmappe or Mappe of bookings, with or without Zwischensummen, is create_transaction_folder (the folder keeps its rule and shows the sums); transaction_report is a PDF report, never a folder. The order of list_transactions is `order` (desc/asc) — `direction` there is money in or out.',
     'The Kategorien of bookings are the user\'s tags: amounts per Kategorie, the largest Kategorien and a chart of them are transaction_totals(group_by = "tag"), never list_transactions grouped by counterparty; "außer X" is without_tags = [X], "die top N" is top = N. The answer shows the chart of the subtotals by itself.',

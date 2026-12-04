@@ -82,6 +82,7 @@ describe("list_transactions", () => {
   it("passes direction and amount range on, says so, and links to the same filtered list", async () => {
     clients.finance.getOverview.mockResolvedValue({ sections: [{ name: "Täglich", accounts: [GIRO] }], unassigned: [] });
     clients.finance.listTransactions.mockResolvedValue({ items: [{ id: 6, account_id: 1, booking_date: "2026-10-11", amount: "-8.50", counterparty: "Beispiel Café", purpose: "Kaffee" }], total: 1 });
+    clients.finance.listTags.mockResolvedValue({ items: [{ name: "Urlaub" }] });
     const out = await tool("list_transactions").run({ account_id: 1, tags: ["Urlaub"], direction: "out", amount_min: 5 }, ctx());
     expect(clients.finance.listTransactions).toHaveBeenCalledWith(expect.objectContaining({ tagsCsv: "Urlaub", direction: "out", amountMin: 5 }));
     expect(out.text).toContain("Only money out (Ausgaben).");
@@ -192,6 +193,49 @@ describe("search_documents", () => {
     expect(clients.documents.searchDocumentsEndpoint).toHaveBeenCalledWith(expect.objectContaining({ limit: 100, sort_by: "doc_date" }));
     expect(out.ref?.ids).toEqual([1, 2]);
     expect(out.text).toContain("Only the 100 best matches were grouped");
+  });
+
+  it("filters on the user's document tags as they say them and shows each document's tags", async () => {
+    clients.documents.listDocumentTagFacet.mockResolvedValue({ items: [{ name: "renovierung", count: 4 }, { name: "garten", count: 1 }] });
+    clients.documents.listDocuments.mockResolvedValue({ items: [
+      { id: 7, title: "Rechnung Fliesen", doc_date: "2026-05-02", tags: ["renovierung", "bad"] },
+    ], total: 1 });
+    const out = await tool("search_documents").run({ tags: ["Renovierung"] }, ctx());
+    expect(clients.documents.listDocuments).toHaveBeenCalledWith(expect.objectContaining({ tags: "renovierung" }));
+    expect(out.text).toContain("| renovierung, bad");
+    expect(out.block?.route).toContain("tags=renovierung");
+    await expect(tool("search_documents").run({ tags: ["Urlaub"] }, ctx())).rejects.toThrow(/no tag "Urlaub"; the user's tags are "renovierung", "garten"/);
+  });
+
+  it("names the tag filter when it shuts every document out", async () => {
+    clients.documents.listDocumentTagFacet.mockResolvedValue({ items: [{ name: "garten", count: 1 }] });
+    clients.documents.listDocuments
+      .mockResolvedValueOnce({ items: [], total: 0 })
+      .mockResolvedValueOnce({ items: [], total: 0 })  // without the category
+      .mockResolvedValueOnce({ items: [], total: 3 }); // without the tags
+    const out = await tool("search_documents").run({ category: "haus", tags: ["garten"] }, ctx());
+    expect(out.hint).toContain("tags garten");
+  });
+});
+
+describe("list_tags", () => {
+  it("lists booking and document tags as two sets, documents with their count", async () => {
+    clients.finance.listTags.mockResolvedValue({ items: [{ name: "Lebensmittel" }, { name: "Umbuchung" }] });
+    clients.documents.listDocumentTagFacet.mockResolvedValue({ items: [{ name: "renovierung", count: 4 }] });
+    const out = await tool("list_tags").run({}, ctx());
+    expect(clients.finance.listTags).toHaveBeenCalledWith({ source: "all" });
+    expect(out.text).toContain("booking tags:\ntag\nLebensmittel\nUmbuchung");
+    expect(out.text).toContain("document tags:\ntag | documents\nrenovierung | 4");
+    expect(out.rowCount).toBe(3);
+  });
+
+  it("reads only the sets the user may see", async () => {
+    clients.documents.listDocumentTagFacet.mockResolvedValue({ items: [{ name: "renovierung", count: 4 }] });
+    const docsOnly: ToolContext = { user: { userID: "711", permissions: ["module.assistant", "module.documents", "documents.view"] }, today: "2026-10-15" };
+    const out = await tool("list_tags").run({}, docsOnly);
+    expect(clients.finance.listTags).not.toHaveBeenCalled();
+    expect(out.text).not.toContain("booking tags");
+    await expect(tool("list_tags").run({ of: "bookings" }, docsOnly)).rejects.toThrow("may not see booking tags");
   });
 });
 
@@ -939,6 +983,7 @@ describe("what an empty list says (stage 2 of assistent-wegfindung.md)", () => {
       .mockRejectedValueOnce(new Error("boom"))          // without tags
       .mockResolvedValueOnce({ items: [], total: 0 })   // without direction
       .mockResolvedValueOnce({ items: [], total: 2 });  // without the amount range
+    clients.finance.listTags.mockResolvedValue({ items: [{ name: "Reise" }] });
     const out = await tool("list_transactions").run({ account_id: 1, tags: ["Reise"], direction: "out", amount_min: 500 }, ctx());
     expect(out.hint).toBe("No bookings match. The same call with one filter dropped: without account_id 1: 9; without tags Reise: unknown; without direction out: 0; without the amount range: 2. Call again with the amount range dropped and every other filter kept: that brings the 2 rows closest to the question. Dropping account_id 1 or tags Reise or direction out instead would bring rows the user did not ask for. Say which filter you dropped; if the question needs every filter, tell the user nothing matches.");
     expect(out.loosen).toEqual({ drop: ["amount_min", "amount_max"], keep: ["account_id", "tags", "direction"], label: "the amount range" });

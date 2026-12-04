@@ -5171,6 +5171,40 @@ export const listCorrespondents = api(
   },
 );
 
+// ─── Tags: facet ───────────────────────────────────────────────────────────
+
+export interface DocumentTagFacetResponse {
+  items: { name: string; count: number }[];
+}
+
+/**
+ * The tags on the documents the caller can see, with how many carry each —
+ * the assistant's list of tags (`list_tags`). Tag rows are shared, so a tag
+ * only on documents of others is left out, never named.
+ */
+export const listDocumentTagFacet = api(
+  { expose: true, method: "GET", path: "/documents/tags", auth: true },
+  async (): Promise<DocumentTagFacetResponse> => {
+    checkModule();
+    const authData = getAuthData()!;
+    requirePermission(authData, "documents.view");
+    const userId = getUserId();
+    const groupIds = await loadUserGroupIds(userId);
+
+    const rows = await dbAll<{ name: string; count: number }>(
+      db
+        .select({ name: documentTags.name, count: sql<number>`count(*)::int` })
+        .from(documentTagLinks)
+        .innerJoin(documentTags, eq(documentTags.id, documentTagLinks.tag_id))
+        .innerJoin(documents, eq(documents.id, documentTagLinks.document_id))
+        .where(visibleDocumentsWhere(userId, groupIds))
+        .groupBy(documentTags.name)
+        .orderBy(sql`count(*) DESC`, documentTags.name),
+    );
+    return { items: rows.map((r) => ({ name: r.name, count: Number(r.count) })) };
+  },
+);
+
 export interface CorrespondentOverrideDTO {
   id: number;
   sender_pattern: string;

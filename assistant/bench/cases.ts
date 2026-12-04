@@ -975,6 +975,33 @@ export const BENCH_CASES: BenchCase[] = [
     results: { tag_transactions: PROPOSAL("Bei 3 Buchungen „Renovierung“ setzen") },
   },
 
+  // ── tags on documents ──
+  {
+    id: "document-tag-filter",
+    title: "Dokumente mit einem Tag: Filter, nicht Suchwort",
+    question: "Welche Dokumente habe ich mit dem Tag Garantie?",
+    expect: [{ tool: "search_documents", args: { tags: { $contains: "garantie" } } }],
+    results: {
+      search_documents: { rows: [{ id: 511, title: "Kassenbon Waschmaschine", date: "2025-03-14" }, { id: 512, title: "Rechnung Fernseher", date: "2024-11-29" }], total: 2 },
+    },
+  },
+  {
+    id: "tag-documents",
+    title: "Tag an Dokumente der vorigen Antwort vorschlagen",
+    question: "Gib diesen Unterlagen den Tag Wohnungskauf.",
+    history: PURCHASE_HISTORY,
+    previous: { document: [301, 302, 303] },
+    expect: [{ tool: "tag_documents", args: { from_previous_result: true, add: { $contains: "wohnungskauf" } } }],
+    results: { tag_documents: PROPOSAL("Bei 3 Dokumenten „Wohnungskauf“ (neu) setzen") },
+  },
+  {
+    id: "list-document-tags",
+    title: "Welche Tags es bei Dokumenten gibt",
+    question: "Welche Tags verwende ich bei meinen Dokumenten?",
+    expect: [{ tool: "list_tags" }],
+    results: { list_tags: { document_tags: [{ tag: "garantie", documents: 12 }, { tag: "wohnungskauf", documents: 3 }] } },
+  },
+
   // ── follow-ups on an older, summarized turn (assistent-wegfindung.md, stage 4) ──
   {
     id: "older-turn-tag-bookings",

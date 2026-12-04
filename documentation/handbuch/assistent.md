@@ -18,8 +18,9 @@ nennt ihm die Bereiche mit und ohne Berechtigung.
 - **Arbeitskontext** sind Objekte (Fotos, Dokumente, Buchungen), die aus
   einer Auswahlleiste oder einer Detailseite mitgebracht wurden und auf
   die sich die Fragen beziehen.
-- **Vorschlag** ist eine Karte für eine Schreibaktion (Tags setzen,
-  Sammelmappe anlegen, Brief rendern, Collage, Fotobuch) mit den
+- **Vorschlag** ist eine Karte für eine Schreibaktion (Tags an Buchungen
+  oder Dokumenten setzen, Sammelmappe anlegen, Brief rendern, Collage,
+  Fotobuch) mit den
   Zuständen Wartet auf Bestätigung, Läuft, Ausgeführt, Verworfen.
 - **Nachgesehen** ist die Liste der Werkzeuge, die der Assistent für eine
   Antwort aufgerufen hat.

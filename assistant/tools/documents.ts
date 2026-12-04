@@ -10,6 +10,7 @@ import { taxWorksheet } from "./tax";
 import { findInDocuments } from "./text-boxes";
 import { compositeKey, dateKey, groupProperties, groupSummary, isDateUnit, groupRows, parseGrouping, parseRanking, rankNote, rankProperties, rankRequires, type RankField } from "./ranking";
 import { loosenAdvice, periodLabel, type LoosenAdvice, type Probe, type ProbeCount } from "./hints";
+import { knownTagNames, resolveTagNames } from "./tags";
 
 const DOCUMENTS = ["module.documents", "documents.view"];
 
@@ -17,7 +18,7 @@ interface Category { id: number; slug: string; name: string; parent_id: number |
 interface DocumentSummary {
   id: number; title: string | null; original_filename?: string; doc_date: string | null;
   sender?: string | null; correspondent_display?: string | null; category_slug?: string | null;
-  reference_numbers?: unknown; uploaded_at?: string | null; size_bytes?: number;
+  reference_numbers?: unknown; uploaded_at?: string | null; size_bytes?: number; tags?: string[];
 }
 
 /**
@@ -53,7 +54,7 @@ function groupKey(d: DocumentSummary, by: DocumentGroup): string | undefined {
   return d.category_slug ?? undefined;
 }
 interface DocumentDetail extends DocumentSummary {
-  summary?: string | null; tags?: string[]; document_type?: string | null;
+  summary?: string | null; document_type?: string | null;
   tax_relevant?: boolean; tax_year?: number | null; tax_sections?: { slug: string; name: string; group: string }[];
 }
 interface TaxBucket { slug: string; name: string; group: string; documents: { document: DocumentSummary & { tax_year?: number | null }; confidence: number | null; source: string }[] }
@@ -131,6 +132,8 @@ interface DocumentQuery {
   correspondent?: string;
   sender?: string;
   tax_relevant?: boolean;
+  /** Tag names, comma-separated; a document needs all of them. */
+  tags?: string;
 }
 
 /** Documents the same query finds without one filter: the list's total, or a capped page of the search. */
@@ -159,6 +162,7 @@ async function emptyDocumentsHint(query: DocumentQuery, correspondentName: strin
   if (query.category) probes.push({ label: `category ${query.category}`, args: ["category"], count: () => documentCount({ ...query, category: undefined }) });
   if (query.date_from || query.date_to) probes.push({ label: periodLabel(query.date_from, query.date_to), args: ["date_from", "date_to"], count: () => documentCount({ ...query, date_from: undefined, date_to: undefined }) });
   if (query.tax_relevant !== undefined) probes.push({ label: `tax_relevant ${query.tax_relevant}`, args: ["tax_relevant"], count: () => documentCount({ ...query, tax_relevant: undefined }) });
+  if (query.tags) probes.push({ label: `tags ${query.tags}`, args: ["tags"], count: () => documentCount({ ...query, tags: undefined }) });
   return loosenAdvice("documents", probes);
 }
 
@@ -166,7 +170,7 @@ export const searchDocuments: ToolSpec = {
   name: "search_documents",
   kind: "read",
   refines: true,
-  summary: `Documents by what they are about (q), optionally narrowed to the sender organisation (correspondent), a category slug and a document date range; ranked by relevance, date or size (rank_by, direction), ${groupSummary(GROUPS)}. Without q it lists by the filters alone. Put the sender (an insurer, a bank, an authority) into correspondent, not into q.`,
+  summary: `Documents by what they are about (q), optionally narrowed to the sender organisation (correspondent), a category slug, the user's tags and a document date range; ranked by relevance, date or size (rank_by, direction), ${groupSummary(GROUPS)}. Without q it lists by the filters alone. Put the sender (an insurer, a bank, an authority) into correspondent, not into q.`,
   permissions: DOCUMENTS,
   source: "hand",
   parameters: {
@@ -180,6 +184,7 @@ export const searchDocuments: ToolSpec = {
         description: "hybrid (default) mixes exact words and meaning and brings near misses; fts matches the words only — use it for a rare or technical term ('Gesundheitsdividende', an invoice number); semantic for a paraphrase",
       },
       category: { type: "string", description: "category slug from list_categories" },
+      tags: { type: "array", items: { type: "string" }, description: "the user's document tags (Schlagwörter), all must match" },
       tax_relevant: { type: "boolean", description: "only documents flagged as relevant for the tax return (true) or not flagged (false); for one tax year use tax_documents instead" },
       date_from: { type: "string", description: "document date from, YYYY-MM-DD" },
       date_to: { type: "string", description: "document date to, YYYY-MM-DD" },
@@ -204,8 +209,10 @@ export const searchDocuments: ToolSpec = {
     if (!SEARCH_MODES.includes(mode)) throw new Error(`mode must be one of ${SEARCH_MODES.join(", ")}`);
     const who = await resolveCorrespondent(str(args.correspondent));
     const taxRelevant = bool(args.tax_relevant);
+    const named = Array.isArray(args.tags) ? args.tags.map((t) => str(t)).filter((t): t is string => !!t) : [];
+    const tags = named.length ? resolveTagNames(named, await knownTagNames("document")).join(",") : undefined;
     const common = {
-      category, date_from: dateFrom, date_to: dateTo,
+      category, tags, date_from: dateFrom, date_to: dateTo,
       correspondent: who.slug, sender: who.sender, tax_relevant: taxRelevant,
       sort_by: sortBy, sort_dir: sortBy ? ranking.direction : undefined,
     };
@@ -236,8 +243,8 @@ export const searchDocuments: ToolSpec = {
     const capNote = groups && q ? ` Only the ${GROUPED_SEARCH_CAP} best matches were grouped.` : groups && total !== undefined && total > rows.length ? ` Only the first ${rows.length} of ${total} were grouped.` : "";
     return {
       text: table(
-        [...(groups ? ["group"] : []), "id", "date", ...(sizeColumn ? ["size_bytes"] : []), "title", "from", "category"],
-        shown.map((d) => [...(groups ? [d.group] : []), d.id, d.doc_date?.slice(0, 10), ...(sizeColumn ? [d.size_bytes] : []), docTitle(d), d.correspondent_display ?? d.sender, d.category_slug]),
+        [...(groups ? ["group"] : []), "id", "date", ...(sizeColumn ? ["size_bytes"] : []), "title", "from", "category", "tags"],
+        shown.map((d) => [...(groups ? [d.group] : []), d.id, d.doc_date?.slice(0, 10), ...(sizeColumn ? [d.size_bytes] : []), docTitle(d), d.correspondent_display ?? d.sender, d.category_slug, d.tags?.join(", ")]),
         {
           cap: rowCap,
           total: groups ? shown.length : total,
@@ -255,7 +262,7 @@ export const searchDocuments: ToolSpec = {
         rows: shown.slice(0, rowCap).map((d) => ({
           id: d.id, title: docTitle(d), doc_date: d.doc_date, from: d.correspondent_display ?? d.sender ?? null, category: d.category_slug ?? null,
         })),
-        route: `/dokumente${query({ q, category, correspondent: who.slug, sender: who.sender, dateFrom, dateTo, sortBy, sortDir: sortBy ? ranking.direction : undefined })}`,
+        route: `/dokumente${query({ q, category, tags, correspondent: who.slug, sender: who.sender, dateFrom, dateTo, sortBy, sortDir: sortBy ? ranking.direction : undefined })}`,
       },
     };
   },

@@ -20,6 +20,7 @@ export const clients = {
     query: vi.fn(),
     listUpcomingDebits: vi.fn(),
     batchTag: vi.fn(),
+    listTags: vi.fn(),
     previewGroupedReport: vi.fn(),
     createGroupedReport: vi.fn(),
     getTransaction: vi.fn(),
@@ -31,6 +32,8 @@ export const clients = {
   documents: {
     listDocumentCategories: vi.fn(),
     listCorrespondents: vi.fn(),
+    listDocumentTagFacet: vi.fn(),
+    batchUpdateTags: vi.fn(),
     listTaxDocuments: vi.fn(),
     getTaxFormValues: vi.fn(),
     searchDocumentsEndpoint: vi.fn(),

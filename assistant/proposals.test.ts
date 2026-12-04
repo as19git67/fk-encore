@@ -410,6 +410,7 @@ describe("deciding", () => {
   });
 
   it("tags bookings and sets follow-ups through their endpoints", async () => {
+    clients.finance.listTags.mockResolvedValue({ items: [{ name: "Urlaub" }] });
     const tagged = await tool("tag_transactions").run({ transaction_ids: [1, 2], add: ["Urlaub"] }, ctx());
     clients.finance.batchTag.mockResolvedValue({ affected_transactions: 2, added_links: 2, removed_links: 0 });
     const tagRes = await executeAssistantProposal({ id: Number(tagged.block?.rows[0].proposal_id) });
@@ -421,6 +422,30 @@ describe("deciding", () => {
     const followRes = await executeAssistantProposal({ id: Number(follow.block?.rows[0].proposal_id) });
     expect(followRes).toMatchObject({ status: "executed", result_route: "/dokumente/spaeter" });
     expect(clients.documents.setDocumentFollowUp).toHaveBeenCalledWith({ document_ids: [9], follow_up_date: "2026-11-02", note: "Frist" });
+  });
+});
+
+describe("tags on documents", () => {
+  const EDIT = [...PERMS, "documents.edit"];
+
+  it("takes the tag a name means, marks new ones, and runs through the documents' batch endpoint", async () => {
+    clients.documents.listDocumentTagFacet.mockResolvedValue({ items: [{ name: "renovierung", count: 2 }, { name: "garten", count: 1 }] });
+    const card = await tool("tag_documents").run({ document_ids: [41, 42], add: ["Renovierung", "Bad"], remove: ["Garten"] }, ctx("711", EDIT));
+    const row = card.block?.rows[0];
+    expect(row).toMatchObject({ tool: "tag_documents", status: "pending", summary: "Bei 2 Dokumenten „renovierung“, „Bad“ (neu) setzen und „garten“ entfernen" });
+    expect(clients.documents.batchUpdateTags).not.toHaveBeenCalled();
+
+    setAuth("711", EDIT);
+    clients.documents.batchUpdateTags.mockResolvedValue({ affected_documents: 2, added_links: 3, removed_links: 1 });
+    const res = await executeAssistantProposal({ id: Number(row?.proposal_id) });
+    expect(res.status).toBe("executed");
+    expect(clients.documents.batchUpdateTags).toHaveBeenCalledWith({ document_ids: [41, 42], add: ["renovierung", "Bad"], remove: ["garten"] });
+  });
+
+  it("refuses to remove a tag there is not, and needs the right to edit documents", async () => {
+    clients.documents.listDocumentTagFacet.mockResolvedValue({ items: [{ name: "garten", count: 1 }] });
+    await expect(tool("tag_documents").run({ document_ids: [41], remove: ["Urlaub"] }, ctx("711", EDIT))).rejects.toThrow(/no tag "Urlaub"/);
+    expect(tool("tag_documents").permissions).toContain("documents.edit");
   });
 });
 

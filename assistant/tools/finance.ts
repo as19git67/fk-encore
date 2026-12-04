@@ -8,6 +8,7 @@ import { bool, digestOf, int, isoDate, money, query, str, table } from "../forma
 import type { ToolSpec } from "../types";
 import { compositeKey, dateKey, groupProperties, groupSummary, groupRows, parseGrouping, parseRanking, rankNote, rankProperties, rankRequires, type RankField } from "./ranking";
 import { loosenAdvice, periodLabel, type LoosenAdvice, type Probe } from "./hints";
+import { knownTagNames, resolveTagNames } from "./tags";
 import { parseAmountBound, parseDirection, type TransactionCriteria } from "../../finance/transaction-conditions";
 import { MAX_TOP, parseGroupBy, type TotalsGroupBy, type TransactionTotals } from "../../finance/transaction-totals";
 
@@ -174,7 +175,8 @@ export const listTransactions: ToolSpec = {
   },
   async run(args) {
     const limit = int(args.limit, { min: 1, max: 50 }) ?? 25;
-    const tags = Array.isArray(args.tags) ? args.tags.filter((t): t is string => typeof t === "string") : [];
+    const named = Array.isArray(args.tags) ? args.tags.map((t) => str(t)).filter((t): t is string => !!t) : [];
+    const tags = named.length ? resolveTagNames(named, await knownTagNames("transaction")) : [];
     const direction = parseDirection(args.direction);
     const ranking = parseRanking(args, RANK_FIELDS, "booking_date", "order");
     const grouping = parseGrouping(args, GROUPS);
@@ -313,37 +315,10 @@ export function groupByFromArgs(args: Record<string, unknown>): { group_by: Tota
   return group_by === "tag" && tags.length ? { group_by, group_tags: [...new Set(tags)] } : { group_by };
 }
 
-/** A tag name as people say it: "Umbuchungen" and "umbuchung" both mean the tag "Umbuchung". */
-function tagStem(name: string): string {
-  return name.trim().toLocaleLowerCase("de").replace(/(?:en|n|e|s)$/u, "");
-}
-
-/**
- * The user's tag each name means: the same name, else the same name in
- * other case, else the same word in singular or plural. A name that matches
- * no tag, or several, is an error naming the tags there are — a filter on a
- * tag nobody has would silently select nothing, or leave nothing out.
- */
-export function resolveTagNames(names: string[], known: string[]): string[] {
-  return [...new Set(names.map((name) => {
-    if (known.includes(name)) return name;
-    const lower = name.trim().toLocaleLowerCase("de");
-    const byCase = known.filter((k) => k.toLocaleLowerCase("de") === lower);
-    if (byCase.length === 1) return byCase[0]!;
-    const byStem = known.filter((k) => tagStem(k) === tagStem(name));
-    if (byStem.length === 1) return byStem[0]!;
-    const shown = known.slice(0, 60).map((k) => JSON.stringify(k)).join(", ");
-    throw new Error(byStem.length > 1
-      ? `tag ${JSON.stringify(name)} could mean ${byStem.map((k) => JSON.stringify(k)).join(" or ")}; name one`
-      : `no tag ${JSON.stringify(name)}; the user's tags are ${shown || "none"}${known.length > 60 ? ", …" : ""}`);
-  }))];
-}
-
 /** The criteria with every tag name resolved to a tag of the user. */
 async function withKnownTags(c: TransactionCriteria): Promise<TransactionCriteria> {
   if (!c.tags?.length && !c.without_tags?.length) return c;
-  const res = (await finance.listTags({ source: "all" })) as unknown as { items: { name: string }[] };
-  const known = res.items.map((t) => t.name);
+  const known = await knownTagNames("transaction");
   return {
     ...c,
     ...(c.tags?.length ? { tags: resolveTagNames(c.tags, known) } : {}),

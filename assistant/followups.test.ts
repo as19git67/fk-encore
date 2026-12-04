@@ -151,6 +151,7 @@ describe("follow-up questions", () => {
       .mockResolvedValueOnce(text("Zwei Buchungen."));
     await ask({ id: conversation.id, message: "Buchungen bei der Bäckerei?" });
 
+    clients.finance.listTags.mockResolvedValue({ items: [{ name: "Lebensmittel" }] });
     vi.mocked(chat)
       .mockResolvedValueOnce(toolCall("tag_transactions", { from_previous_result: true, add: ["Lebensmittel"] }))
       .mockResolvedValueOnce(text("Vorgeschlagen."));
