@@ -25,6 +25,7 @@
  * keeps, for the same reasons.
  */
 
+import { withPlanLock } from "./plan-lock";
 import log from "encore.dev/log";
 import { pickRegion } from "../osm-admin/region-router";
 import { legsAwaitingRegion, loadPlan, planOwner } from "./plan-store";
@@ -51,7 +52,7 @@ export async function fillWaitingPlans(): Promise<FillOutcome[]> {
   const outcomes: FillOutcome[] = [];
   for (const planId of planIds) {
     try {
-      outcomes.push(await fillOne(planId));
+      outcomes.push(await withPlanLock(planId, () => fillOne(planId)));
     } catch (err) {
       // One trip whose region search failed must not stop the rest:
       // the next tick tries again, and the flag is still set.

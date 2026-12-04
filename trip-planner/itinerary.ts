@@ -54,6 +54,7 @@ import {
   updateTransitLeg,
   type CreateDayInput,
   type PlanHome,
+  type StoredCandidate,
   type StoredLeg,
   type StoredPlan,
 } from "./plan-store";
@@ -68,7 +69,7 @@ import {
   type PlanResponse,
 } from "./plans";
 import { minutesOf } from "./transit-leg";
-import { carryStops } from "./carry-stops";
+import { carryStops, type ReturnedIdea } from "./carry-stops";
 import { isIdeasTrip } from "./ideas-mode";
 import type { TransportMode } from "./travel";
 import { zoneAt, zoneShiftMinutes } from "./time-zone";
@@ -225,12 +226,16 @@ export const putTripItinerary = api(
     // A change that rebuilt days somebody had planned can be taken back
     // (plan, "Decisions taken": shortening a stay is allowed, with an
     // undo). One that only moved dates rebuilt nothing worth keeping.
-    const worthKeeping = rebuilt.filter(hasStops);
+    // A removed stay takes its ideas with it; they come back with the undo.
+    const kept = new Set(req.items.map((item) => item.legId).filter((id) => id !== undefined));
+    const removedStay = (leg: StoredLeg) => !kept.has(leg.id);
+    const worthKeeping = rebuilt.filter((leg) => hasStops(leg) || (removedStay(leg) && leg.pool.length > 0));
     if (worthKeeping.length > 0) {
       await journalItineraryChange(plan.id, userId, {
         startDate: before.startDate,
         items: before.items,
         days: Object.fromEntries(worthKeeping.map((leg) => [String(leg.id), leg.days.map(dayInputOf)])),
+        pools: Object.fromEntries(worthKeeping.filter(removedStay).map((leg) => [String(leg.id), leg.pool.map(ideaInputOf)])),
       }, changeSentence(plan, worthKeeping, req.items));
     }
 
@@ -261,6 +266,8 @@ export interface ItinerarySnapshot {
   startDate: string | null;
   items: ItineraryItem[];
   days: Record<string, CreateDayInput[]>;
+  /** The ideas of the stays the change removed (older snapshots have none). */
+  pools?: Record<string, ReturnedIdea[]>;
 }
 
 /**
@@ -276,17 +283,48 @@ export interface ItinerarySnapshot {
  */
 export async function restoreItinerary(plan: StoredPlan, snapshot: ItinerarySnapshot): Promise<void> {
   const existing = new Set(plan.legs.map((leg) => leg.id));
-  const restore = new Map<ItineraryItem, CreateDayInput[]>();
+  const restore = new Map<ItineraryItem, Restored>();
   const items = snapshot.items.map((item) => {
     const days = item.legId === undefined ? undefined : snapshot.days[String(item.legId)];
+    const pool = item.legId === undefined ? [] : snapshot.pools?.[String(item.legId)] ?? [];
     // A leg that no longer exists is a new one now.
     const copy: ItineraryItem = item.legId !== undefined && !existing.has(item.legId)
       ? { ...item, legId: undefined }
       : { ...item };
-    if (days && copy.kind === "stay") restore.set(copy, days);
+    if (days && copy.kind === "stay") restore.set(copy, { days, pool });
     return copy;
   });
   await applyChain(plan, { startDate: snapshot.startDate, items }, restore);
+}
+
+/** What an undo puts back on one stay: its days, and the ideas of a stay that was removed. */
+interface Restored {
+  days: CreateDayInput[];
+  pool: ReturnedIdea[];
+}
+
+/** An idea of a removed stay, as the snapshot keeps it. */
+function ideaInputOf(idea: StoredCandidate): ReturnedIdea {
+  return {
+    osmRef: idea.osmRef,
+    name: idea.name,
+    localName: idea.localName ?? null,
+    wikipediaUrl: idea.wikipediaUrl ?? null,
+    facadeAzimuth: idea.facadeAzimuth ?? null,
+    kind: idea.kind ?? null,
+    extent: idea.extent,
+    lat: idea.lat,
+    lon: idea.lon,
+    category: idea.category,
+    dwellMinutes: idea.dwellMinutes,
+    score: idea.score,
+    reasons: idea.reasons ?? [],
+    origin: idea.origin,
+    note: idea.note ?? null,
+    sourceUrl: idea.sourceUrl ?? null,
+    priority: idea.priority,
+    openingHours: idea.openingHours ?? null,
+  };
 }
 
 /** Whether somebody has a planned stop on this leg. */
@@ -351,6 +389,15 @@ export function dayInputOf(day: StoredLeg["days"][number]): CreateDayInput {
         score: stop.score,
         travelFromPrevious: stop.travelFromPrevious,
         pinned: stop.pinned,
+        // What the idea is goes into the snapshot too: an undo that
+        // puts the day back must not be the moment a Muss forgets it.
+        status: stop.status,
+        doneAt: stop.doneAt ?? null,
+        note: stop.note ?? null,
+        sourceUrl: stop.sourceUrl ?? null,
+        priority: stop.priority,
+        openingHours: stop.openingHours ?? null,
+        placedBy: stop.placedBy,
       })),
     })),
   };
@@ -392,14 +439,21 @@ async function journalItineraryChange(
 async function applyChain(
   plan: StoredPlan,
   chain: { startDate: string | null; items: readonly ItineraryItem[] },
-  restore?: ReadonlyMap<ItineraryItem, CreateDayInput[]>,
+  restore?: ReadonlyMap<ItineraryItem, Restored>,
 ): Promise<{ planned: Planned; rebuilt: StoredLeg[] }> {
   const frames = deriveFrames(chain, { home: plan.home !== null, homeLabel: plan.home?.label ?? "Zuhause" });
   const notes = journeyNotes(chain.items);
   const slots = resolveSlots(plan, frames);
+  // The days to put back, by frame. Not by `frame.item`: a frame holds
+  // a copy of its item (with its pin), so a lookup by the item the
+  // snapshot named never matched, and an undo planned the stays afresh —
+  // a removed stay came back without a single spot. There is one frame
+  // per item, in order.
+  const restoreOf = (frame: ItineraryFrame): Restored | undefined =>
+    restore?.get(chain.items[frames.indexOf(frame)]);
   if (restore) {
     for (const slot of slots.slots) {
-      const days = restore.get(slot.frame.item);
+      const days = restoreOf(slot.frame);
       if (!days) continue;
       if (slot.existing && !slot.replan) refuseSettled(slot.existing, "zurückgesetzt");
       slot.replan = true;
@@ -411,7 +465,7 @@ async function applyChain(
   if (isIdeasTrip(plan.constraints)) {
     for (const [index, slot] of slots.slots.entries()) {
       const result = planned.legs.get(index);
-      if (!result || !slot.replan || !slot.existing || restore?.has(slot.frame.item)) continue;
+      if (!result || !slot.replan || !slot.existing || restoreOf(slot.frame) !== undefined) continue;
       const carried = carryStops(slot.existing, result.leg.days, {
         anchor: result.leg.anchor,
         mode: result.leg.mode ?? slot.existing.mode,
@@ -421,14 +475,28 @@ async function applyChain(
   }
   if (restore) {
     for (const [index, slot] of slots.slots.entries()) {
-      const days = restore.get(slot.frame.item);
+      const restoring = restoreOf(slot.frame);
       const result = planned.legs.get(index);
-      if (!days || !result) continue;
-      const kept = new Set(days.flatMap((day) => day.blocks.flatMap((block) => block.stops.map((stop) => stop.osmRef))));
+      if (!restoring || !result) continue;
+      const days = restoring.days;
+      // What was planned on the stay since that change stays planned:
+      // the snapshot is the frame of then, not the spots of then. A spot
+      // on a day now goes back onto its day as it is now (and not a
+      // second time from the snapshot); one whose day the undo takes
+      // away goes to the ideas (`carry-stops.ts`).
+      const restored = slot.existing && isIdeasTrip(plan.constraints)
+        ? carryStops(slot.existing, withoutStopsOf(days, slot.existing), {
+          anchor: result.leg.anchor,
+          mode: result.leg.mode ?? slot.existing.mode,
+        })
+        : { days, back: restoring.pool };
+      const kept = new Set(restored.days.flatMap((day) => day.blocks.flatMap((block) => block.stops.map((stop) => stop.osmRef))));
+      const pool = [...result.leg.pool, ...restored.back];
       result.leg = {
         ...result.leg,
-        days,
-        pool: result.leg.pool.filter((candidate) => !kept.has(candidate.osmRef)),
+        days: restored.days,
+        pool: pool.filter((candidate, i) =>
+          !kept.has(candidate.osmRef) && pool.findIndex((c) => c.osmRef === candidate.osmRef) === i),
       };
     }
   }
@@ -441,6 +509,19 @@ async function applyChain(
     ...slots.removed.filter((leg) => leg.kind === "stay"),
   ];
   return { planned, rebuilt };
+}
+
+/**
+ * The snapshot's days without the spots that are on a day of the stay
+ * now: those come back from the stay as it is, with their tick and
+ * their notes, where they are now.
+ */
+export function withoutStopsOf(days: readonly CreateDayInput[], now: Pick<StoredLeg, "days">): CreateDayInput[] {
+  const planned = new Set(now.days.flatMap((day) => day.blocks.flatMap((block) => block.stops.map((stop) => stop.osmRef))));
+  return days.map((day) => ({
+    ...day,
+    blocks: day.blocks.map((block) => ({ ...block, stops: block.stops.filter((stop) => !planned.has(stop.osmRef)) })),
+  }));
 }
 
 /**
