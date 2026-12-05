@@ -37,7 +37,7 @@ interface Summary {
 }
 interface Portfolio {
   accounts: { id: number; label: string; currency_code: string; closed: boolean }[];
-  closed_hidden: number; currency: string; mixed_currency: boolean; summary: Summary; positions: Position[]; years: PortfolioYear[];
+  closed_hidden: number; currency: string; fx?: { converted: boolean; missing: Array<{ currency: string; day: string }> }; summary: Summary; positions: Position[]; years: PortfolioYear[];
 }
 interface DepotTransaction {
   id: number; account_id: number; account_label: string; position_key: string; isin: string | null; wkn: string | null;
@@ -147,7 +147,7 @@ export const portfolioOverview: ToolSpec = {
     const cur = res.currency;
     const depotNote = depotIds.size ? `q "${q}" named no security but the depot ${depotsByName.map((a) => `${a.label} [id ${a.id}]`).join(", ")}: these are its positions. ` : "";
     const summary = [
-      `Portfolio of ${res.accounts.length} depot${res.accounts.length === 1 ? "" : "s"} (${res.accounts.map((a) => `${a.label} [id ${a.id}]`).join(", ")}), figures in ${cur}${res.mixed_currency ? " (mixed currencies, converted)" : ""}, prices as of ${day(s.price_as_of) ?? "?"}:`,
+      `Portfolio of ${res.accounts.length} depot${res.accounts.length === 1 ? "" : "s"} (${res.accounts.map((a) => `${a.label} [id ${a.id}]`).join(", ")}), figures in ${cur}${res.fx?.converted ? " (other currencies converted at the ECB rate of each day)" : ""}${res.fx && res.fx.missing.length > 0 ? `, ${res.fx.missing.length} amounts left out for lack of an exchange rate` : ""}, prices as of ${day(s.price_as_of) ?? "?"}:`,
       `market value ${money(s.market_value)}; cost basis ${money(s.cost_basis)}${s.cost_basis_complete ? "" : " (incomplete: some buys are unknown)"}; unrealized gain ${money(s.unrealized_gain)}${s.unrealized_gain_pct ? ` (${money(s.unrealized_gain_pct)} %)` : ""}`,
       `realized gain ${money(s.realized_gain)} (this year ${money(s.realized_gain_ytd)})${s.realized_gain_complete ? "" : " (incomplete)"}; income from dividends and interest ${money(s.income)} (this year ${money(s.income_ytd)}); fees ${money(s.fees)}; taxes ${money(s.taxes)}`,
       `total return ${money(s.total_return)}${s.total_return_pct ? ` (${money(s.total_return_pct)} %)` : ""}; ${s.open_positions} open and ${s.closed_positions} closed positions, ${s.transaction_count} transactions${res.closed_hidden ? `; ${res.closed_hidden} closed depot(s) left out` : ""}.`,

@@ -596,7 +596,7 @@ describe("depot tools", () => {
 
   it("portfolio_overview reads the summary, the positions and the years out, largest first", async () => {
     clients.finance.getPortfolio.mockResolvedValue({
-      accounts: [{ id: 2, label: "Depot", currency_code: "EUR", closed: false }], closed_hidden: 0, currency: "EUR", mixed_currency: false,
+      accounts: [{ id: 2, label: "Depot", currency_code: "EUR", closed: false }], closed_hidden: 0, currency: "EUR", fx: { converted: false, missing: [] },
       summary: SUMMARY,
       positions: [{ ...POSITION, key: "DE0000000002", name: "Muster ETF", value: "5000.00" }, POSITION],
       years: [{ year: 2025, realized: "210.00", sell_count: 1, realized_complete: true, income: "71.80", dividend_count: 2, fees: "4.90", taxes: "0.00", net_invested: "-1000.00" }],
@@ -672,7 +672,7 @@ describe("depot tools", () => {
 
   it("position_news and position_detail take the security's name and look its key up (the GPU runs called position_news(key = \"Beispiel AG\"))", async () => {
     clients.finance.getPortfolio.mockResolvedValue({
-      accounts: [{ id: 2, label: "Depot", currency_code: "EUR", closed: false }], closed_hidden: 0, currency: "EUR", mixed_currency: false, summary: SUMMARY,
+      accounts: [{ id: 2, label: "Depot", currency_code: "EUR", closed: false }], closed_hidden: 0, currency: "EUR", fx: { converted: false, missing: [] }, summary: SUMMARY,
       positions: [POSITION, { ...POSITION, key: "DE0000000002", isin: "DE0000000002", wkn: null, name: "Muster ETF", open: false }, { ...POSITION, key: "DE0000000003", isin: "DE0000000003", wkn: null, name: "Muster Fonds" }],
       years: [],
     });
@@ -697,7 +697,7 @@ describe("depot tools", () => {
   it("portfolio_overview takes a depot's name in q when no security matches it", async () => {
     clients.finance.getPortfolio.mockResolvedValue({
       accounts: [{ id: 2, label: "Depot Beispielbank", currency_code: "EUR", closed: false }, { id: 5, label: "Depot Musterbank", currency_code: "EUR", closed: false }],
-      closed_hidden: 0, currency: "EUR", mixed_currency: false, summary: SUMMARY,
+      closed_hidden: 0, currency: "EUR", fx: { converted: false, missing: [] }, summary: SUMMARY,
       positions: [POSITION, { ...POSITION, key: "DE0000000002", isin: "DE0000000002", name: "Muster ETF", account_ids: [5], value: "5000.00" }],
       years: [],
     });
@@ -793,7 +793,7 @@ describe("depots per position and the day's gain", () => {
   it("portfolio_overview names the depot(s) a position lies in", async () => {
     clients.finance.getPortfolio.mockResolvedValue({
       accounts: [{ id: 2, label: "Depot Beispielbank", currency_code: "EUR", closed: false }, { id: 5, label: "Depot Musterbank", currency_code: "EUR", closed: false }],
-      closed_hidden: 0, currency: "EUR", mixed_currency: false,
+      closed_hidden: 0, currency: "EUR", fx: { converted: false, missing: [] },
       summary: { as_of: null, price_as_of: null, market_value: "1.00", cost_basis: "1.00", cost_basis_complete: true, unrealized_gain: "0.00", unrealized_gain_pct: null, realized_gain: "0.00", realized_gain_ytd: "0.00", realized_gain_complete: true, income: "0.00", income_ytd: "0.00", fees: "0.00", taxes: "0.00", total_return: "0.00", total_return_pct: null, open_positions: 1, closed_positions: 0, transaction_count: 1 },
       positions: [{ key: "DE0000000001", isin: "DE0000000001", wkn: null, name: "Beispiel AG", currency: "EUR", account_ids: [2, 5], open: true, amount: "10", price: "1.00", price_as_of: null, price_source: null, value: "10.00", cost_basis: null, unrealized_gain: null, unrealized_gain_pct: null, weight_pct: null, realized_gain: null, realized_gain_complete: true, income: null, yield_on_cost_pct: null, fees: null, taxes: null, total_return: null, total_return_pct: null, buy_count: 1, sell_count: 0, dividend_count: 0, first_transaction_at: null, last_transaction_at: null }],
       years: [],

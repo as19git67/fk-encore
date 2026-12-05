@@ -38,6 +38,7 @@ import "./depot-model-retry-cron";
 import "./forecast-snapshot-cron";
 // Side-effect: registers the refresh of the held securities' quotes.
 import "./quotes-cron";
+import "./fx";
 import { setNewsProviders, setQuoteProvider, type NewsProvider } from "./quote-provider";
 import { yahooQuoteProvider } from "./quote-provider-yahoo";
 import { createYahooNewsProvider } from "./quote-provider-yahoo-news";

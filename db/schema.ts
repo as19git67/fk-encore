@@ -2719,6 +2719,23 @@ export const financeQuote = pgTable(
   ],
 );
 
+/**
+ * Units of a currency per euro on a day (#1701), from the ECB's euro
+ * reference rates (`finance/fx.ts`). The portfolio converts cost at the day
+ * of each transaction and value at the valuation day.
+ */
+export const financeFxRate = pgTable(
+  "finance_fx_rate",
+  {
+    currency: text("currency").notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    per_eur: numeric("per_eur", { precision: 20, scale: 8 }).notNull(),
+    source: text("source").notNull(),
+    fetched_at: timestamp("fetched_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.currency, table.day] })],
+);
+
 // ---------- Depot Transactions ----------
 //
 // Per-position buys / sells / dividends / corporate actions. A position
