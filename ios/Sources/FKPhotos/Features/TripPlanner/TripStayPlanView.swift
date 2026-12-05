@@ -44,6 +44,11 @@ struct TripStayPlanView: View {
     /// Where a dragged card would land: the day, and the card it would
     /// go in front of (nil is the end of the day). Drawn as a line.
     @State private var dropSlot: TripDropSlot?
+    /// The id of what is being dragged, kept here as well as in the
+    /// item provider: a drop reads it at once instead of loading it
+    /// from the provider, whose answer did not always come after the
+    /// first drop — the line then stood and nothing moved.
+    @State private var draggedId: String?
     /// The card whose details are open, as a sheet over the days (stage 4).
     @State private var detailPick: TripStayDetailPick?
     /// An open spot whose details are open (review F: a tap on any card
@@ -555,8 +560,7 @@ struct TripStayPlanView: View {
                 Label(anchor.label.map { "Ausflug nach \($0)" } ?? "Ausflug", systemImage: leg.transportMode.systemImage)
                     .font(.subheadline.weight(.semibold))
                     .onDrag {
-                        NSItemProvider(object: TripStayPlan.excursionDragId(
-                            dayIndex: day.dayIndex, excursionId: nil) as NSString)
+                        dragProvider(TripStayPlan.excursionDragId(dayIndex: day.dayIndex, excursionId: nil))
                     }
                 Spacer()
                 Menu {
@@ -703,7 +707,7 @@ struct TripStayPlanView: View {
             TripSpotActionMenuItems(actions: ideaActions(candidate, days: days, leg: leg))
         }
         .onDrag {
-            NSItemProvider(object: TripOpenSpots.dragId(candidate.osmRef) as NSString)
+            dragProvider(TripOpenSpots.dragId(candidate.osmRef))
         } preview: {
             Text(candidate.displayName)
                 .font(.subheadline.weight(.semibold))
@@ -1052,7 +1056,7 @@ struct TripStayPlanView: View {
         // The day is a heading over its cards, not a box around them.
         .padding(.vertical, 4)
         .onDrop(of: [.plainText], delegate: TripStopDropDelegate(
-            slot: TripDropSlot(dayIndex: day.dayIndex, before: nil), current: $dropSlot,
+            slot: TripDropSlot(dayIndex: day.dayIndex, before: nil), current: $dropSlot, dragged: $draggedId,
         ) { ids in
             drop(ids, onDay: day, before: nil)
         })
@@ -1166,8 +1170,8 @@ struct TripStayPlanView: View {
                     Label(TripExcursionChain.title(chain), systemImage: leg.transportMode.systemImage)
                         .font(.subheadline.weight(.semibold))
                         .onDrag {
-                            NSItemProvider(object: TripStayPlan.excursionDragId(
-                                dayIndex: day.dayIndex, excursionId: first?.id ?? "") as NSString)
+                            dragProvider(TripStayPlan.excursionDragId(dayIndex: day.dayIndex,
+                                                                      excursionId: first?.id ?? ""))
                         }
                     Spacer()
                     if chain.count == 1, let first {
@@ -1355,9 +1359,18 @@ struct TripStayPlanView: View {
     /// Dragging a card to another place (the system's lift, a line where
     /// it would land, and a move, not the green "+" of a copy).
     private func reorderable(_ stop: TripStop, slot: TripDropSlot, day: TripDay) -> TripReorderable {
-        TripReorderable(id: TripStayPlan.dragId(stop), name: stop.displayName, slot: slot, current: $dropSlot) { ids in
+        TripReorderable(id: TripStayPlan.dragId(stop), name: stop.displayName, slot: slot,
+                        current: $dropSlot, dragged: $draggedId) { ids in
             drop(ids, onDay: day, before: slot.before)
         }
+    }
+
+    /// Starts a drag of `id`: a line left over from a drag that ended
+    /// without a drop goes, and the id is kept for the drop.
+    private func dragProvider(_ id: String) -> NSItemProvider {
+        dropSlot = nil
+        draggedId = id
+        return NSItemProvider(object: id as NSString)
     }
 
     /// Swiping a card to the left deletes it, as in every list on iOS
@@ -2614,19 +2627,24 @@ struct TripReorderable: ViewModifier {
     let name: String
     let slot: TripDropSlot
     @Binding var current: TripDropSlot?
+    @Binding var dragged: String?
     let perform: ([String]) -> Bool
 
     func body(content: Content) -> some View {
         content
             .onDrag {
-                NSItemProvider(object: id as NSString)
+                // A line left over from a drag that ended without a drop goes.
+                current = nil
+                dragged = id
+                return NSItemProvider(object: id as NSString)
             } preview: {
                 Text(name)
                     .font(.subheadline.weight(.semibold))
                     .padding(8)
                     .background(.regularMaterial, in: .rect(cornerRadius: 8))
             }
-            .onDrop(of: [.plainText], delegate: TripStopDropDelegate(slot: slot, current: $current, perform: perform))
+            .onDrop(of: [.plainText], delegate: TripStopDropDelegate(slot: slot, current: $current,
+                                                                       dragged: $dragged, perform: perform))
     }
 }
 
@@ -2635,6 +2653,9 @@ struct TripReorderable: ViewModifier {
 struct TripStopDropDelegate: DropDelegate {
     let slot: TripDropSlot
     @Binding var current: TripDropSlot?
+    /// The id the drag started with in this view; nil for a drag from
+    /// elsewhere, which is read from its item provider.
+    @Binding var dragged: String?
     let perform: ([String]) -> Bool
 
     func validateDrop(info: DropInfo) -> Bool {
@@ -2655,11 +2676,14 @@ struct TripStopDropDelegate: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        let providers = info.itemProviders(for: [.plainText])
-        guard let provider = providers.first else {
-            current = nil
-            return false
+        // The line goes at the drop, before anything else can wait.
+        current = nil
+        if let id = dragged {
+            dragged = nil
+            return perform([id])
         }
+        let providers = info.itemProviders(for: [.plainText])
+        guard let provider = providers.first else { return false }
         _ = provider.loadObject(ofClass: NSString.self) { object, _ in
             let id = (object as? NSString).map { String($0) }
             Task { @MainActor in
