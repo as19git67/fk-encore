@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { getAuthData } from "~encore/auth";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 
 import db from "../db/database";
 import {
@@ -15,7 +15,6 @@ import {
   financeDepotTransactionDocument,
   financeFxRate,
   financeQuoteSymbol,
-  users,
 } from "../db/schema";
 import { getPortfolioTax } from "./portfolio-tax";
 import { getPortfolio } from "./portfolio";
@@ -35,19 +34,39 @@ async function ensureUser(id: number): Promise<void> {
   );
 }
 
+// Users of their own, so depots other test files leave behind for user 1
+// never reach the caller's portfolio — and this file only cleans up its own.
+const ME = 7520;
+const OTHER = 7521;
+
 beforeEach(async () => {
-  await db.delete(documentTaxValue);
-  await db.delete(financeDepotTransactionDocument);
-  await db.delete(financeDepotTransaction);
-  await db.delete(financeAccountHolding);
-  await db.delete(financeQuoteSymbol);
-  await db.delete(financeFxRate);
-  await db.delete(financeAccountAccess);
-  await db.delete(financeAccount);
-  await db.delete(financeBankcontact);
-  await db.delete(documents);
-  await db.delete(users);
-  setAuth("1", ["finance.view", "documents.view"]);
+  await ensureUser(ME);
+  await ensureUser(OTHER);
+  const access = await db
+    .select({ account_id: financeAccountAccess.account_id })
+    .from(financeAccountAccess)
+    .where(inArray(financeAccountAccess.user_id, [ME, OTHER]));
+  const accountIds = access.map((a) => a.account_id);
+  if (accountIds.length) {
+    const contacts = await db
+      .select({ id: financeAccount.bankcontact_id })
+      .from(financeAccount)
+      .where(inArray(financeAccount.id, accountIds));
+    await db.delete(financeDepotTransaction).where(inArray(financeDepotTransaction.account_id, accountIds));
+    await db.delete(financeAccountHolding).where(inArray(financeAccountHolding.account_id, accountIds));
+    await db.delete(financeAccountAccess).where(inArray(financeAccountAccess.account_id, accountIds));
+    await db.delete(financeAccount).where(inArray(financeAccount.id, accountIds));
+    const contactIds = contacts.map((c) => c.id).filter((x): x is number => x !== null);
+    if (contactIds.length) await db.delete(financeBankcontact).where(inArray(financeBankcontact.id, contactIds));
+  }
+  const docs = await db.select({ id: documents.id }).from(documents).where(inArray(documents.user_id, [ME, OTHER]));
+  if (docs.length) {
+    await db.delete(documentTaxValue).where(inArray(documentTaxValue.document_id, docs.map((d) => d.id)));
+    await db.delete(documents).where(inArray(documents.id, docs.map((d) => d.id)));
+  }
+  await db.delete(financeQuoteSymbol).where(inArray(financeQuoteSymbol.position_key, [STOCK, FUND, US_STOCK]));
+  await db.delete(financeFxRate).where(eq(financeFxRate.source, "test"));
+  setAuth(String(ME), ["finance.view", "documents.view"]);
 });
 
 async function depot(label: string, owner: number, currency = "EUR"): Promise<number> {
@@ -78,7 +97,7 @@ async function kind(key: string, type: string): Promise<void> {
 }
 
 let docN = 0;
-async function addDocument(text: string, userId = 1): Promise<number> {
+async function addDocument(text: string, userId = ME): Promise<number> {
   docN += 1;
   const name = `doc-${docN}-${Math.random().toString(36).slice(2)}`;
   const [row] = await db
@@ -100,8 +119,8 @@ async function addDocument(text: string, userId = 1): Promise<number> {
 
 describe("GET /finance/portfolio/tax", () => {
   it("splits the year into the pots, splits the taxes and stands beside the bank's certificate", async () => {
-    const a = await depot("Depot A", 1);
-    const b = await depot("Depot B", 1);
+    const a = await depot("Depot A", ME);
+    const b = await depot("Depot B", ME);
     await kind(STOCK, "equity");
     await kind(FUND, "etf");
 
@@ -168,15 +187,15 @@ describe("GET /finance/portfolio/tax", () => {
   });
 
   it("covers only the caller's own depots, and no certificates without documents.view", async () => {
-    const mine = await depot("Mein Depot", 1);
-    const theirs = await depot("Fremdes Depot", 2);
+    const mine = await depot("Mein Depot", ME);
+    const theirs = await depot("Fremdes Depot", OTHER);
     await kind(STOCK, "equity");
     await addTx(mine, { isin: STOCK, kind: "buy", executed_at: "2024-01-10", amount: "1", price: "100" });
     await addTx(mine, { isin: STOCK, kind: "sell", executed_at: "2024-02-10", amount: "1", gross_amount: "150" });
     await addTx(theirs, { isin: STOCK, kind: "buy", executed_at: "2024-01-10", amount: "1", price: "100" });
     await addTx(theirs, { isin: STOCK, kind: "sell", executed_at: "2024-02-10", amount: "1", gross_amount: "900" });
 
-    setAuth("1", ["finance.view"]);
+    setAuth(String(ME), ["finance.view"]);
     const resp = await getPortfolioTax({ year: 2024, accounts: `${mine},${theirs}` });
     expect(resp.account_ids).toEqual([mine]);
     expect(resp.pots.stock.gains).toBe("50.00");
@@ -184,7 +203,7 @@ describe("GET /finance/portfolio/tax", () => {
   });
 
   it("converts a depot in dollars at the rate of each day", async () => {
-    const usd = await depot("US-Depot", 1, "USD");
+    const usd = await depot("US-Depot", ME, "USD");
     await kind(US_STOCK, "equity");
     await db.insert(financeFxRate).values([
       { currency: "USD", day: "2024-01-10", per_eur: "1.25", source: "test" },
@@ -206,7 +225,7 @@ describe("GET /finance/portfolio/tax", () => {
 
 describe("GET /finance/portfolio in euros", () => {
   it("converts holdings and transactions of a foreign depot and says so", async () => {
-    const usd = await depot("US-Depot", 1, "USD");
+    const usd = await depot("US-Depot", ME, "USD");
     await db.insert(financeFxRate).values([
       { currency: "USD", day: "2024-01-10", per_eur: "1.25", source: "test" },
       { currency: "USD", day: "2024-06-14", per_eur: "1.00", source: "test" },
