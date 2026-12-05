@@ -135,7 +135,28 @@ final class TripStayPlanTests: XCTestCase {
         let d = day(0, [block("day", [stop(42)])])
         let id = TripStayPlan.dragId(TripStayPlan.stops(of: d)[0])
         XCTAssertEqual(TripStayPlan.rowId(fromDragId: id), 42)
+        XCTAssertEqual(TripStayPlan.osmRef(fromStopDragId: id), "node:42")
         XCTAssertNil(TripStayPlan.rowId(fromDragId: "node:42"))
+        // An id from before the place was part of it still names its row.
+        XCTAssertEqual(TripStayPlan.rowId(fromDragId: "trip-stop:7"), 7)
+        XCTAssertNil(TripStayPlan.osmRef(fromStopDragId: "trip-stop:7"))
+    }
+
+    func testAMoveWithinItsBlockCountsWithoutItself() throws {
+        let d = day(0, [block("day", [stop(1), stop(2), stop(3)])])
+        let first = TripStayPlan.stops(of: d)[0]
+        // The line above the second card is where the first already is.
+        XCTAssertTrue(TripStayPlan.movePosition(of: first, in: d, to: ("day", 1)).unchanged)
+        XCTAssertTrue(TripStayPlan.movePosition(of: first, in: d, to: ("day", 0)).unchanged)
+        // Above the third: between the second and the third.
+        let down = TripStayPlan.movePosition(of: first, in: d, to: ("day", 2))
+        XCTAssertEqual(down.position, 1)
+        XCTAssertFalse(down.unchanged)
+        let last = TripStayPlan.stops(of: d)[2]
+        XCTAssertTrue(TripStayPlan.movePosition(of: last, in: d, to: ("day", nil)).unchanged)
+        XCTAssertEqual(TripStayPlan.movePosition(of: last, in: d, to: ("day", 0)).position, 0)
+        // Another block keeps the line's place.
+        XCTAssertEqual(TripStayPlan.movePosition(of: first, in: d, to: ("other", 1)).position, 1)
     }
 
     func testTheHeaderSaysPlannedOfAvailable() {

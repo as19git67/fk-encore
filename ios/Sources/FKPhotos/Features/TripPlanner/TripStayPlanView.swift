@@ -1858,14 +1858,21 @@ struct TripStayPlanView: View {
             Task { _ = await viewModel.place(osmRef: osmRef, inBlock: target.blockId, onDay: day.dayIndex) }
             return true
         }
+        // A drop that does nothing must say so: a card that falls back
+        // to its place without a word looks like a gesture that worked.
         guard let leg = viewModel.leg,
-              let rowId = items.first.flatMap(TripStayPlan.rowId(fromDragId:)),
-              let stop = TripStayPlan.stop(rowId: rowId, in: leg),
+              let id = items.first,
+              let stop = TripStayPlan.stop(dragId: id, in: leg),
               let target = TripStayPlan.dropTarget(day: day, before: before)
-        else { return false }
+        else {
+            viewModel.errorMessage = "Der Spot ließ sich nicht verschieben. Bitte die Reise neu laden und noch einmal ziehen."
+            return false
+        }
+        let place = TripStayPlan.movePosition(of: stop, in: day, to: target)
+        if place.unchanged { return true }
         Task {
             await viewModel.move(stop, toDayIndex: day.dayIndex, toBlockId: target.blockId,
-                                 position: target.position)
+                                 position: place.position)
         }
         return true
     }
@@ -2477,7 +2484,10 @@ enum TripStayPlan {
         return parts.joined(separator: " · ")
     }
 
-    static func dragId(_ stop: TripStop) -> String { "trip-stop:\(stop.rowId)" }
+    /// A planned card's drag id: its row and its place
+    /// ("trip-stop:42:node:123"). The row finds it; the place finds it
+    /// still after a write gave the day's rows new ids.
+    static func dragId(_ stop: TripStop) -> String { "trip-stop:\(stop.rowId):\(stop.osmRef)" }
 
     /// An outing dragged onto another day: its day and, for a window,
     /// its id ("trip-excursion:2:ab12cd34"; empty for a whole-day trip).
@@ -2496,7 +2506,28 @@ enum TripStayPlan {
 
     static func rowId(fromDragId id: String) -> Int? {
         guard id.hasPrefix("trip-stop:") else { return nil }
-        return Int(id.dropFirst("trip-stop:".count))
+        let rest = id.dropFirst("trip-stop:".count)
+        return Int(rest.prefix { $0 != ":" })
+    }
+
+    /// The place in a planned card's drag id, if it carries one.
+    static func osmRef(fromStopDragId id: String) -> String? {
+        guard id.hasPrefix("trip-stop:") else { return nil }
+        let rest = id.dropFirst("trip-stop:".count)
+        guard let colon = rest.firstIndex(of: ":") else { return nil }
+        let ref = rest[rest.index(after: colon)...]
+        return ref.isEmpty ? nil : String(ref)
+    }
+
+    /// The stop a drag id names in the stay as it is now: by its row,
+    /// else by its place — a write in between (a move, a tick, the
+    /// other traveller) gives every row of a day a new id, and the card
+    /// being dragged may still carry the old one.
+    static func stop(dragId id: String, in leg: TripLeg) -> TripStop? {
+        if let rowId = rowId(fromDragId: id), let stop = stop(rowId: rowId, in: leg) { return stop }
+        guard let ref = osmRef(fromStopDragId: id) else { return nil }
+        let matches = leg.days.flatMap { day in day.blocks.flatMap { $0.stops.filter { $0.osmRef == ref } } }
+        return matches.count == 1 ? matches[0] : nil
     }
 
     static func stop(rowId: Int, in leg: TripLeg) -> TripStop? {
@@ -2519,6 +2550,19 @@ enum TripStayPlan {
             defer { offset += block.stops.count }
             return TripStaySection(block: block, offset: offset, excursion: day.excursion(ofBlock: block.id))
         }
+    }
+
+    /// Where the server puts a stop moved within its own block: it takes
+    /// the stop out first, so a line further down is one place less.
+    /// `unchanged` when the line is right above or below the card itself.
+    static func movePosition(of stop: TripStop, in day: TripDay,
+                             to target: (blockId: String, position: Int?)) -> (position: Int?, unchanged: Bool) {
+        guard let block = day.blocks.first(where: { $0.id == target.blockId }),
+              let index = block.stops.firstIndex(where: { $0.rowId == stop.rowId })
+        else { return (target.position, false) }
+        guard var position = target.position else { return (nil, index == block.stops.count - 1) }
+        if position > index { position -= 1 }
+        return (position, position == index)
     }
 
     static func dropTarget(day: TripDay, before: Int?) -> (blockId: String, position: Int?)? {
@@ -2683,14 +2727,33 @@ struct TripStopDropDelegate: DropDelegate {
             return perform([id])
         }
         let providers = info.itemProviders(for: [.plainText])
-        guard let provider = providers.first else { return false }
+        guard let provider = providers.first else { return perform([]) }
+        // Once, whichever comes first: the provider's answer, or none
+        // after two seconds — then the drop says it did nothing.
+        let answered = TripDropAnswer()
         _ = provider.loadObject(ofClass: NSString.self) { object, _ in
             let id = (object as? NSString).map { String($0) }
             Task { @MainActor in
-                current = nil
-                if let id { _ = perform([id]) }
+                guard answered.take() else { return }
+                _ = perform(id.map { [$0] } ?? [])
             }
         }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard answered.take() else { return }
+            _ = perform([])
+        }
+        return true
+    }
+}
+
+/// Whether a drop has been answered yet; the first to ask gets it.
+@MainActor
+final class TripDropAnswer {
+    private var done = false
+    func take() -> Bool {
+        if done { return false }
+        done = true
         return true
     }
 }
