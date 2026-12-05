@@ -46,6 +46,22 @@ console.log("[boot] finance/portfolio-tax.ts: all imports resolved");
 const money = (n: number) => n.toFixed(2);
 const moneyOrNull = (n: number | null) => (n === null ? null : n.toFixed(2));
 
+/** Encore's schema parser takes no Record over a named union: the keys are spelled out. */
+interface PotAmounts {
+  stock: string;
+  other: string;
+}
+
+/** Taxes withheld by kind (`TaxPartKind` plus what did not split). */
+interface TaxesOut {
+  kapitalertragsteuer: string;
+  solidaritaetszuschlag: string;
+  kirchensteuer: string;
+  quellensteuer: string;
+  sonstige: string;
+  unsplit: string;
+}
+
 interface PotOut {
   gains: string;
   losses: string;
@@ -102,17 +118,17 @@ interface TaxViewResponse {
   accounts: DepotAccount[];
   /** The depots the figures cover. */
   account_ids: number[];
-  pots: Record<TaxPot, PotOut>;
+  pots: { stock: PotOut; other: PotOut };
   income: string;
   income_count: number;
   income_unknown_count: number;
   accumulation_tax: string;
   accumulation_count: number;
-  carry_in: Record<TaxPot, string>;
-  carry_out: Record<TaxPot, string>;
+  carry_in: PotAmounts;
+  carry_out: PotAmounts;
   /** Capital income after the offset, before the saver's allowance. */
   taxable: string;
-  taxes: Record<TaxPartKind | "unsplit", string>;
+  taxes: TaxesOut;
   taxes_total: string;
   sales: TaxSaleOut[];
   /** False when a sale or a dividend lacked what the figures need. */
@@ -288,10 +304,7 @@ export const getPortfolioTax = api(
       carry_in: { stock: money(f.carry_in.stock), other: money(f.carry_in.other) },
       carry_out: { stock: money(f.carry_out.stock), other: money(f.carry_out.other) },
       taxable: money(f.taxable),
-      taxes: Object.fromEntries([...TAX_PART_KINDS, "unsplit" as const].map((k) => [k, money(f.taxes[k])])) as Record<
-        TaxPartKind | "unsplit",
-        string
-      >,
+      taxes: Object.fromEntries([...TAX_PART_KINDS, "unsplit" as const].map((k) => [k, money(f.taxes[k])])) as unknown as TaxesOut,
       taxes_total: money(f.taxes_total),
       sales: f.sales.map((s) => ({
         transaction_id: s.transaction_id,
