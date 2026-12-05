@@ -2736,6 +2736,45 @@ export const financeFxRate = pgTable(
   (table) => [primaryKey({ columns: [table.currency, table.day] })],
 );
 
+// Exemption orders (Freistellungsaufträge) and the saver's allowance per
+// tax year (documentation/plans/freistellungsauftraege.md, migration 0331).
+// The allowance is data: the law changes it, the code never carries it.
+export const financeSaverAllowance = pgTable("finance_saver_allowance", {
+  valid_from_tax_year: integer("valid_from_tax_year").primaryKey(),
+  single_cents: integer("single_cents").notNull(),
+  joint_cents: integer("joint_cents").notNull(),
+  created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+});
+
+export type ExemptionOrderOwner = "self" | "spouse" | "joint";
+
+// One order at one bank. History is the rows themselves: a change for a new
+// year is a new row, the old one closed at the year before.
+export const financeExemptionOrder = pgTable("finance_exemption_order", {
+  id: serial("id").primaryKey(),
+  user_id: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  bank_name: text("bank_name").notNull(),
+  bankcontact_id: integer("bankcontact_id").references(() => financeBankcontact.id, { onDelete: "set null" }),
+  owner: text("owner").$type<ExemptionOrderOwner>().notNull(),
+  amount_cents: integer("amount_cents").notNull(),
+  valid_from_tax_year: integer("valid_from_tax_year").notNull(),
+  valid_to_tax_year: integer("valid_to_tax_year"),
+  note: text("note"),
+  document_id: integer("document_id").references(() => documents.id, { onDelete: "set null" }),
+  created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+  updated_at: timestamp("updated_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+});
+
+// The accounts at the order's bank whose income the order covers.
+export const financeExemptionOrderAccount = pgTable(
+  "finance_exemption_order_account",
+  {
+    order_id: integer("order_id").notNull().references(() => financeExemptionOrder.id, { onDelete: "cascade" }),
+    account_id: integer("account_id").notNull().references(() => financeAccount.id, { onDelete: "cascade" }),
+  },
+  (table) => [primaryKey({ columns: [table.order_id, table.account_id] })],
+);
+
 // ---------- Depot Transactions ----------
 //
 // Per-position buys / sells / dividends / corporate actions. A position

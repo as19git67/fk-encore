@@ -3316,3 +3316,84 @@ export async function linkBusinessDocument(
 export async function unlinkBusinessDocument(linkId: number): Promise<{ deleted: boolean }> {
   return apiFetch(`/finance/business-documents/${linkId}`, { method: 'DELETE' })
 }
+
+// ----------------------------------------------------------------------
+// Exemption orders (Freistellungsaufträge, #1549)
+// ----------------------------------------------------------------------
+
+export type ExemptionOrderOwner = 'self' | 'spouse' | 'joint'
+
+export interface ExemptionOrder {
+  id: number
+  user_id: number
+  bank_name: string
+  bankcontact_id: number | null
+  bankcontact_name: string | null
+  owner: ExemptionOrderOwner
+  amount_cents: number
+  valid_from_tax_year: number
+  valid_to_tax_year: number | null
+  note: string | null
+  document_id: number | null
+  document_title: string | null
+  accounts: { id: number; label: string; iban: string | null }[]
+  created_at: string
+  updated_at: string
+}
+
+export interface ExemptionOrderInput {
+  bank_name: string
+  bankcontact_id?: number | null
+  owner: ExemptionOrderOwner
+  amount_cents: number
+  valid_from_tax_year: number
+  valid_to_tax_year?: number | null
+  note?: string | null
+  document_id?: number | null
+  account_ids?: number[]
+}
+
+export interface SaverAllowance {
+  valid_from_tax_year: number
+  single_cents: number
+  joint_cents: number
+}
+
+export type AllowancePoolKey = 'joint' | 'self' | 'spouse'
+
+export interface ExemptionSummary {
+  year: number
+  household: {
+    year: number
+    assessment: 'zusammen' | 'einzeln' | 'unknown'
+    joint: boolean
+    persons: { role: 'self' | 'spouse'; name: string | null }[]
+  }
+  allowance: SaverAllowance | null
+  pools: { key: AllowancePoolKey; limit_cents: number; used_cents: number; remaining_cents: number; order_ids: number[] }[]
+  limit_cents: number
+  used_cents: number
+  remaining_cents: number
+  banks: { bank_name: string; amount_cents: number; orders: ExemptionOrder[] }[]
+  warnings: { code: string; message: string; pool?: AllowancePoolKey; order_ids?: number[] }[]
+}
+
+export async function listExemptionOrders(): Promise<{ items: ExemptionOrder[] }> {
+  return apiFetch('/finance/exemption-orders')
+}
+
+export async function getExemptionSummary(year: number): Promise<ExemptionSummary> {
+  return apiFetch(`/finance/exemption-orders/summary?year=${year}`)
+}
+
+export async function createExemptionOrder(input: ExemptionOrderInput): Promise<ExemptionOrder> {
+  return apiFetch('/finance/exemption-orders', { method: 'POST', body: JSON.stringify(input) })
+}
+
+export async function updateExemptionOrder(id: number, input: Partial<ExemptionOrderInput>): Promise<ExemptionOrder> {
+  return apiFetch(`/finance/exemption-orders/${id}`, { method: 'PATCH', body: JSON.stringify(input) })
+}
+
+export async function deleteExemptionOrder(id: number): Promise<void> {
+  return apiFetch(`/finance/exemption-orders/${id}`, { method: 'DELETE' })
+}

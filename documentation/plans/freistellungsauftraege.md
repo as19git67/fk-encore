@@ -38,15 +38,24 @@ number names the statements, settlements and bookings it comes from.
 
 ## Stages
 
-1. **Orders and allowance.** Migration 0263: `finance_saver_allowance`
+1. **Orders and allowance** — done. Migration 0331: `finance_saver_allowance`
    (seeded), `finance_exemption_order`, `finance_exemption_order_account`.
    `finance/exemption-orders.ts`: CRUD under `/finance/exemption-orders`,
+   the allowance under `/finance/saver-allowances` (PUT only for
+   `finance.admin`),
    `GET /finance/exemption-orders/summary?year=` (the household's
    allowance for the year, orders by bank and owner, the sum, over- or
    under-allocation). The household rule shared with the documents module
    (`taxHouseholdFor(userId, year)` in `finance/tax-household.ts`, reading
-   `user_subject_persons` and `user_assessment_settings` through
-   `~encore/clients`). Page Finanzen › Freistellungsaufträge with
+   `user_subject_persons` and the assessment through
+   `getEffectiveAssessmentType`; joint when the settings say `zusammen`, or,
+   with no setting, while a spouse without an own return for the year is in
+   the list). The pure part — pools, sums and warnings (over the allowance,
+   a joint order without joint assessment, a spouse's order without a
+   spouse, two orders of one person at one bank) — is
+   `finance/exemption-summary.ts`. A change for a new year is made on the
+   page with "Ab {Jahr} ändern": a new order, the old one closed the year
+   before. Page Finanzen › Freistellungsaufträge with
    `PageLayout`, year in `route.query`, tiles (allowance, sum of orders,
    remaining), the table per bank and an edit dialog (`dialog-md`) with
    bank, owner, amount, validity, accounts, confirmation document. Entry in
@@ -54,7 +63,7 @@ number names the statements, settlements and bookings it comes from.
 2. **Interest from bank statements.** `finance/interest-statement-extract.ts`
    with tests on synthetic texts, `extractInterestStatement` in
    `finance/llm-client.ts` (and the `/json-prompt` fields it asks for),
-   migration 0264: `finance_interest_reading` (document_id, account_id or
+   next free migration: `finance_interest_reading` (document_id, account_id or
    iban and bank_name when no account matches, period_from, period_to,
    interest_cents, rate_bp, tax_withheld_cents, allowance_used_cents,
    year_total_cents, method regex|llm|user, status proposed|accepted|
@@ -71,7 +80,7 @@ number names the statements, settlements and bookings it comes from.
    per account), realised and expected dividends, Vorabpauschale,
    tax withheld so far — each figure with its sources (booking ids,
    settlement ids, reading ids). `interest_rate_bp` on `finance_account`
-   (migration 0265) with the field in the account dialog.
+   (own migration) with the field in the account dialog.
    `GET /finance/exemption-orders/forecast?year=` returns the figures per
    bank; the page shows them in the table next to the order, and a
    drawer per bank lists the sources with links to the documents and

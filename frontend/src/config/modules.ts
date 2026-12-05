@@ -492,6 +492,12 @@ export const modules: ModuleConfig[] = [
         meta: { permission: ['finance.view', 'documents.view'] },
       },
       {
+        path: 'freistellungsauftraege',
+        name: 'finance-exemption-orders',
+        component: () => import('../views/finance/ExemptionOrdersView.vue'),
+        meta: { permission: 'finance.view' },
+      },
+      {
         path: 'betriebe',
         name: 'finance-businesses',
         component: () => import('../views/finance/BusinessesView.vue'),
@@ -549,6 +555,7 @@ export const modules: ModuleConfig[] = [
         children: [
           { label: 'Belege nach Anlage', icon: 'pi pi-receipt', routeName: 'finance-tax', permission: ['finance.view', 'documents.view'] },
           { label: 'Betriebe', icon: 'pi pi-warehouse', routeName: 'finance-businesses', permission: 'finance.view' },
+          { label: 'Freistellungsaufträge', icon: 'pi pi-shield', routeName: 'finance-exemption-orders', permission: 'finance.view' },
         ],
       },
       { label: 'Belegabgleich', icon: 'pi pi-receipt', routeName: 'finance-receipt-enrichment', permission: 'finance.view' },
