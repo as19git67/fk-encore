@@ -453,8 +453,9 @@ export const listPhotos: ToolSpec = {
     // "In welchen Alben ist Lena?": an album without a match makes no group,
     // and silence would read as "not looked at".
     const emptyAlbums = perAlbum ? albumIds.filter((id) => !rows.some((p) => p.album === albumLabel(id, albumNames))) : [];
+    const matchedAlbums = albumIds.filter((id) => !emptyAlbums.includes(id));
     const albumNote = perAlbum
-      ? ` Albums looked at: ${albumIds.length}; with matches: ${albumIds.length - emptyAlbums.length}; without any match: ${emptyAlbums.length ? emptyAlbums.map((id) => albumLabel(id, albumNames)).join("; ") : "none"}.`
+      ? ` Albums looked at: ${albumIds.length}; with matches: ${matchedAlbums.length}; without any match: ${emptyAlbums.length ? emptyAlbums.map((id) => albumLabel(id, albumNames)).join("; ") : "none"}. albums_from_previous_result now takes the ${matchedAlbums.length} albums with matches.`
       : "";
     const columns = [...(groups ? ["group"] : []), "id", "taken", ...rankColumn, "place", "description", "keywords", "quality"];
     const tableRows = shownRows.map((p) => [
@@ -497,6 +498,8 @@ export const listPhotos: ToolSpec = {
       hint,
       loosen: advice?.loosen,
       ref: { type: "photo", ids: resultIds, ...(truncated ? { truncated: true } : {}), ...(picks ? { picked: true } : {}) },
+      // "Only the albums Lena is in": the next call goes on with those.
+      ...(perAlbum ? { alsoRef: { type: "album" as const, ids: matchedAlbums } } : {}),
       block: {
         kind: "photos",
         tool: "list_photos",
@@ -783,13 +786,16 @@ export const listRecaps: ToolSpec = {
 export const listAlbums: ToolSpec = {
   name: "list_albums",
   kind: "read",
-  summary: "Photo albums with event name, photo period, count and whether they are shared; optionally only those with an event, in a year, or shared. For who an album is shared with use list_album_shares.",
+  summary: "Photo albums with event name, photo period, count and whether they are shared; optionally only those with an event, in a year or period, from a list of names, or shared. For who an album is shared with use list_album_shares.",
   permissions: ["module.photos"],
   source: "hand",
   parameters: {
     type: "object",
     properties: {
       year: { type: "integer", description: "only albums whose photos fall in this year" },
+      date_from: { type: "string", description: "only albums with photos on or after, YYYY-MM-DD" },
+      date_to: { type: "string", description: "only albums with photos on or before, YYYY-MM-DD" },
+      names: { type: "array", items: { type: "string" }, description: "a given list of album names; each matches its album by name, case ignored, else by a part of the name" },
       has_event: { type: "boolean", description: "only albums with an event name (trips, parties)" },
       shared: { type: "boolean", description: "true: only albums shared with other users or by a public link; false: only unshared ones" },
       q: { type: "string", description: "text in name or event" },
@@ -802,9 +808,22 @@ export const listAlbums: ToolSpec = {
     const shared = bool(args.shared);
     const limit = int(args.limit, { min: 1, max: 100 }) ?? 30;
     const q = str(args.q)?.toLocaleLowerCase("de");
+    const dateFrom = isoDate(args.date_from);
+    const dateTo = isoDate(args.date_to);
+    const names = Array.isArray(args.names) ? args.names.map((n) => str(n)).filter((n): n is string => !!n) : [];
     const me = Number(ctx.user.userID);
     const res = await (photo.listAlbums()) as unknown as { albums: Album[] };
+    const named = names.length ? albumsByNames(res.albums, names) : undefined;
     const rows = res.albums.filter((a) => {
+      if (named && !named.ids.has(a.id)) return false;
+      if (dateFrom || dateTo) {
+        // The album's photo period overlaps the asked one.
+        const from = a.oldest_photo_at?.slice(0, 10);
+        const to = a.newest_photo_at?.slice(0, 10) ?? from;
+        if (!from || !to) return false;
+        if (dateFrom && to < dateFrom) return false;
+        if (dateTo && from > dateTo) return false;
+      }
       if (hasEvent && !a.event_name) return false;
       if (shared !== undefined && Boolean(a.is_shared) !== shared) return false;
       if (q && !`${a.name} ${a.event_name ?? ""}`.toLocaleLowerCase("de").includes(q)) return false;
@@ -823,7 +842,7 @@ export const listAlbums: ToolSpec = {
           a.id, a.name, a.event_name, a.oldest_photo_at?.slice(0, 10), a.newest_photo_at?.slice(0, 10), a.photo_count,
           a.is_shared ? "yes" : "no", a.user_id === me ? "me" : "another user",
         ]),
-        { total: rows.length, cap: limit },
+        { total: rows.length, cap: limit, note: named?.missing.length ? `No album found for: ${named.missing.map((n) => JSON.stringify(n)).join(", ")}.` : undefined },
       ),
       digest: digestOf("list_albums", rows.length, rows.map((a) => a.id)),
       rowCount: rows.length,
@@ -841,6 +860,24 @@ export const listAlbums: ToolSpec = {
     };
   },
 };
+
+/**
+ * The albums of a given list of names: an album named exactly so (case
+ * ignored) wins; a name without one takes every album whose name holds it.
+ * Names that match nothing are said, never guessed.
+ */
+export function albumsByNames(albums: Array<{ id: number; name: string }>, names: string[]): { ids: Set<number>; missing: string[] } {
+  const ids = new Set<number>();
+  const missing: string[] = [];
+  const key = (s: string) => s.trim().toLocaleLowerCase("de");
+  for (const name of names) {
+    const exact = albums.filter((a) => key(a.name) === key(name));
+    const hits = exact.length ? exact : albums.filter((a) => key(a.name).includes(key(name)));
+    if (!hits.length) missing.push(name);
+    for (const a of hits) ids.add(a.id);
+  }
+  return { ids, missing };
+}
 
 export const listAlbumShares: ToolSpec = {
   name: "list_album_shares",

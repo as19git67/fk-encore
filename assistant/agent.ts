@@ -181,7 +181,7 @@ const PLAN_TOKENS = 320;
  */
 const PLAN_THINKING = process.env.ASSISTANT_PLAN_THINKING === "1";
 const PLAN_STEPS_MIN = 1;
-const PLAN_STEPS_MAX = 4;
+const PLAN_STEPS_MAX = 6;
 
 export interface PlanStep {
   tool: string;
@@ -299,6 +299,7 @@ Rules:
 - Dates in tool arguments are ISO (YYYY-MM-DD); use the periods resolved below.
 - The tools below are those of the areas this question seems to need. When it needs another area, call ${SWITCH_AREA_NAME}(area) first: that adds the area's rules and tools for this turn. Combine tools from different areas when the question needs it.
 - "Je Tag", "pro Monat", "je Person", "jedes Album" is group_by of the list tool: one call goes through them and picks in each. Never say you cannot go through them one by one.
+- No single tool for it? Combine them: a list from one tool, then calls on its ids. Never say it cannot be done untried.
 - The rows a tool returned are shown to the user beside your answer, so summarise rather than repeat every row; name what fits the question and what does not.
 - If the rows you found do not answer the question — a search for flights that returned only coffee bills, a listing with nothing that matches — say so and end your answer with the line ${NO_ROWS_MARKER} on its own; the app then leaves the rows out. Use it only when none of the rows is what was asked for.
 - When ${WRITE_PLAN_NAME} is among the tools, the question needs several steps: the first call writes the plan, every later round follows it step by step, and the plan's own status after each result says what comes next.
@@ -435,6 +436,30 @@ const CLAIMS_CHANGE_RE = /(?<!\p{L})(?:angepasst|korrigiert|geändert|aktualisie
 
 export function claimsChange(text: string | null): boolean {
   return !!text && CLAIMS_CHANGE_RE.test(text);
+}
+
+/**
+ * An answer that gives up: "das ist nicht möglich", "ich kann die Alben nicht
+ * einzeln öffnen", "technische Einschränkung". The model reached for the one
+ * call that would answer the question at once, found no such call and
+ * stopped, where a list from one tool and a call per item of it (or one
+ * call with all their ids) would have answered it.
+ */
+const GIVES_UP_RE = /(?<!\p{L})(?:(?:ist|wäre|sind)\s+(?:leider\s+)?(?:so\s+|in\s+dieser\s+form\s+|direkt\s+)?nicht\s+möglich|nicht\s+möglich\s*(?:,|\.|ist)|kann\s+(?:ich\s+)?(?:\S+\s+){0,6}?(?:leider\s+)?nicht\s+(?:\S+\s+){0,3}?(?:filtern|abfragen|öffnen|durchgehen|abarbeiten|prüfen|ermitteln|berechnen|herausfinden|feststellen|zuordnen|auswerten|vergleichen)|technische(?:n)?\s+einschränkung|keine\s+möglichkeit|kein(?:e)?\s+(?:passendes?\s+)?(?:werkzeug|funktion|schnittstelle)|nicht\s+unterstützt|(?:is|it's)\s+not\s+possible|(?:i\s+)?(?:cannot|can't|am\s+unable\s+to)\s+(?:\S+\s+){0,4}?(?:filter|query|open|go\s+through|check|determine|compute))(?!\p{L})/iu;
+
+export function givesUp(text: string | null): boolean {
+  return !!text && GIVES_UP_RE.test(text);
+}
+
+/**
+ * Sent back once when the answer says the question cannot be done. Gemma
+ * tends to look for the one call that answers everything; when there is
+ * none, it stops. The way through is several calls with intermediate
+ * results: a list, then a call per item or with all their ids, then the
+ * answer from what came back.
+ */
+export function giveUpNudge(roundsLeft: number): string {
+  return `You said this cannot be done. Before you tell the user so, build the answer from the tools you have, in several steps with intermediate results: first find the items with one tool (a list, with their ids); then call a tool for each of them, or once with all their ids or with from_previous_result — several tool calls may go into one reply —; narrow or group what came back; then answer from those results. A filter one tool lacks is often the list of another tool. If a tool of another area would help, call ${SWITCH_AREA_NAME} or ${DESCRIBE_TOOLS_NAME}. ${roundsLeft} rounds are left. Only if no combination of the offered tools can reach the answer, say so and name exactly which piece is missing.`;
 }
 
 /** A bare go-ahead: "Ja.", "ok", "ja, bitte", "mach das", "yes". */
@@ -890,6 +915,9 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   let afterEmptyReply = false;
   /** One push from "bitte bestätigen" in words to the card; never twice. */
   let consentNudged = false;
+  let giveUpNudged = false;
+  /** A tool refused this turn: "das kann ich nicht öffnen" is then the right answer. */
+  let refused = false;
   /** The question the previous answer asked, when this message is a bare yes to it; one push, never twice. */
   const openAsk = isBareYes(input.question) ? openQuestion(input.history) : null;
   let yesNudged = false;
@@ -1094,10 +1122,17 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     // "Ja." to the previous answer's question, and the model answers in
     // words again instead of taking the step it asked about.
     const answersYes = !reply.tool_calls.length && !calledTools && !yesNudged && openAsk !== null;
-    if (!last && (nudge === null || afterEmptyReply) && !emptyReply && (fakeCall || answersYes || dataQuestion || ungrounded || asksConsent || claimsRevision || planOpen)) {
+    // "Das geht nicht" with rounds to spare: sent back once to try it in
+    // several steps. A missing permission and a card that waits for
+    // "Ausführen" are right answers, not a giving up.
+    const gaveUp = !reply.tool_calls.length && !giveUpNudged && maxRounds - round >= 2 && givesUp(reply.content)
+      && !blocks.some(isWaitingCard) && !refused
+      && !(missingAreas && saysPermissionMissing(reply.content));
+    if (!last && (nudge === null || afterEmptyReply) && !emptyReply && (fakeCall || answersYes || dataQuestion || ungrounded || asksConsent || claimsRevision || planOpen || gaveUp)) {
       // Not kept in the transcript: the draft was never the answer.
       const text = fakeCall ? FAKE_CALL_NUDGE : answersYes ? yesNudge(input.question, openAsk) : ungrounded ? GROUNDING_NUDGE : asksConsent ? CONSENT_NUDGE
-        : claimsRevision ? REVISION_NUDGE : planOpen ? planNudge(plan!) : DATA_QUESTION_NUDGE;
+        : claimsRevision ? REVISION_NUDGE : planOpen ? planNudge(plan!) : gaveUp ? giveUpNudge(maxRounds - round) : DATA_QUESTION_NUDGE;
+      if (text.startsWith("You said this cannot be done")) giveUpNudged = true;
       if (answersYes && !fakeCall) yesNudged = true;
       if (text === CONSENT_NUDGE) consentNudged = true;
       if (text === REVISION_NUDGE) revisionNudged = true;
@@ -1307,12 +1342,13 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         const outcome = await tool.run(args, ctx);
         digests.set(call.id, outcome.digest);
         toolResults[call.id] = { digest: outcome.digest, ref: outcome.ref };
-        if (outcome.ref) {
-          refs.set(outcome.ref.type, outcome.ref.ids);
-          if (outcome.ref.truncated) truncated.add(outcome.ref.type);
-          else truncated.delete(outcome.ref.type);
-          if (outcome.ref.picked) picked.set(outcome.ref.type, outcome.ref.ids.length);
-          else picked.delete(outcome.ref.type);
+        for (const ref of [outcome.alsoRef, outcome.ref]) {
+          if (!ref) continue;
+          refs.set(ref.type, ref.ids);
+          if (ref.truncated) truncated.add(ref.type);
+          else truncated.delete(ref.type);
+          if (ref.picked) picked.set(ref.type, ref.ids.length);
+          else picked.delete(ref.type);
         }
         // Every row carries how it reads, so a client without a renderer per
         // kind (the iOS app) shows the same list as the web app.
@@ -1343,6 +1379,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         const message = err instanceof Error ? err.message : String(err);
         // A refusal is not an empty result: the model passes it on as such.
         const denied = (err as { code?: unknown } | null)?.code === "permission_denied";
+        if (denied) refused = true;
         result(denied
           ? `error: ${name} failed: no access (permission_denied): ${message}`
           : `error: ${name} failed: ${message}. Fix what it names and call again, or use another tool; do not repeat the same call.`);

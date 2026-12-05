@@ -992,6 +992,60 @@ export const BENCH_CASES: BenchCase[] = [
     },
   },
   {
+    id: "multi-step-bookings-against-documents",
+    title: "Mehrere Schritte: Buchungen holen, dann je Buchung den Beleg suchen",
+    question: "Hab ich für jede Baumarkt-Buchung im September 2026 auch eine Rechnung in den Dokumenten?",
+    expect: [
+      { tool: "list_transactions", args: { from: "2026-09-01", to: "2026-09-30" } },
+      { tool: "search_documents" },
+    ],
+    firstTools: ["list_transactions", "search_documents"],
+    answerMatches: "89,90|89\\.90",
+    results: {
+      list_transactions: {
+        rows: [
+          { id: 9401, date: "2026-09-04", counterparty: "Beispiel Baumarkt", amount: "-45.00" },
+          { id: 9402, date: "2026-09-12", counterparty: "Beispiel Baumarkt", amount: "-89.90" },
+          { id: 9403, date: "2026-09-25", counterparty: "Beispiel Baumarkt", amount: "-12.50" },
+        ],
+        total: 3,
+      },
+      search_documents: {
+        rows: [
+          { id: 501, title: "Rechnung Beispiel Baumarkt", date: "2026-09-04", amount: "45,00 €" },
+          { id: 502, title: "Kassenbon Beispiel Baumarkt", date: "2026-09-25", amount: "12,50 €" },
+        ],
+        total: 2,
+      },
+    },
+  },
+  {
+    id: "albums-with-person-best-per-album",
+    title: "Kette: Alben eines Zeitraums, nur mit Person, je Album die besten, neues Album",
+    question: "Nimm die Alben aus 2025, behalte nur die, in denen Lena auf mindestens einem Bild ist, such aus jedem davon die 10 besten, nicht ähnlichen Fotos und leg damit das neue Album \"Best of 2025\" an.",
+    expect: [
+      { tool: "list_persons" },
+      { tool: "list_albums", args: { date_from: "2025-01-01", date_to: "2025-12-31" }, anyOf: [{ year: 2025 }] },
+      { tool: "list_photos", args: { person_ids: { $contains: "42" }, group_by: "album" } },
+      { tool: "list_photos", args: { group_by: "album", per_group: 10, distinct: true, rank_by: "quality", person_ids: { $absent: true } } },
+      { tool: "create_album", args: { name: { $contains: "Best of" }, from_previous_result: true } },
+    ],
+    firstTools: ["list_persons", "list_albums"],
+    results: {
+      list_persons: { rows: [{ id: 41, name: "Max", faces: 318 }, { id: 42, name: "Lena", faces: 402 }], total: 2 },
+      list_albums: { rows: [{ id: 51, name: "Sommerurlaub", from: "2025-07-01", to: "2025-07-20" }, { id: 52, name: "Gartenfest", from: "2025-06-21", to: "2025-06-21" }, { id: 53, name: "Herbstwanderung", from: "2025-10-03", to: "2025-10-03" }], total: 3 },
+      list_photos: {
+        rows: [
+          { group: 'album 51 "Sommerurlaub"', id: 1301, taken: "2025-07-12", quality: "91%" },
+          { group: 'album 53 "Herbstwanderung"', id: 1340, taken: "2025-10-03", quality: "88%" },
+        ],
+        total: 2,
+        note: 'photo count: 2, the first rows of each album (2 groups), hidden photos left out. from_previous_result takes these 2 picked photos. Albums looked at: 3; with matches: 2; without any match: album 52 "Gartenfest". albums_from_previous_result now takes the 2 albums with matches.',
+      },
+      create_album: { proposal: "Album „Best of 2025“ mit 2 Fotos anlegen", status: "proposed" },
+    },
+  },
+  {
     id: "person-in-one-album",
     title: "Eine Person in einem Album, über die Album-ID",
     question: "Ist Max im Album Gartenfest drauf?",

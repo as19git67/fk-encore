@@ -108,6 +108,12 @@ export interface ToolOutcome {
   /** The set a follow-up may refer to with `from_previous_result`. */
   ref?: ResultRef;
   /**
+   * A second set of another type the same call found, for the next call of
+   * this turn: a photo list grouped by album also names the albums that had
+   * a match, so "only those albums" goes on with albums_from_previous_result.
+   */
+  alsoRef?: ResultRef;
+  /**
    * What to do with this result, after `text`: on no rows, which filter to
    * loosen and what that brings (`tools/hints.ts`). A result without one
    * and without rows gets the loop's general hint.
