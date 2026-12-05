@@ -30,6 +30,7 @@ import {
   type PositionDepotSecurity,
   type PortfolioTransaction,
   type PositionNewsResponse,
+  type PositionSale,
 } from '../../api/finance'
 import {
   depotKindLabel,
@@ -253,6 +254,14 @@ const hint = computed(() => {
 
 function signClass(val: string | null): string {
   return `gain-${gainSign(val)}`
+}
+
+/** When the shares a sale consumed were bought (FIFO), with the count when it spans several buys. */
+function lotDates(s: PositionSale): string {
+  const lots = s.lots ?? []
+  if (lots.length === 0) return '—'
+  if (lots.length === 1) return formatIsoDate(lots[0]!.acquired_at)
+  return lots.map((l) => `${formatIsoDate(l.acquired_at)} (${formatQuantity(l.quantity)})`).join(', ')
 }
 
 // ── Chart ────────────────────────────────────────────────────────────
@@ -479,7 +488,7 @@ function transactionCash(tx: PortfolioTransaction): string {
             <span class="pp-kpi-value">{{ formatCurrency(position.cost_basis, currency) }}</span>
             <span class="pp-kpi-sub">
               <template v-if="position.cost_basis_per_unit !== null">{{ formatCurrency(position.cost_basis_per_unit, currency) }} je Stück</template>
-              <template v-if="position.cost_basis_source === 'tx-wac'"> · ∅ aus Käufen</template>
+              <template v-if="position.cost_basis_source === 'tx-fifo'"> · aus offenen Käufen (FIFO)</template>
               <template v-if="position.open && position.cost_basis === null">
                 <i class="pi pi-exclamation-triangle pp-warn" aria-hidden="true" /> unbekannt
               </template>
@@ -638,7 +647,7 @@ function transactionCash(tx: PortfolioTransaction): string {
                 <td class="pp-col-num">{{ formatCurrency(a.value, currency) }}</td>
                 <td class="pp-col-num">
                   {{ formatCurrency(a.cost_basis, currency) }}
-                  <span v-if="a.cost_basis_source === 'tx-wac'" class="pp-cost-source" title="Aus Käufen berechnet (gewichteter Durchschnitt)">∅</span>
+                  <span v-if="a.cost_basis_source === 'tx-fifo'" class="pp-cost-source" title="Aus den noch offenen Käufen berechnet (FIFO)">FIFO</span>
                 </td>
                 <td class="pp-date">{{ formatIsoDate(a.as_of) }}</td>
               </tr>
@@ -768,7 +777,7 @@ function transactionCash(tx: PortfolioTransaction): string {
       <section v-if="data.sales.length > 0" class="pp-section" aria-labelledby="pp-sales-heading">
         <h2 id="pp-sales-heading">Verkäufe</h2>
         <p class="pp-muted">
-          Jeder Verkauf gegen den gewichteten Durchschnittskurs der Käufe samt Kaufgebühren im selben Depot zu diesem Zeitpunkt; Erlös netto nach Gebühren und Steuern.
+          Jeder Verkauf gegen die ältesten noch offenen Käufe samt Kaufgebühren im selben Depot (FIFO); ein Depotübertrag nimmt seine Käufe mit. Erlös netto nach Gebühren und Steuern.
         </p>
         <ScrollX>
           <table class="pp-table">
@@ -776,6 +785,7 @@ function transactionCash(tx: PortfolioTransaction): string {
               <tr>
                 <th>Datum</th>
                 <th>Depot</th>
+                <th>Gekauft</th>
                 <th class="pp-col-num">Stück</th>
                 <th class="pp-col-num">Einstand je Stück</th>
                 <th class="pp-col-num">Einstand</th>
@@ -787,6 +797,7 @@ function transactionCash(tx: PortfolioTransaction): string {
               <tr v-for="s in data.sales" :key="s.transaction_id">
                 <td class="pp-date">{{ formatIsoDate(s.executed_at) }}</td>
                 <td>{{ accountLabelById.get(s.account_id) ?? `#${s.account_id}` }}</td>
+                <td class="pp-date">{{ lotDates(s) }}</td>
                 <td class="pp-col-num">{{ formatQuantity(s.quantity) }}</td>
                 <td class="pp-col-num">{{ formatCurrency(s.cost_per_unit, currency) }}</td>
                 <td class="pp-col-num">{{ formatCurrency(s.cost, currency) }}</td>

@@ -11,6 +11,7 @@ import {
   MOCK_PORTFOLIO_TRANSACTIONS,
   mockPortfolioAnalysis,
   mockPortfolioPerformance,
+  mockPortfolioTax,
 } from './finance-mock-data'
 import type { PerformancePeriod } from '../api/finance'
 import { routeFromParameters } from './storyRoute'
@@ -39,6 +40,7 @@ const portfolioHandlers = [
     ),
   ),
   http.get('/api/finance/portfolio/analysis', () => HttpResponse.json(mockPortfolioAnalysis())),
+  http.get('/api/finance/portfolio/tax', () => HttpResponse.json(mockPortfolioTax())),
   http.put('/api/finance/portfolio/settings', async ({ request }) => HttpResponse.json(await request.json())),
   http.get('/api/finance/portfolio/transactions', ({ request }) => {
     const url = new URL(request.url)

@@ -8,10 +8,10 @@
  *
  *   - market value, cost basis and unrealized G/L from the latest snapshot
  *     per depot (same valuation as holdings.ts: bank Einstandskurs first,
- *     weighted average cost from buys as the fallback),
- *   - realized G/L from sells, walked per depot and position with the WAC
- *     method of holdings.ts (lots live in one depot, so a transfer between
- *     depots is not a sale and must not mix the two cost bases),
+ *     the open FIFO lots as the fallback),
+ *   - realized G/L from sells, FIFO per depot and position (finance/fifo.ts;
+ *     lots live in one depot, a transfer between depots is not a sale and
+ *     takes its lots along),
  *   - income from `kind='dividend'` rows, fees and taxes from every row,
  *     each as a total and per calendar year.
  *
@@ -54,11 +54,11 @@ import { notBeforeWatch, setWatchFrom, watchFromByAccount } from "./depot-watch-
 import { dedupeSnapshotRows, securityIdentity, type SecurityIdentity } from "./security-identity";
 import { closesAfter, latestQuotes, quoteDay, quoteFitsCurrency, type StoredQuote } from "./quote-store";
 import {
-  buyCost,
   computeCostBasis,
   computeRealizedForPosition,
+  fifoCostIndex,
   type CostBasisSource,
-  type WacIndex,
+  type CostIndex,
 } from "./holdings";
 import {
   documentIdsByDepotTransaction,
@@ -97,6 +97,8 @@ import { cleanSecurityName, isPersonName, paperTypeOf, type PaperType } from "./
 import { readSettlement, rereadAgainstBooking, rejectedAsOtherPaper, type LlmStatus } from "./depot-settlement-reader";
 import type { CheckName, FieldSource, MergeField } from "./depot-settlement-merge";
 import { detectSavingsPlans, type SavingsPlan } from "./portfolio-analysis-calc";
+import { BASE_CURRENCY, type MissingRate } from "./fx";
+import { euroInputs } from "./portfolio-fx";
 
 console.log("[boot] finance/portfolio.ts: all imports resolved");
 
@@ -274,7 +276,7 @@ export interface PortfolioPosition {
   cost_basis: string | null;
   /** Per-unit cost basis = cost_basis / amount (scale 6). */
   cost_basis_per_unit: string | null;
-  /** "bank" when every depot reported an Einstandskurs, else "tx-wac", else null. */
+  /** "bank" when every depot reported an Einstandskurs, else "tx-fifo", else null. */
   cost_basis_source: CostBasisSource;
   unrealized_gain: string | null;
   unrealized_gain_pct: string | null;
@@ -356,9 +358,10 @@ interface PortfolioResponse {
   accounts: DepotAccount[];
   /** Closed depots left out of this view because `closed` was not set. */
   closed_hidden: number;
+  /** Always EUR: amounts in other currencies are converted (finance/portfolio-fx.ts). */
   currency: string;
-  /** True when the depots in scope use more than one currency; sums are then nominal. */
-  mixed_currency: boolean;
+  /** Whether any amount was in another currency, and which had no rate for its day. */
+  fx: { converted: boolean; missing: MissingRate[] };
   summary: PortfolioSummary;
   positions: PortfolioPosition[];
   years: PortfolioYear[];
@@ -395,6 +398,8 @@ export interface HoldingRow {
   value: string | null;
   currency: string | null;
   acquisition_price: string | null;
+  /** Converted from another currency: the open lots, priced at each acquisition day, value it first. */
+  fx_converted?: boolean;
 }
 
 /** Mutable accumulator per position while the rows are folded in. */
@@ -555,34 +560,6 @@ export async function latestHoldings(accountIds: number[], identity?: SecurityId
   return out;
 }
 
-/**
- * WAC per account from its buys — the same index holdings.ts builds, but
- * from rows already in memory so the transactions are read once.
- */
-function wacIndexFromRows(txs: DepotTxRow[]): WacIndex {
-  const byIsin = new Map<string, { weightedCost: number; totalQty: number }>();
-  const byWkn = new Map<string, { weightedCost: number; totalQty: number }>();
-  for (const tx of txs) {
-    if (tx.kind !== "buy") continue;
-    const bought = buyCost(tx);
-    if (!bought) continue;
-    const { qty, cost } = bought;
-    if (tx.isin) {
-      const agg = byIsin.get(tx.isin) ?? { weightedCost: 0, totalQty: 0 };
-      agg.weightedCost += cost;
-      agg.totalQty += qty;
-      byIsin.set(tx.isin, agg);
-    }
-    if (tx.wkn) {
-      const agg = byWkn.get(tx.wkn) ?? { weightedCost: 0, totalQty: 0 };
-      agg.weightedCost += cost;
-      agg.totalQty += qty;
-      byWkn.set(tx.wkn, agg);
-    }
-  }
-  return { byIsin, byWkn };
-}
-
 function dateOnly(raw: string): string {
   return raw.length > 10 ? raw.slice(0, 10) : raw;
 }
@@ -665,15 +642,8 @@ export function buildPortfolio(
     return p;
   };
 
-  // Transactions per account, for the WAC index and the realized walk.
-  const txsByAccount = new Map<number, DepotTxRow[]>();
-  for (const tx of txs) {
-    const list = txsByAccount.get(tx.account_id) ?? [];
-    list.push(tx);
-    txsByAccount.set(tx.account_id, list);
-  }
-  const wacByAccount = new Map<number, WacIndex>();
-  for (const [id, list] of txsByAccount) wacByAccount.set(id, wacIndexFromRows(list));
+  // Open FIFO lots per account: the cost basis where the bank reports none.
+  const lotsByAccount = fifoCostIndex(txs);
 
   // 1. Holdings → open positions with value and cost basis.
   let asOf: string | null = null;
@@ -704,8 +674,8 @@ export function buildPortfolio(
       p.priceAsOf = day;
     }
 
-    const wac = wacByAccount.get(h.account_id) ?? { byIsin: new Map(), byWkn: new Map() };
-    const valuation = computeCostBasis(h, wac);
+    const lots: CostIndex = lotsByAccount.get(h.account_id) ?? { byIsin: new Map(), byWkn: new Map() };
+    const valuation = computeCostBasis(h, lots, { preferLots: h.fx_converted === true });
     if (valuation.costBasisTotal !== null) {
       p.costBasis += Number(valuation.costBasisTotal);
       p.costSources.add(valuation.source);
@@ -817,30 +787,29 @@ export function buildPortfolio(
     }
   }
 
-  // Realized G/L: per account and position, so a lot never crosses depots.
-  for (const [, list] of txsByAccount) {
-    const byKey = new Map<string, DepotTxRow[]>();
-    for (const tx of list) {
-      const key = positionKey(tx);
-      if (!key) continue;
-      const bucket = byKey.get(key) ?? [];
-      bucket.push(tx);
-      byKey.set(key, bucket);
+  // Realized G/L: FIFO per position; lots stay in their depot, and a
+  // transfer between two depots in scope takes its lots along.
+  const byKey = new Map<string, DepotTxRow[]>();
+  for (const tx of txs) {
+    const key = positionKey(tx);
+    if (!key) continue;
+    const bucket = byKey.get(key) ?? [];
+    bucket.push(tx);
+    byKey.set(key, bucket);
+  }
+  for (const [key, bucket] of byKey) {
+    const r = computeRealizedForPosition(bucket);
+    const p = acc(key);
+    if (!r.complete) p.realizedComplete = false;
+    if (r.hasData) {
+      p.realized += r.realized;
+      p.realizedHasData = true;
     }
-    for (const [key, bucket] of byKey) {
-      const r = computeRealizedForPosition(bucket);
-      const p = acc(key);
-      if (!r.complete) p.realizedComplete = false;
-      if (r.hasData) {
-        p.realized += r.realized;
-        p.realizedHasData = true;
-      }
-      for (const [year, yr] of r.byYear) {
-        const yb = yearBucket(year);
-        yb.realized += yr.realized;
-        yb.sellCount += yr.sellCount;
-        if (!r.complete) yb.realizedComplete = false;
-      }
+    for (const [year, yr] of r.byYear) {
+      const yb = yearBucket(year);
+      yb.realized += yr.realized;
+      yb.sellCount += yr.sellCount;
+      if (!r.complete) yb.realizedComplete = false;
     }
   }
 
@@ -891,7 +860,7 @@ export function buildPortfolio(
       ? null
       : p.costSources.size === 1 && p.costSources.has("bank")
         ? "bank"
-        : "tx-wac";
+        : "tx-fifo";
 
     out.push({
       key: p.key,
@@ -1048,12 +1017,6 @@ export function quotedKeys(holdings: HoldingRow[]): string[] {
   return [...keys];
 }
 
-export function scopeCurrency(accounts: DepotAccount[]): { currency: string; mixed: boolean } {
-  const codes = new Set(accounts.map((a) => a.currency_code));
-  if (codes.size === 0) return { currency: "EUR", mixed: false };
-  return { currency: accounts[0].currency_code, mixed: codes.size > 1 };
-}
-
 export const getPortfolio = api(
   {
     expose: true,
@@ -1079,21 +1042,26 @@ export const getPortfolio = api(
         : allDepots.filter((d) => d.closed && !depots.includes(d)).length;
 
     const identity = await securityIdentity();
-    const [holdings, txs, people] = await Promise.all([
+    const [rawHoldings, rawTxs, people] = await Promise.all([
       latestHoldings(ids, identity),
       loadTransactions(ids, identity),
       householdNames(),
     ]);
-    const { currency, mixed } = scopeCurrency(depots);
-    const quotes = await latestQuotes(quotedKeys(holdings));
+    // Everything in euros: cost at the day it was paid, value at its day.
+    const { holdings, txs, quotes, converted, missing } = await euroInputs(
+      depots,
+      rawHoldings,
+      rawTxs,
+      await latestQuotes(quotedKeys(rawHoldings)),
+    );
     const built = buildPortfolio(holdings, txs, people, quotes);
     const labelById = new Map(allDepots.map((d) => [d.id, d.label]));
 
     return {
       accounts: allDepots,
       closed_hidden: closedHidden,
-      currency,
-      mixed_currency: mixed,
+      currency: BASE_CURRENCY,
+      fx: { converted, missing },
       ...built,
       positions: sortPositionsByDepot(built.positions, labelById),
     };
@@ -1366,6 +1334,8 @@ export interface PositionSale {
   cost: string | null;
   cost_per_unit: string | null;
   gain: string | null;
+  /** The lots the sale consumed, oldest first (FIFO). */
+  lots: Array<{ acquired_at: string; quantity: string; cost: string | null }>;
 }
 
 export interface PositionYear {
@@ -1455,8 +1425,9 @@ async function findPosition(
   holdings: HoldingRow[],
   txs: DepotTxRow[],
   people: string[],
+  quotes: ReadonlyMap<string, StoredQuote>,
 ): Promise<{ built: ReturnType<typeof buildPortfolio>; position: PortfolioPosition | undefined }> {
-  let built = buildPortfolio(holdings, txs, people, await latestQuotes(quotedKeys(holdings)));
+  let built = buildPortfolio(holdings, txs, people, quotes);
   let position = built.positions.find((p) => p.key === key);
   if (!position) {
     const seen = dedupeSnapshotRows(
@@ -1486,7 +1457,7 @@ async function findPosition(
     }
     const gone: HoldingRow[] = [...lastByAccount.values()].map(({ source: _source, ...r }) => ({ ...r, amount: "0", value: null }));
     if (gone.length > 0) {
-      built = buildPortfolio([...holdings, ...gone], txs, people, await latestQuotes(quotedKeys(holdings)));
+      built = buildPortfolio([...holdings, ...gone], txs, people, quotes);
       position = built.positions.find((p) => p.key === key);
     }
   }
@@ -1523,13 +1494,14 @@ export const getPortfolioPosition = api(
     // The position's figures come from the same fold as the overview, so
     // both pages agree to the cent.
     const identity = await securityIdentity();
-    const [holdings, txs, people] = await Promise.all([
+    const [rawHoldings, rawTxs, people] = await Promise.all([
       latestHoldings(ids, identity),
       loadTransactions(ids, identity),
       householdNames(),
     ]);
+    const { holdings, txs, quotes } = await euroInputs(depots, rawHoldings, rawTxs, await latestQuotes(quotedKeys(rawHoldings)));
     key = normalizeKey(identity, key);
-    const { built, position } = await findPosition(ids, key, identity, holdings, txs, people);
+    const { built, position } = await findPosition(ids, key, identity, holdings, txs, people, quotes);
     if (!position) throw APIError.notFound(`position ${key} not found`);
 
     const labelById = new Map(depots.map((d) => [d.id, d.label]));
@@ -1541,12 +1513,15 @@ export const getPortfolioPosition = api(
       txsByAccount.set(tx.account_id, list);
     }
 
+    const lotsByAccount = fifoCostIndex([...txsByAccount.values()].flat());
+
     // Per-depot share from the latest snapshot of each depot.
     const shares: PositionAccountShare[] = [];
     for (const h of holdings) {
       if (!matchesKey(h, key)) continue;
-      const wac = wacIndexFromRows(txsByAccount.get(h.account_id) ?? []);
-      const valuation = computeCostBasis(h, wac);
+      const valuation = computeCostBasis(h, lotsByAccount.get(h.account_id) ?? { byIsin: new Map(), byWkn: new Map() }, {
+        preferLots: h.fx_converted === true,
+      });
       shares.push({
         account_id: h.account_id,
         account_label: labelById.get(h.account_id) ?? "",
@@ -1614,22 +1589,26 @@ export const getPortfolioPosition = api(
       }));
     history.push(...(await quoteHistory(position, history[history.length - 1]?.as_of ?? null)));
 
-    // Sales, replayed per depot exactly as the realized figure is.
+    // Sales, replayed FIFO exactly as the realized figure is.
     const sales: PositionSale[] = [];
-    for (const [accountId, list] of txsByAccount) {
-      computeRealizedForPosition(list, (sale) => {
-        sales.push({
-          transaction_id: sale.transactionId,
-          account_id: accountId,
-          executed_at: dateOnly(sale.executedAt),
-          quantity: sale.quantity.toFixed(8),
-          proceeds: sale.proceeds.toFixed(2),
-          cost: sale.cost?.toFixed(2) ?? null,
-          cost_per_unit: sale.costPerUnit?.toFixed(6) ?? null,
-          gain: sale.gain?.toFixed(2) ?? null,
-        });
+    computeRealizedForPosition([...txsByAccount.values()].flat(), (sale) => {
+      if (sale.proceeds === null) return;
+      sales.push({
+        transaction_id: sale.transactionId,
+        account_id: sale.accountId,
+        executed_at: dateOnly(sale.executedAt),
+        quantity: sale.quantity.toFixed(8),
+        proceeds: sale.proceeds.toFixed(2),
+        cost: sale.cost?.toFixed(2) ?? null,
+        cost_per_unit: sale.costPerUnit?.toFixed(6) ?? null,
+        gain: sale.gain?.toFixed(2) ?? null,
+        lots: sale.lots.map((l) => ({
+          acquired_at: l.acquiredAt,
+          quantity: l.quantity.toFixed(8),
+          cost: l.cost?.toFixed(2) ?? null,
+        })),
       });
-    }
+    });
     sales.sort((a, b) => b.executed_at.localeCompare(a.executed_at) || b.transaction_id - a.transaction_id);
 
     // Per-year figures of this position alone.
@@ -1733,7 +1712,7 @@ export const getPortfolioPosition = api(
     const securityDepots = await positionDepotSecurities(auth, position, labelById);
 
     return {
-      currency: scopeCurrency(depots).currency,
+      currency: BASE_CURRENCY,
       position,
       accounts: shares,
       history,
@@ -1816,7 +1795,7 @@ export const removePositionFromDepot = api(
     ]);
     // The same position the page shows: by any key it is linked with, and
     // also when only older snapshots still list it.
-    const { position } = await findPosition([accountId], normalizeKey(identity, key), identity, holdings, txs, people);
+    const { position } = await findPosition([accountId], normalizeKey(identity, key), identity, holdings, txs, people, new Map());
     if (!position) throw APIError.notFound(`position ${key} not found in this depot`);
     if (!position.isin && !position.wkn) {
       throw APIError.failedPrecondition("the position has neither ISIN nor WKN");

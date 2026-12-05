@@ -862,6 +862,38 @@ const SINGLE_TAX_LABELS = [
   String.raw`Stempelsteuer`,
 ];
 
+/** The kinds of tax a settlement withholds, as the tax view splits them (#1701). */
+export type TaxPartKind = "kapitalertragsteuer" | "solidaritaetszuschlag" | "kirchensteuer" | "quellensteuer" | "sonstige";
+
+const TAX_PART_LABELS: Record<TaxPartKind, string[]> = {
+  kapitalertragsteuer: [String.raw`Kapitalertrag(?:s)?steuer(?!satz)`, String.raw`KESt`, String.raw`KapSt`],
+  solidaritaetszuschlag: [String.raw`Solidarit(?:ä|a|ae)tszuschlag`, String.raw`Soli(?:daritätszuschlag)?\b`, String.raw`SolZ\b`],
+  kirchensteuer: [String.raw`Kirchensteuer(?!satz)`, String.raw`KiSt`],
+  quellensteuer: [String.raw`(?<!angerechnete\s(?:\S+\s)?)Quellensteuer`, String.raw`QuSt`],
+  sonstige: [String.raw`Finanztransaktionssteuer`, String.raw`Stempelsteuer`],
+};
+
+/**
+ * The single taxes a settlement lists, by kind (positive amounts). Only
+ * what the rules read line by line; the caller keeps the split only when it
+ * adds up to the transaction's tax. Null when no single tax is printed.
+ */
+export function taxPartsOf(raw: string | null | undefined): Partial<Record<TaxPartKind, number>> | null {
+  if (!raw || raw.trim().length === 0) return null;
+  const whole = rejoinColumnAmounts(normalize(raw));
+  const text = dropTaxRates(dropTaxBases(settlementBlock(whole) ?? whole));
+  const out: Partial<Record<TaxPartKind, number>> = {};
+  let any = false;
+  for (const kind of Object.keys(TAX_PART_LABELS) as TaxPartKind[]) {
+    const n = sumAfter(text, TAX_PART_LABELS[kind], []);
+    if (n !== null) {
+      out[kind] = n;
+      any = true;
+    }
+  }
+  return any ? out : null;
+}
+
 /** How far a tax computed from its rate and base may be from the printed one, per tax. */
 const RATE_ROUNDING = 0.02;
 

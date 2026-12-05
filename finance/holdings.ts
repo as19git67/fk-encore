@@ -10,6 +10,7 @@ import {
   financeAccountHolding,
   financeDepotTransaction,
 } from "../db/schema";
+import { lotCost, openLotTotals, walkFifo, type FifoSale, type FifoTx } from "./fifo";
 
 console.log("[boot] finance/holdings.ts: all imports resolved");
 
@@ -17,13 +18,12 @@ console.log("[boot] finance/holdings.ts: all imports resolved");
  * Source of the cost-basis figure on a HoldingView:
  *   - "bank": acquisition_price as reported by the bank (FinTS HISAL),
  *     multiplied by the current holding amount.
- *   - "tx-wac": weighted average cost from this account's buy
- *     transactions on the same position (sum(amount*price) / sum(amount),
- *     buys with known amount and price only).
+ *   - "tx-fifo": the open FIFO lots of this account's transactions on
+ *     the same position (finance/fifo.ts): their cost per unit.
  *   - null: no usable input — neither acquisition_price nor matching
  *     buy txs with quantitative data.
  */
-export type CostBasisSource = "bank" | "tx-wac" | null;
+export type CostBasisSource = "bank" | "tx-fifo" | null;
 
 interface HoldingView {
   id: number;
@@ -146,7 +146,7 @@ export const listHoldings = api(
       )
       .orderBy(desc(sql`CAST(${financeAccountHolding.value} AS NUMERIC)`));
 
-    const wacByPosition = await buildBuyWacIndex(id);
+    const wacByPosition = await buildFifoCostIndex(id);
     const realizedByPosition = await buildRealizedGainIndex(id);
 
     return {
@@ -190,23 +190,21 @@ export const listHoldings = api(
 // Cost-basis derivation
 // ----------------------------------------------------------------------
 //
-// Strategy per position (#439 — Track AC follow-up):
+// Strategy per position (#439, FIFO since #1701):
 //   1. If the bank reports `acquisition_price` (FinTS HISAL Einstandskurs),
 //      use it × current `amount`. This matches what the user sees in their
 //      bank's UI.
-//   2. Otherwise, derive a weighted average cost from the account's
-//      `kind='buy'` depot transactions where both `amount` and `price`
-//      are known. Sells under WAC accounting don't change the per-unit
-//      basis, so multiplying by current `amount` is correct.
+//   2. Otherwise, the open FIFO lots of the account's depot transactions
+//      on the position (finance/fifo.ts): their cost per unit × `amount`.
 //   3. If neither input is available (e.g. the bank doesn't ship an
-//      Einstandskurs and all buys are giro-derived with null unit data),
-//      return null. The UI shows "—" rather than guessing.
+//      Einstandskurs and a lot still held has no price), return null. The
+//      UI shows "—" rather than guessing.
 
-/** Aggregated buy data per position, keyed by isin or wkn. */
-interface BuyAggregate {
-  /** Sum of (amount × price) across qualifying buy txs. */
+/** Open lots per position, keyed by isin or wkn. */
+interface LotAggregate {
+  /** Cost of the open lots. */
   weightedCost: number;
-  /** Sum of amount across qualifying buy txs. */
+  /** Shares in the open lots. */
   totalQty: number;
 }
 
@@ -215,69 +213,77 @@ interface BuyAggregate {
  * rule used by depot-derivation: holdings on some banks (e.g. MLP) carry
  * only a WKN, while transactions may identify by either or both.
  */
-export interface WacIndex {
-  byIsin: Map<string, BuyAggregate>;
-  byWkn: Map<string, BuyAggregate>;
+export interface CostIndex {
+  byIsin: Map<string, LotAggregate>;
+  byWkn: Map<string, LotAggregate>;
+}
+
+/** What a buy cost — see `lotCost` in finance/fifo.ts. */
+export const buyCost = lotCost;
+
+function txPositionKey(tx: { isin: string | null; wkn: string | null; name: string | null }): string | null {
+  return tx.isin || tx.wkn || tx.name || null;
 }
 
 /**
- * What a buy cost: the amount paid with its fees — the tax office counts
- * Anschaffungsnebenkosten as cost — else quantity × price. Null without a
- * quantity or either figure.
+ * The open FIFO lots per account and position, from transactions already in
+ * memory. The walk runs per position across all accounts given, so a
+ * transfer between them keeps its lots.
  */
-export function buyCost(tx: {
-  amount: string | null;
-  price: string | null;
-  net_amount: string | null;
-}): { qty: number; cost: number } | null {
-  const qty = tx.amount === null ? NaN : Number(tx.amount);
-  if (!Number.isFinite(qty) || qty <= 0) return null;
-  const paid = tx.net_amount === null ? NaN : Math.abs(Number(tx.net_amount));
-  if (Number.isFinite(paid) && paid > 0) return { qty, cost: paid };
-  const price = tx.price === null ? NaN : Number(tx.price);
-  if (!Number.isFinite(price) || price <= 0) return null;
-  return { qty, cost: qty * price };
+export function fifoCostIndex(
+  txs: Array<FifoTx & { isin: string | null; wkn: string | null; name: string | null }>,
+): Map<number, CostIndex> {
+  const byKey = new Map<string, typeof txs>();
+  for (const tx of txs) {
+    const key = txPositionKey(tx);
+    if (!key) continue;
+    const list = byKey.get(key) ?? [];
+    list.push(tx);
+    byKey.set(key, list);
+  }
+  const out = new Map<number, CostIndex>();
+  for (const list of byKey.values()) {
+    const { depots } = walkFifo(list);
+    for (const [accountId, depot] of depots) {
+      const { quantity, cost } = openLotTotals(depot);
+      if (cost === null || quantity <= 0) continue;
+      const index = out.get(accountId) ?? { byIsin: new Map(), byWkn: new Map() };
+      out.set(accountId, index);
+      const agg = { weightedCost: cost, totalQty: quantity };
+      for (const tx of list) {
+        if (tx.account_id !== accountId) continue;
+        if (tx.isin && !index.byIsin.has(tx.isin)) index.byIsin.set(tx.isin, agg);
+        if (tx.wkn && !index.byWkn.has(tx.wkn)) index.byWkn.set(tx.wkn, agg);
+      }
+    }
+  }
+  return out;
 }
 
-export async function buildBuyWacIndex(accountId: number): Promise<WacIndex> {
-  const byIsin = new Map<string, BuyAggregate>();
-  const byWkn = new Map<string, BuyAggregate>();
-
-  const buys = await db
+async function loadAccountTxs(accountId: number) {
+  return db
     .select({
+      id: financeDepotTransaction.id,
+      account_id: financeDepotTransaction.account_id,
       isin: financeDepotTransaction.isin,
       wkn: financeDepotTransaction.wkn,
+      name: financeDepotTransaction.name,
+      kind: financeDepotTransaction.kind,
+      executed_at: financeDepotTransaction.executed_at,
       amount: financeDepotTransaction.amount,
       price: financeDepotTransaction.price,
+      gross_amount: financeDepotTransaction.gross_amount,
+      fees: financeDepotTransaction.fees,
+      tax: financeDepotTransaction.tax,
       net_amount: financeDepotTransaction.net_amount,
     })
     .from(financeDepotTransaction)
-    .where(
-      and(
-        eq(financeDepotTransaction.account_id, accountId),
-        eq(financeDepotTransaction.kind, "buy"),
-      ),
-    );
+    .where(eq(financeDepotTransaction.account_id, accountId));
+}
 
-  for (const tx of buys) {
-    const bought = buyCost(tx);
-    if (!bought) continue;
-    const { qty, cost } = bought;
-    if (tx.isin) {
-      const agg = byIsin.get(tx.isin) ?? { weightedCost: 0, totalQty: 0 };
-      agg.weightedCost += cost;
-      agg.totalQty += qty;
-      byIsin.set(tx.isin, agg);
-    }
-    if (tx.wkn) {
-      const agg = byWkn.get(tx.wkn) ?? { weightedCost: 0, totalQty: 0 };
-      agg.weightedCost += cost;
-      agg.totalQty += qty;
-      byWkn.set(tx.wkn, agg);
-    }
-  }
-
-  return { byIsin, byWkn };
+export async function buildFifoCostIndex(accountId: number): Promise<CostIndex> {
+  const index = fifoCostIndex(await loadAccountTxs(accountId));
+  return index.get(accountId) ?? { byIsin: new Map(), byWkn: new Map() };
 }
 
 interface ValuationResult {
@@ -296,7 +302,8 @@ export function computeCostBasis(
     value: string | null;
     acquisition_price: string | null;
   },
-  wacIndex: WacIndex,
+  costIndex: CostIndex,
+  options: { preferLots?: boolean } = {},
 ): ValuationResult {
   const empty: ValuationResult = {
     costBasisPerUnit: null,
@@ -309,25 +316,30 @@ export function computeCostBasis(
   const qty = holding.amount === null ? null : Number(holding.amount);
   if (qty === null || !Number.isFinite(qty)) return empty;
 
-  // Prefer the bank-reported Einstandskurs when available.
+  const fromLots = (): number | null => {
+    const agg =
+      (holding.isin ? costIndex.byIsin.get(holding.isin) : null) ??
+      (holding.wkn ? costIndex.byWkn.get(holding.wkn) : null);
+    return agg && agg.totalQty > 0 ? agg.weightedCost / agg.totalQty : null;
+  };
+  const fromBank = (): number | null => {
+    if (holding.acquisition_price === null) return null;
+    const p = Number(holding.acquisition_price);
+    return Number.isFinite(p) && p > 0 ? p : null;
+  };
+
+  // The bank's Einstandskurs first; the lots first when asked (a depot in a
+  // foreign currency: the lots carry the rate of each acquisition day).
   let perUnit: number | null = null;
   let source: CostBasisSource = null;
-  if (holding.acquisition_price !== null) {
-    const p = Number(holding.acquisition_price);
-    if (Number.isFinite(p) && p > 0) {
-      perUnit = p;
-      source = "bank";
-    }
-  }
-
-  // Fallback: WAC from buy transactions on this account+position.
-  if (perUnit === null) {
-    const agg =
-      (holding.isin ? wacIndex.byIsin.get(holding.isin) : null) ??
-      (holding.wkn ? wacIndex.byWkn.get(holding.wkn) : null);
-    if (agg && agg.totalQty > 0) {
-      perUnit = agg.weightedCost / agg.totalQty;
-      source = "tx-wac";
+  const order: Array<[() => number | null, CostBasisSource]> = options.preferLots
+    ? [[fromLots, "tx-fifo"], [fromBank, "bank"]]
+    : [[fromBank, "bank"], [fromLots, "tx-fifo"]];
+  for (const [read, label] of order) {
+    perUnit = read();
+    if (perUnit !== null) {
+      source = label;
+      break;
     }
   }
 
@@ -357,23 +369,13 @@ export function computeCostBasis(
 }
 
 // ----------------------------------------------------------------------
-// Realized gain derivation (chronological WAC walk)
+// Realized gain derivation (FIFO, finance/fifo.ts)
 // ----------------------------------------------------------------------
 //
-// For each position we replay every depot transaction in order:
-//   - buy/in:  fold quantity and cost into the running WAC
-//   - sell:    realized += proceeds − soldQty × currentWac
-//   - out:     reduce inventory at WAC (no realized G/V — transfer)
-//   - other:   ignored (dividend/split/corp_action have separate
-//              tax treatment; not part of position G/V)
-//
-// "proceeds" prefers `net_amount` (after fees/tax — closer to what the
-// user actually received). Falls back to amount × price. A buy's cost
-// likewise prefers what was paid with fees, then amount × price.
-//
-// `complete` is false when any buy/sell on the position lacked the
-// quantitative data needed (typical for giro-derived rows with only
-// net_amount). The number we return is still useful, just partial.
+// "proceeds" prefers `net_amount` (after fees/tax — what the user actually
+// received), else amount × price. `complete` is false when any row on the
+// position lacked the data the walk needs (typical for giro-derived rows
+// with only net_amount). The number we return is still useful, just partial.
 
 export interface RealizedAggregate {
   realized: number;
@@ -381,9 +383,8 @@ export interface RealizedAggregate {
   /** True if any sell contributed to `realized`. */
   hasData: boolean;
   /**
-   * Per-tax-year breakdown (calendar year, Germany). Sells with no
-   * usable proceeds are skipped (and flip `complete` to false instead
-   * of contributing to a bucket).
+   * Per-tax-year breakdown (calendar year, Germany). A sale with unknown
+   * gain counts in `sellCount` and flips `complete` to false.
    */
   byYear: Map<number, { realized: number; sellCount: number }>;
 }
@@ -394,44 +395,14 @@ export interface RealizedIndex {
   byName: Map<string, RealizedAggregate>;
 }
 
-interface DepotTx {
-  id: number;
-  isin: string | null;
-  wkn: string | null;
-  name: string | null;
-  kind: string;
-  executed_at: string;
-  amount: string | null;
-  price: string | null;
-  net_amount: string | null;
-}
-
 export async function buildRealizedGainIndex(
   accountId: number,
 ): Promise<RealizedIndex> {
-  const txs = await db
-    .select({
-      id: financeDepotTransaction.id,
-      isin: financeDepotTransaction.isin,
-      wkn: financeDepotTransaction.wkn,
-      name: financeDepotTransaction.name,
-      kind: financeDepotTransaction.kind,
-      executed_at: financeDepotTransaction.executed_at,
-      amount: financeDepotTransaction.amount,
-      price: financeDepotTransaction.price,
-      net_amount: financeDepotTransaction.net_amount,
-    })
-    .from(financeDepotTransaction)
-    .where(eq(financeDepotTransaction.account_id, accountId));
+  const txs = await loadAccountTxs(accountId);
 
-  // Bucket transactions by stable position key. Same matching rule used
-  // throughout (isin > wkn > name) — see statement-persist.ts.
-  function positionKey(tx: { isin: string | null; wkn: string | null; name: string | null }): string | null {
-    return tx.isin || tx.wkn || tx.name || null;
-  }
-  const buckets = new Map<string, DepotTx[]>();
+  const buckets = new Map<string, typeof txs>();
   for (const tx of txs) {
-    const key = positionKey(tx);
+    const key = txPositionKey(tx);
     if (!key) continue;
     const list = buckets.get(key) ?? [];
     list.push(tx);
@@ -446,22 +417,10 @@ export async function buildRealizedGainIndex(
     const agg = computeRealizedForPosition(list);
     // Index under every identifier that appears in this bucket, so a
     // holding can be matched by whatever identifier it carries.
-    const seenIsin = new Set<string>();
-    const seenWkn = new Set<string>();
-    const seenName = new Set<string>();
     for (const tx of list) {
-      if (tx.isin && !seenIsin.has(tx.isin)) {
-        seenIsin.add(tx.isin);
-        byIsin.set(tx.isin, agg);
-      }
-      if (tx.wkn && !seenWkn.has(tx.wkn)) {
-        seenWkn.add(tx.wkn);
-        byWkn.set(tx.wkn, agg);
-      }
-      if (tx.name && !seenName.has(tx.name)) {
-        seenName.add(tx.name);
-        byName.set(tx.name, agg);
-      }
+      if (tx.isin && !byIsin.has(tx.isin)) byIsin.set(tx.isin, agg);
+      if (tx.wkn && !byWkn.has(tx.wkn)) byWkn.set(tx.wkn, agg);
+      if (tx.name && !byName.has(tx.name)) byName.set(tx.name, agg);
     }
   }
 
@@ -469,148 +428,36 @@ export async function buildRealizedGainIndex(
 }
 
 /** One evaluated sell, as reported to `computeRealizedForPosition`'s observer. */
-export interface RealizedSale {
-  transactionId: number;
-  executedAt: string;
-  /** Quantity actually matched against inventory (capped at what was held). */
-  quantity: number;
-  proceeds: number;
-  /**
-   * quantity × WAC at the time of the sale. Null when a buy still in the
-   * inventory has no quantity or price (e.g. derived from a bank booking
-   * alone): counting it as free would report the whole proceeds as gain.
-   */
-  cost: number | null;
-  gain: number | null;
-  /** WAC per unit applied to this sale. */
-  costPerUnit: number | null;
-}
+export type RealizedSale = FifoSale;
 
+/**
+ * Realized G/L of one position, FIFO per depot. The rows may span several
+ * depots: lots stay in theirs, and a transfer between them takes its lots along.
+ */
 export function computeRealizedForPosition(
-  txs: DepotTx[],
+  txs: Array<Omit<FifoTx, "account_id"> & { account_id?: number }>,
   onSale?: (sale: RealizedSale) => void,
 ): RealizedAggregate {
-  // Within a day, shares come in before they go out: a sale cannot sell
-  // what was bought later that day, so a buy and a sale of the same day
-  // (often read from different sources, in any id order) are a round trip.
-  const inbound = (kind: string) => (kind === "buy" || kind === "in" ? 0 : 1);
-  const sorted = [...txs].sort((a, b) => {
-    const dayA = a.executed_at.slice(0, 10);
-    const dayB = b.executed_at.slice(0, 10);
-    if (dayA !== dayB) return dayA < dayB ? -1 : 1;
-    return inbound(a.kind) - inbound(b.kind) || a.id - b.id;
-  });
-
-  let qty = 0;
-  let costTotal = 0; // qty × current WAC
-  // A buy without price is in the inventory: costs are unknown until the
-  // known quantity is sold out. Without quantity it never clears — there
-  // is no telling when the inventory is empty.
-  let unknownCost = false;
-  let unknownQty = false;
+  const rows: FifoTx[] = txs.map((t) => ({ ...t, account_id: t.account_id ?? 0 }));
+  const { sales, depots } = walkFifo(rows, onSale);
   let realized = 0;
-  let complete = true;
   let hasData = false;
+  const complete = [...depots.values()].every((d) => d.complete);
   const byYear = new Map<number, { realized: number; sellCount: number }>();
-
-  for (const tx of sorted) {
-    if (tx.kind === "buy" || tx.kind === "in") {
-      const a = tx.amount === null ? null : Number(tx.amount);
-      const known = a !== null && Number.isFinite(a) && a > 0;
-      // A transfer in carries no payment of its own: its price is the cost.
-      const bought = buyCost(tx.kind === "buy" ? tx : { ...tx, net_amount: null });
-      if (!known || !bought) {
-        complete = false;
-        if (known) {
-          qty += a;
-          unknownCost = true;
-        } else {
-          unknownQty = true;
-        }
-        continue;
-      }
-      qty += bought.qty;
-      costTotal += bought.cost;
-    } else if (tx.kind === "sell") {
-      const a = tx.amount === null ? null : Number(tx.amount);
-      if (a === null || !Number.isFinite(a) || a <= 0) {
-        complete = false;
-        continue;
-      }
-      // Proceeds: prefer net_amount (after fees/tax), else gross via price.
-      let proceeds: number | null = null;
-      if (tx.net_amount !== null) {
-        const n = Number(tx.net_amount);
-        if (Number.isFinite(n)) proceeds = n;
-      }
-      if (proceeds === null && tx.price !== null) {
-        const p = Number(tx.price);
-        if (Number.isFinite(p)) proceeds = a * p;
-      }
-      const wac = qty > 0 ? costTotal / qty : 0;
-      const soldQty = unknownQty ? a : Math.min(a, qty);
-      const costPortion = Math.min(soldQty, qty) * wac;
-      if (proceeds === null) {
-        complete = false;
-      } else if (unknownCost || unknownQty) {
-        complete = false;
-        onSale?.({
-          transactionId: tx.id,
-          executedAt: tx.executed_at,
-          quantity: soldQty,
-          proceeds,
-          cost: null,
-          gain: null,
-          costPerUnit: null,
-        });
-        // The year had a sale, its figure just is not known in full.
-        const year = yearOf(tx.executed_at);
-        if (year !== null) {
-          const bucket = byYear.get(year) ?? { realized: 0, sellCount: 0 };
-          bucket.sellCount += 1;
-          byYear.set(year, bucket);
-        }
-      } else {
-        const sellGain = proceeds - costPortion;
-        realized += sellGain;
-        hasData = true;
-        onSale?.({
-          transactionId: tx.id,
-          executedAt: tx.executed_at,
-          quantity: soldQty,
-          proceeds,
-          cost: costPortion,
-          gain: sellGain,
-          costPerUnit: wac,
-        });
-        const year = yearOf(tx.executed_at);
-        if (year !== null) {
-          const bucket = byYear.get(year) ?? { realized: 0, sellCount: 0 };
-          bucket.realized += sellGain;
-          bucket.sellCount += 1;
-          byYear.set(year, bucket);
-        }
-      }
-      qty = Math.max(0, qty - soldQty);
-      costTotal = qty > 0 ? costTotal - costPortion : 0;
-      if (qty === 0 && !unknownQty) unknownCost = false;
-    } else if (tx.kind === "out") {
-      const a = tx.amount === null ? null : Number(tx.amount);
-      if (a === null || !Number.isFinite(a) || a <= 0) {
-        complete = false;
-        continue;
-      }
-      const wac = qty > 0 ? costTotal / qty : 0;
-      const soldQty = Math.min(a, qty);
-      qty -= soldQty;
-      costTotal -= soldQty * wac;
+  for (const sale of sales) {
+    const year = yearOf(sale.executedAt);
+    const bucket = year === null ? null : (byYear.get(year) ?? { realized: 0, sellCount: 0 });
+    if (bucket && year !== null) {
+      bucket.sellCount += 1;
+      byYear.set(year, bucket);
     }
-    // dividend / split / corp_action: ignored for realized G/V.
+    if (sale.gain === null) continue;
+    realized += sale.gain;
+    hasData = true;
+    if (bucket) bucket.realized += sale.gain;
   }
-
   return { realized, complete, hasData, byYear };
 }
-
 function yearOf(date: string): number | null {
   if (!date || date.length < 4) return null;
   const y = Number(date.slice(0, 4));

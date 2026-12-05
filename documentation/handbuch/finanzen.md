@@ -1078,6 +1078,27 @@ und die Transaktionen.
   Geschichte; „Belege einlesen“ holt die älteren Stände dann zurück.
 - **Test:** –
 
+### FIN-POR-10 Steuersicht eines Jahres lesen
+
+- **Wo:** Abschnitt „Steuersicht“, Auswahl des Steuerjahres rechts
+- **Recht:** `finance.view`; die Gegenprobe mit der Jahressteuerbescheinigung
+  zusätzlich `documents.view`
+- **Vorbedingung:** ein Verkauf, eine Ausschüttung oder eine Steuer im Jahr
+- **Schritte:**
+  1. Jahr wählen.
+- **Ergebnis:** Topf Aktien und Topf Sonstige mit Gewinnen und Verlusten
+  (FIFO je Depot, vor Steuern), Verlustvortrag aus dem Vorjahr und ins
+  nächste Jahr, Erträge vor Steuern, Kapitalerträge nach Verrechnung,
+  einbehaltene Steuern nach Art, die Verkäufe des Jahres und — wenn eine
+  Jahressteuerbescheinigung gelesen ist — die Gegenprobe Zeile für Zeile.
+  Das Jahr steht in der Adresse (`taxYear`).
+- **Fehler und Grenzfälle:** Ein Papier ohne bekannte Art zählt unter
+  „Sonstige“ und trägt ein Fragezeichen. Steuern, deren Beleg die einzelnen
+  Steuern nicht lesbar aufführt, stehen unter „Nicht aufgeteilt“. Ein
+  Betrag in Fremdwährung ohne Wechselkurs für seinen Tag fehlt und wird
+  genannt. Geschlossene Depots zählen immer mit.
+- **Test:** –
+
 ---
 
 ## POS: Position (`/finanzen/portfolio/:key`)
@@ -1893,6 +1914,7 @@ fertig, fehlgeschlagen).
 | FIN-POR-06 | Position öffnen | view | – |
 | FIN-POR-07 | Allokation und Erträge umschalten | view | – |
 | FIN-POR-08 | Weitere Transaktionen laden | view | – |
+| FIN-POR-10 | Steuersicht eines Jahres lesen | view | – |
 | FIN-POS-01 | Aktualisieren und Link teilen | view | – |
 | FIN-POS-02 | Verlauf lesen | view | – |
 | FIN-POS-03 | Nachrichten lesen | view | – |
