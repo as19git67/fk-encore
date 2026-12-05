@@ -102,6 +102,13 @@ const PHOTO_HISTORY = earlierTurn(
   "Du hast 3 Favoriten aus 2025.",
 );
 
+const ALBUM_HISTORY = earlierTurn(
+  "Welche Alben haben ein Ereignis aus 2025?",
+  "list_albums", { year: 2025, has_event: true },
+  "[earlier result of list_albums: 3 rows, ids 51,52,53]",
+  "Drei Alben aus 2025 haben ein Ereignis: Sommerurlaub, Gartenfest und Herbstwanderung.",
+);
+
 const BOOKINGS_HISTORY = earlierTurn(
   "Zeig mir die Buchungen vom Baumarkt im September.",
   "list_transactions", { q: "Baumarkt", from: "2026-09-01", to: "2026-09-30" },
@@ -956,6 +963,50 @@ export const BENCH_CASES: BenchCase[] = [
     },
   },
 
+  {
+    id: "person-in-albums-of-previous-list",
+    title: "Alben einer früheren Liste einzeln auf eine Person prüfen",
+    question: "Geh diese Alben eins nach dem anderen durch: in welchen kommt Lena vor?",
+    history: ALBUM_HISTORY,
+    previous: { album: [51, 52, 53] },
+    expect: [
+      { tool: "list_persons" },
+      {
+        tool: "list_photos",
+        args: { person_ids: { $contains: "42" }, albums_from_previous_result: true, group_by: "album" },
+        anyOf: [{ person_ids: { $contains: "42" }, album_ids: { $all: [{ $contains: "51" }, { $contains: "52" }, { $contains: "53" }] }, group_by: "album" }],
+      },
+    ],
+    firstTools: ["list_persons"],
+    answerMatches: "Gartenfest",
+    results: {
+      list_persons: { rows: [{ id: 41, name: "Max", faces: 318 }, { id: 42, name: "Lena", faces: 402 }], total: 2 },
+      list_photos: {
+        rows: [
+          { group: 'album 51 "Sommerurlaub"', id: 1301, taken: "2025-07-12" },
+          { group: 'album 53 "Herbstwanderung"', id: 1340, taken: "2025-10-03" },
+        ],
+        total: 2,
+        note: 'photo count: 2, ordered by date taken descending, the first row of each album (2 groups), hidden photos left out. from_previous_result takes these 2 picked photos. Albums looked at: 3; with matches: 2; without any match: album 52 "Gartenfest".',
+      },
+    },
+  },
+  {
+    id: "person-in-one-album",
+    title: "Eine Person in einem Album, über die Album-ID",
+    question: "Ist Max im Album Gartenfest drauf?",
+    expect: [
+      { tool: "list_persons" },
+      { tool: "list_albums" },
+      { tool: "list_photos", args: { person_ids: { $contains: "41" }, album_ids: { $contains: "52" } } },
+    ],
+    firstTools: ["list_persons", "list_albums"],
+    results: {
+      list_persons: { rows: [{ id: 41, name: "Max", faces: 318 }, { id: 42, name: "Lena", faces: 402 }], total: 2 },
+      list_albums: { rows: [{ id: 52, name: "Gartenfest", event: "Gartenfest", photos: 64 }], total: 1 },
+      list_photos: { rows: [{ id: 1322, taken: "2025-06-21" }, { id: 1325, taken: "2025-06-21" }], total: 2, note: "photo count: 2, ordered by date taken descending, hidden photos left out." },
+    },
+  },
   {
     id: "tag-bookings",
     title: "Tag an Buchungen vorschlagen, ohne in Worten nachzufragen",
