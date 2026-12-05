@@ -5,7 +5,7 @@ vi.mock("../trip-planner/plan-store", () => ({ listPlans: vi.fn() }));
 
 import { calledEndpoints, clients, resetClients } from "./clients.test-helper";
 import { listPlans } from "../trip-planner/plan-store";
-import { __resetCalibrationForTests, budgetForWindow, calibrateEstimate, buildSystemPrompt, cleanAnswer, NO_ROWS_MARKER, wantsNoRows, DATA_QUESTION_NUDGE, EMPTY_REPLY_NUDGE, EMPTY_RESULT_HINT, FAKE_CALL_NUDGE, FINAL_ANSWER_NUDGE, fitContext, GROUNDING_NUDGE, groupGuard, groupsAsked, isBareYes, isDataQuestion, looksLikeFakeToolCall, looksLikeUserData, loosenGuard, openQuestion, NO_ANSWER, OUT_OF_ROUNDS, parsePlan, planNudge, planStatus, planText, runTurn, timeGrounding, unbound, withHint, WRITE_PLAN_NAME, writePlanDefinition } from "./agent";
+import { __resetCalibrationForTests, budgetForWindow, calibrateEstimate, buildSystemPrompt, cleanAnswer, NO_ROWS_MARKER, wantsNoRows, DATA_QUESTION_NUDGE, EMPTY_REPLY_NUDGE, EMPTY_RESULT_HINT, FAKE_CALL_NUDGE, FINAL_ANSWER_NUDGE, fitContext, givesUp, GROUNDING_NUDGE, groupGuard, groupsAsked, isBareYes, isDataQuestion, looksLikeFakeToolCall, looksLikeUserData, loosenGuard, openQuestion, NO_ANSWER, OUT_OF_ROUNDS, parsePlan, planNudge, planStatus, planText, runTurn, timeGrounding, unbound, withHint, WRITE_PLAN_NAME, writePlanDefinition } from "./agent";
 import { catalogFor, HAND_TOOLS } from "./catalog";
 import { checkArguments } from "./arguments";
 import { MalformedReplyError, type ChatRequest, type ChatReply } from "./llm-client";
@@ -248,11 +248,11 @@ describe("the loop", () => {
       { ...answer("Hallo."), usage: { n_ctx: 30000, prompt_tokens: 900, completion_tokens: 4 } },
     ]);
     const res = await runTurn({
-      user: USER, history, question: "Hallo?", tools: [], chat: fn, now: NOW, contextTokens: 7500,
+      user: USER, history, question: "Hallo?", tools: [], chat: fn, now: NOW, contextTokens: 7700,
     });
-    expect(res.context).toMatchObject({ used: 904, window: 30000, historyTurns: 2, keptTurns: 1, digested: 0, budget: 7500 - 1024 });
+    expect(res.context).toMatchObject({ used: 904, window: 30000, historyTurns: 2, keptTurns: 1, digested: 0, budget: 7700 - 1024 });
     expect(res.context.estimated).toBeGreaterThan(0);
-    expect(res.context.estimated).toBeLessThanOrEqual(7500 - 1024);
+    expect(res.context.estimated).toBeLessThanOrEqual(7700 - 1024);
   });
 
   it("budgets against the model's window, learnt from the first reply, and forgets the oldest first", async () => {
@@ -988,13 +988,13 @@ describe("the plan of a multi-step question (stage 3 of assistent-wegfindung.md)
     expect(parsePlan(reply([{ tool: "zz", goal: "one" }]), allowed)).toBeNull();
     expect(parsePlan(reply("a, b"), allowed)).toBeNull();
     expect(parsePlan(answer("plan: a then b"), allowed)).toBeNull();
-    expect(parsePlan(reply(["a", "b", "c", "d", "e"].map((tool) => ({ tool, goal: tool }))), allowed)).toHaveLength(4);
+    expect(parsePlan(reply(["a", "b", "c", "d", "e", "a", "b"].map((tool) => ({ tool, goal: tool }))), allowed)).toHaveLength(6);
     const steps = [{ tool: "a", goal: "one", done: true }, { tool: "b", goal: "", done: false }];
     expect(planText(steps)).toBe("Plan:\n[x] 1. a — one\n[ ] 2. b\nPlan: 1 of 2 steps done. Next: step 2, b. Call it now; when every step is done, answer. Skip a step only when the results above already cover it.");
     expect(planStatus(steps.map((s) => ({ ...s, done: true })))).toBe("Every planned step is done: answer now from the results above.");
     expect(planNudge(steps)).toContain("step 2, b.");
     const def = writePlanDefinition(["a", "b"]) as { function: { parameters: { properties: { steps: { minItems: number; maxItems: number } } } } };
-    expect(def.function.parameters.properties.steps).toMatchObject({ minItems: 1, maxItems: 4 });
+    expect(def.function.parameters.properties.steps).toMatchObject({ minItems: 1, maxItems: 6 });
   });
 });
 
@@ -1479,5 +1479,61 @@ describe("the loop after a grouped call", () => {
     ]);
     await runTurn({ user: USER, history: [], question: "Von jedem Tag in Beispielstadt die 10 besten Fotos", tools: [tool as never], chat: fn, now: NOW });
     expect(run).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("an answer that gives up instead of trying several steps", () => {
+  it("knows a giving up from an answer, a missing permission and an empty result", () => {
+    for (const t of [
+      "Es gibt eine technische Einschränkung: Ich kann Fotos nicht direkt nach einem Album filtern.",
+      "Ein gezieltes Abarbeiten der Alben ist in dieser Form nicht möglich.",
+      "Das ist leider nicht möglich.",
+      "Dafür gibt es kein passendes Werkzeug.",
+      "Ich kann die Alben leider nicht einzeln durchgehen.",
+      "I cannot filter photos by album.",
+    ]) expect(givesUp(t), t).toBe(true);
+    for (const t of [
+      "In zwei der drei Alben ist Lena drauf.",
+      "Für Finanzen fehlt dir die Berechtigung – wende dich an einen Administrator.",
+      "Im System sind keine Zähler angelegt.",
+      "Keine Fotos gefunden, die dazu passen.",
+      "Möglich wäre auch, nur die Favoriten zu nehmen.",
+    ]) expect(givesUp(t), t).toBe(false);
+  });
+
+  it("sends a giving up back once with the way through several steps, then lets the next answer stand", async () => {
+    clients.photo.listAlbums.mockResolvedValue({ albums: [{ id: 51, user_id: 7, name: "Sommerurlaub", event_name: null, oldest_photo_at: null, newest_photo_at: null, photo_count: 3, is_shared: false }] });
+    const { fn, requests } = scripted([
+      calls(["list_albums", {}]),
+      answer("Ich kann die Alben leider nicht einzeln durchgehen, das ist technisch nicht möglich."),
+      calls(["list_albums", { q: "Sommer" }]),
+      answer("Das geht doch nicht."),
+    ]);
+    const res = await runTurn({ user: USER, history: [], question: "Geh meine Alben einzeln durch.", tools: catalogFor(USER), chat: fn, now: NOW });
+    const nudge = requests[2]!.messages.at(-1) as { role: string; content: string };
+    expect(nudge.role).toBe("user");
+    expect(nudge.content).toContain("You said this cannot be done");
+    expect(nudge.content).toContain("several tool calls may go into one reply");
+    // Once per turn: the second giving up is the answer.
+    expect(requests).toHaveLength(4);
+    expect(res.answer).toBe("Das geht doch nicht.");
+  });
+});
+
+describe("a second result set of one call (alsoRef)", () => {
+  it("lets the next call of the turn take the albums a grouped photo list found", async () => {
+    clients.photo.listAlbums.mockResolvedValue({ albums: [{ id: 51, name: "Sommerurlaub" }, { id: 52, name: "Gartenfest" }] });
+    clients.photo.listPhotos.mockImplementation(async (req: { albumIds?: string }) => ({
+      photos: req.albumIds === "51" ? [{ id: 1, taken_at: "2025-07-12T10:00:00Z" }] : [],
+    }));
+    const { fn } = scripted([
+      calls(["list_photos", { person_ids: [42], album_ids: [51, 52], group_by: "album", per_group: 1 }]),
+      calls(["list_photos", { albums_from_previous_result: true, rank_by: "quality", direction: "desc", group_by: "album", per_group: 10 }]),
+      answer("Fertig."),
+    ]);
+    await runTurn({ user: USER, history: [], question: "Aus den Alben, in denen Lena ist, je Album die besten Fotos.", tools: catalogFor(USER), chat: fn, now: NOW });
+    const albumReads = clients.photo.listPhotos.mock.calls.map((c) => (c[0] as { albumIds?: string; personIds?: string }))
+      .filter((r) => r.personIds === undefined).map((r) => r.albumIds);
+    expect(albumReads).toEqual(["51"]);
   });
 });

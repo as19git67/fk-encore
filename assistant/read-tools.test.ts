@@ -450,6 +450,30 @@ describe("list_photos", () => {
     await expect(tool("list_photos").run({ albums_from_previous_result: true }, ctx())).rejects.toThrow("list_albums");
   });
 
+  it("hands the albums with a match on to the next call ('nur die Alben, in denen Lena ist')", async () => {
+    clients.photo.listAlbums.mockResolvedValue({ albums: [{ id: 51, name: "Sommerurlaub" }, { id: 52, name: "Gartenfest" }] });
+    clients.photo.listPhotos.mockImplementation(async (req: { albumIds?: string }) => ({
+      photos: req.albumIds === "51" ? [{ id: 1, taken_at: "2025-07-12T10:00:00Z" }] : [],
+    }));
+    const out = await tool("list_photos").run({ person_ids: [42], album_ids: [51, 52], group_by: "album", per_group: 1 }, ctx());
+    expect(out.alsoRef).toEqual({ type: "album", ids: [51] });
+    expect(out.text).toContain("albums_from_previous_result now takes the 1 albums with matches");
+  });
+
+  it("lists albums of a period and of a given list of names, and says which names it did not find", async () => {
+    clients.photo.listAlbums.mockResolvedValue({ albums: [
+      { id: 51, user_id: 711, name: "Sommerurlaub", event_name: null, oldest_photo_at: "2025-07-01", newest_photo_at: "2025-07-20", photo_count: 80, is_shared: false },
+      { id: 52, user_id: 711, name: "Gartenfest", event_name: null, oldest_photo_at: "2025-06-21", newest_photo_at: "2025-06-21", photo_count: 64, is_shared: false },
+      { id: 54, user_id: 711, name: "Gartenfest Nachlese", event_name: null, oldest_photo_at: "2024-06-21", newest_photo_at: "2024-06-22", photo_count: 9, is_shared: false },
+      { id: 53, user_id: 711, name: "Herbstwanderung", event_name: null, oldest_photo_at: "2024-10-03", newest_photo_at: "2024-10-03", photo_count: 30, is_shared: false },
+    ] });
+    const period = await tool("list_albums").run({ date_from: "2025-06-01", date_to: "2025-06-30" }, ctx());
+    expect(period.ref?.ids).toEqual([52]);
+    const named = await tool("list_albums").run({ names: ["gartenfest", "Herbst", "Winterreise"] }, ctx());
+    expect(named.ref?.ids).toEqual([52, 53]);
+    expect(named.text).toContain('No album found for: "Winterreise".');
+  });
+
   it("hands its albums to a follow-up", async () => {
     clients.photo.listAlbums.mockResolvedValue({ albums: [
       { id: 51, user_id: 711, name: "Sommerurlaub", event_name: "Urlaub", oldest_photo_at: "2025-07-01", newest_photo_at: "2025-07-20", photo_count: 80, is_shared: false },
