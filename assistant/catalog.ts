@@ -22,6 +22,7 @@ import { TOOL_ALLOWLIST, type AllowlistEntry } from "./tool-allowlist";
 import { BUSINESS_TOOLS } from "./tools/business";
 import { DEPOT_TOOLS } from "./tools/depot";
 import { DOCUMENT_TOOLS } from "./tools/documents";
+import { EXEMPTION_TOOLS } from "./tools/exemption-orders";
 import { FINANCE_TOOLS } from "./tools/finance";
 import { HOME_READ_TOOLS } from "./tools/home";
 import { METER_TOOLS } from "./tools/meters";
@@ -35,6 +36,7 @@ export const HAND_TOOLS: ToolSpec[] = [
   ...FINANCE_TOOLS,
   ...DEPOT_TOOLS,
   ...BUSINESS_TOOLS,
+  ...EXEMPTION_TOOLS,
   ...DOCUMENT_TOOLS,
   listTags,
   ...PHOTO_TOOLS,

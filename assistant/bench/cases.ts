@@ -614,6 +614,35 @@ export const BENCH_CASES: BenchCase[] = [
     },
   },
   {
+    id: "exemption-orders-proposal",
+    title: "Freistellungsaufträge verteilen",
+    question: "Wie sollte ich meine Freistellungsaufträge für dieses Jahr verteilen?",
+    expect: [{ tool: "exemption_orders" }],
+    answerMatches: "Beispielbank",
+    results: {
+      exemption_orders: {
+        year: 2026, allowance: 2000, orders: 1500, remaining: 500,
+        banks: [
+          { bank: "Beispielbank", order: 1000, expected: 1600, tax_without_change: 158.25, proposed: 1600 },
+          { bank: "Musterbank", order: 500, expected: 200, tax_without_change: 0, proposed: 400 },
+        ],
+        tax_as_is: 158.25, tax_with_proposal: 0,
+      },
+    },
+  },
+  {
+    id: "capital-income-forecast",
+    title: "Erwartete Zinsen je Bank",
+    question: "Wie viele Zinsen bekomme ich dieses Jahr noch, und reicht mein Freistellungsauftrag bei der Musterbank?",
+    expect: [{ tool: "capital_income_forecast" }],
+    results: {
+      capital_income_forecast: {
+        year: 2026, as_of: "2026-10-15",
+        banks: [{ bank: "Musterbank", interest_so_far: 420, interest_projected: 180, total: 600, order: 500, exceeded_by: 100 }],
+      },
+    },
+  },
+  {
     id: "farm-lease-contracts",
     title: "Pachtverträge der Landwirtschaft",
     question: "Wo sind die Pachtverträge der Landwirtschaft?",

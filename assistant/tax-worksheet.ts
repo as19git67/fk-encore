@@ -77,7 +77,20 @@ export interface TaxWorksheet {
   bookingCount: number;
   bookingTotal: number;
   depot: PortfolioYear | null;
+  /**
+   * The household's Freistellungsaufträge of the year (freistellungsauftraege.md,
+   * stage 5): a note under Anlage KAP, never a value — the form asks for the
+   * allowance used as the bank's annual tax certificate states it.
+   */
+  exemptionOrders?: WorksheetExemptionOrders | null;
   hints: string[];
+}
+
+export interface WorksheetExemptionOrders {
+  joint: boolean;
+  limit_cents: number;
+  used_cents: number;
+  orders: { bank_name: string; owner: string; amount_cents: number }[];
 }
 
 /** Said when the values by form field could not be loaded. */
@@ -122,6 +135,7 @@ export async function buildTaxWorksheet(input: { year: number; personId?: number
   let bookingCount = 0;
   let bookingTotal = 0;
   let depot: PortfolioYear | null = null;
+  let exemptionOrders: WorksheetExemptionOrders | null = null;
   if (mayFinance) {
     try {
       const res = (await finance.listTransactions({ taxRelevant: true, from: `${year}-01-01`, to: `${year}-12-31`, limit: BOOKING_LIMIT })) as unknown as { items: Booking[]; total: number };
@@ -155,6 +169,16 @@ export async function buildTaxWorksheet(input: { year: number; personId?: number
       // No business register, or finance down: the worksheet goes on without it.
     }
     try {
+      const summary = (await finance.getExemptionSummary({ year })) as unknown as {
+        household: { joint: boolean }; limit_cents: number; used_cents: number;
+        banks: { orders: { bank_name: string; owner: string; amount_cents: number }[] }[];
+      };
+      const orders = summary.banks.flatMap((b) => b.orders.map((o) => ({ bank_name: o.bank_name, owner: o.owner, amount_cents: o.amount_cents })));
+      exemptionOrders = orders.length ? { joint: summary.household.joint, limit_cents: summary.limit_cents, used_cents: summary.used_cents, orders } : null;
+    } catch {
+      exemptionOrders = null;
+    }
+    try {
       const portfolio = (await finance.getPortfolio({})) as unknown as { years: PortfolioYear[] };
       depot = portfolio.years.find((y) => y.year === year) ?? null;
     } catch {
@@ -186,6 +210,7 @@ export async function buildTaxWorksheet(input: { year: number; personId?: number
     bookingCount,
     bookingTotal: Math.round(bookingTotal * 100) / 100,
     depot,
+    exemptionOrders,
     hints,
   };
 }
@@ -241,6 +266,13 @@ export function worksheetText(w: TaxWorksheet): string {
   if (w.depot) {
     out.push(`\n== Depot ${w.year} (Anlage KAP, from the portfolio) ==`);
     out.push(`  income (dividends, interest): ${eur(Number(w.depot.income))} from ${w.depot.dividend_count} payment(s); realized gain: ${eur(Number(w.depot.realized))}${w.depot.realized_complete ? "" : " (incomplete)"} from ${w.depot.sell_count} sale(s); taxes withheld: ${eur(Number(w.depot.taxes))}; fees: ${eur(Number(w.depot.fees))}`);
+  }
+  if (w.exemptionOrders) {
+    const e = w.exemptionOrders;
+    const owner: Record<string, string> = { joint: "joint", self: "user", spouse: "spouse" };
+    out.push(`\n== Freistellungsaufträge ${w.year} (note for Anlage KAP, not a value) ==`);
+    out.push(`  ${e.orders.map((o) => `${o.bank_name} ${centsEur(o.amount_cents)} (${owner[o.owner] ?? o.owner})`).join("; ")}; in all ${centsEur(e.used_cents)} of the Sparer-Pauschbetrag of ${centsEur(e.limit_cents)}${e.joint ? " (joint)" : ""}.`);
+    out.push("  The form asks for the allowance the banks actually used, as their annual tax certificates state it, never for the orders; the orders only explain why less tax was withheld.");
   }
   if (w.hints.length) out.push("\nHints:\n" + w.hints.map((h) => `  - ${h}`).join("\n"));
   out.push(w.form?.values.length

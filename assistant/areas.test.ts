@@ -48,6 +48,8 @@ describe("the areas", () => {
   it("know the home of a tool and the areas behind a set of tools", () => {
     expect(homeOf("list_photos")).toBe("photos");
     expect(homeOf("tax_worksheet")).toBe("tax");
+    expect(homeOf("exemption_orders")).toBe("tax");
+    expect(homeOf("capital_income_forecast")).toBe("tax");
     expect(homeOf("describe_tools")).toBeUndefined();
     expect(areasOfTools(["list_meters", "list_transactions", "describe_tools", "list_transactions"])).toEqual(["finance", "meters"]);
   });

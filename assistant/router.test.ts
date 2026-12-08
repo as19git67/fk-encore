@@ -48,6 +48,7 @@ describe("keywords", () => {
     expect(areasByKeywords("Ist meine PV-Anlage eigentlich steuerfrei?")).toEqual(["businesses", "tax"]);
     expect(areasByKeywords("Schreib dem Vermieter, dass die Miete überwiesen ist.")).toEqual(["finance", "writing"]);
     expect(areasByKeywords("Wie steht mein Depot?")).toEqual(["depot"]);
+    expect(areasByKeywords("Wie sollte ich meine Freistellungsaufträge verteilen?")).toEqual(["tax"]);
     expect(areasByKeywords("Welche Urlaubsreisen haben wir letztes Jahr gemacht?")).toEqual(["trips"]);
   });
 

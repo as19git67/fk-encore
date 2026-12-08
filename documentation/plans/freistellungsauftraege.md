@@ -137,9 +137,22 @@ number names the statements, settlements and bookings it comes from.
    order itself when it starts in the year, "Ab {Jahr} ändern" when it is
    older, a new order with the bank's accounts when there is none. The
    over-allowance warning stays with the summary of stage 1.
-5. **Assistant and worksheet.** The two read tools, their bench cases,
-   the note under Anlage KAP in the tax worksheet, and the entry in
-   `CLAUDE.md`'s list of plans marked done.
+5. **Assistant and worksheet** — done. `assistant/tools/exemption-orders.ts`:
+   `exemption_orders(year)` (the summary — allowance, pools, orders per
+   bank — and, from `/proposal`, the comparison with the expected income,
+   the tax on the excess and the proposed distribution; without the
+   proposal the orders still stand) and `capital_income_forecast(year)`
+   (`/forecast` per bank with rates and notes). Home is the tax area, whose
+   keywords now take Freistellung, Pauschbetrag, Kapitalertr… and Zinsen.
+   Both return a block of the new kind `capital_income` (one row per bank,
+   amounts in cents; `present.ts` shows the order, the expected income, the
+   proposal and the tax or headroom). Two bench cases,
+   `exemption-orders-proposal` and `capital-income-forecast`. The tax
+   worksheet (`assistant/tax-worksheet.ts`) carries `exemptionOrders` and
+   prints them under "Freistellungsaufträge (note for Anlage KAP, not a
+   value)", in the PDF as "Hinweis zur Anlage KAP": the form asks for the
+   allowance used as the annual tax certificates state it, never for the
+   orders. Handbook FIN-FSA-07.
 
 ## Open questions
 
