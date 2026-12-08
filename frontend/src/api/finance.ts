@@ -253,6 +253,10 @@ export interface Account {
   iban: string | null
   account_number: string
   label: string
+  /** Interest rate entered by hand, in basis points (225 = 2,25 %); the
+   *  forecast prefers the rate of the newest statement. */
+  interest_rate_bp?: number | null
+  interest_rate_note?: string | null
   /** Non-null timestamp when the account is closed. Closed accounts are
    *  read-only — sync skips them and the manual booking endpoint refuses
    *  inserts. Patch with `closed_at: null` to reopen. */
@@ -291,6 +295,8 @@ export interface UpdateAccountInput {
   type_kind?: string
   currency_code?: string
   account_number?: string
+  interest_rate_bp?: number | null
+  interest_rate_note?: string | null
 }
 
 export async function listAccounts(): Promise<{ items: Account[] }> {
@@ -3461,4 +3467,71 @@ export async function correctInterestReading(id: number, input: InterestReadingC
 
 export async function rescanInterestStatements(before: number | null = null): Promise<InterestRescanResult> {
   return apiFetch('/finance/interest-readings/rescan', { method: 'POST', body: JSON.stringify({ before }) })
+}
+
+// ─── Expected capital income per bank (#1549, stage 3) ───────────────────
+
+export type ForecastSourceKind = 'booking' | 'reading' | 'projection' | 'dividend' | 'expected_dividend' | 'sale' | 'tax'
+
+export interface ForecastSource {
+  kind: ForecastSourceKind
+  id: number | null
+  account_id: number
+  account_label: string
+  date: string | null
+  amount_cents: number
+  document_id: number | null
+  reading_id: number | null
+  label: string | null
+}
+
+export interface ForecastAccount {
+  account_id: number
+  label: string
+  kind: 'cash' | 'depot'
+  balance_cents: number | null
+  balance_as_of: string | null
+  rate_bp: number | null
+  rate_source: 'reading' | 'manual' | null
+  rate_reading_id: number | null
+  interest_rate_note: string | null
+  projected_cents: number
+  incomplete: boolean
+}
+
+export interface BankForecast {
+  bank_name: string
+  has_order: boolean
+  order_cents: number | null
+  accounts: ForecastAccount[]
+  interest_cents: number
+  interest_projected_cents: number
+  dividends_cents: number
+  dividends_expected_cents: number
+  gains_net_cents: number
+  depot_taxable_cents: number
+  accumulation_tax_cents: number
+  realised_cents: number
+  expected_cents: number
+  total_cents: number
+  tax_withheld_cents: number
+  headroom_cents: number | null
+  incomplete: boolean
+  notes: string[]
+  sources: ForecastSource[]
+}
+
+export interface CapitalIncomeForecast {
+  year: number
+  as_of: string
+  banks: BankForecast[]
+  realised_cents: number
+  expected_cents: number
+  total_cents: number
+  order_cents: number
+  fx_missing: number
+}
+
+export async function getCapitalIncomeForecast(year: number): Promise<CapitalIncomeForecast> {
+  return apiFetch(`/finance/exemption-orders/forecast?year=${year}`)
 }
