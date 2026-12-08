@@ -1910,6 +1910,26 @@ pflegt `finance.admin` als Daten (ab 2023: 1.000 € / 2.000 €).
   verbrauchte Pauschbetrag laut Jahressteuerbescheinigung.
 - **Test:** –
 
+### FIN-FSA-08 Aufträge mit dem Haushalt teilen
+
+- **Wo:** Finanzen › Steuer › Freistellungsaufträge, Dialog eines Auftrags
+- **Recht:** `finance.view`
+- **Vorbedingung:** Der Nutzer gehört zu einer Haushaltsgruppe.
+- **Schritte:**
+  1. Einen Auftrag anlegen oder bearbeiten (FIN-FSA-02).
+  2. „Mit Haushalt „…“ teilen“ ein- oder ausschalten und speichern.
+- **Ergebnis:** Alle im Haushalt sehen den Auftrag, mit „eingetragen von …“
+  unter dem Inhaber. Ein für mich eingetragener Auftrag des Ehepartners
+  heißt bei ihm „für mich“ und bei mir „für den Ehepartner“; gemeinsame
+  bleiben gemeinsam. Neue Aufträge sind ab Werk geteilt, ältere bleiben
+  privat, bis sie geteilt werden.
+- **Fehler und Grenzfälle:** Ändern und löschen können nur, wer den Auftrag
+  eingetragen hat, und die Besitzer des Haushalts; den anderen fehlt der
+  Stift, und „Übernehmen“ im Vorschlag sagt, wer ihn ändern kann. Konten,
+  die nur der andere sieht, bleiben am Auftrag, zählen aber in der eigenen
+  Prognose nicht mit.
+- **Test:** –
+
 ---
 
 ## BAB: Belegabgleich (`/finanzen/belegabgleich`)
@@ -2114,6 +2134,7 @@ fertig, fehlgeschlagen).
 | FIN-FSA-05 | Erwartete Kapitalerträge je Bank lesen | view | – |
 | FIN-FSA-06 | Vorschlag zur Verteilung übernehmen | view | – |
 | FIN-FSA-07 | Den Assistenten fragen | view | – |
+| FIN-FSA-08 | Aufträge mit dem Haushalt teilen | view | – |
 | FIN-BAB-01 | Vorschlag übernehmen, bearbeiten, verwerfen | write | – |
 | FIN-ZUG-01 | Zugriff vergeben, ändern, entziehen | finance.admin | – |
 | FIN-KIT-01 | Warteschlange steuern | data.manage | – |

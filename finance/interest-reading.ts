@@ -12,6 +12,8 @@
  */
 
 import { and, desc, eq, gte, inArray, lte, ne, notInArray, sql, type SQL } from "drizzle-orm";
+import { loadUserGroupIds } from "../lib/household";
+import { visibleOrdersWhere } from "./exemption-order-access";
 
 import db from "../db/database";
 import {
@@ -177,7 +179,7 @@ export async function matchAccount(userId: number, text: string, sender: string 
     .select({ bank: financeExemptionOrder.bank_name, account_id: financeExemptionOrderAccount.account_id })
     .from(financeExemptionOrder)
     .innerJoin(financeExemptionOrderAccount, eq(financeExemptionOrderAccount.order_id, financeExemptionOrder.id))
-    .where(and(eq(financeExemptionOrder.user_id, userId), inArray(financeExemptionOrderAccount.account_id, visible)));
+    .where(and(visibleOrdersWhere(userId, await loadUserGroupIds(userId)), inArray(financeExemptionOrderAccount.account_id, visible)));
   const hay = text.toLowerCase();
   const from = (sender ?? "").toLowerCase();
   const named = orders.filter((o) => {

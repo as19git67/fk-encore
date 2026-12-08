@@ -3,9 +3,13 @@
  * saver's allowance (documentation/plans/freistellungsauftraege.md,
  * stage 1, issue #1549).
  *
- * Orders are the caller's own: read and changed with `finance.view` by the
- * user who entered them; `finance.admin` may read another user's through
- * `user_id`. The allowance per year is the table `finance_saver_allowance`
+ * Orders are read with `finance.view` by the user who entered them and,
+ * once shared with their household (`group_id`), by every member of it;
+ * they count in each member's allowance (owner as that member reads it,
+ * `ownerFor` in exemption-order-access.ts). Changing or deleting an order
+ * stays with its creator and the household's owners; a member who may not
+ * read an account sees the order without it. `finance.admin` may read
+ * another user's orders through `user_id`. The allowance per year is the table `finance_saver_allowance`
  * (only `finance.admin` adds a row). The household — one joint allowance
  * or one per person — comes from finance/tax-household.ts.
  */
@@ -22,8 +26,12 @@ import {
   financeExemptionOrder,
   financeExemptionOrderAccount,
   financeSaverAllowance,
+  groups,
+  users,
   type ExemptionOrderOwner,
 } from "../db/schema";
+import { loadHouseholdGroup, loadOwnedGroupIds, mayManageShared } from "../lib/household";
+import { ownerFor, visibleOrdersWhere } from "./exemption-order-access";
 import { requirePermission } from "../user/auth-handler";
 import { loadUserGroupIds, visibleDocumentsWhere } from "../documents/visibility";
 import { readableFinanceAccountIds } from "./account-acl";
@@ -54,6 +62,13 @@ export interface ExemptionOrderView {
   document_id: number | null;
   document_title: string | null;
   accounts: ExemptionOrderAccount[];
+  /** The household group the order is shared with; null = only its creator sees it. */
+  group_id: number | null;
+  group_name: string | null;
+  /** Who entered the order, when it is not the caller. */
+  created_by: string | null;
+  /** May the caller change, share or delete it (creator or household owner)? */
+  may_manage: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -91,8 +106,22 @@ function currentYear(): number {
 
 type OrderRow = typeof financeExemptionOrder.$inferSelect;
 
-async function viewsOf(rows: OrderRow[]): Promise<ExemptionOrderView[]> {
+/**
+ * The orders as `subjectId` reads them: the owner relative to them, accounts
+ * they may not read left out, and whether the caller may change each.
+ */
+async function viewsOf(rows: OrderRow[], c: Caller, subjectId: number = c.userId): Promise<ExemptionOrderView[]> {
   if (!rows.length) return [];
+  const readable = await readableFinanceAccountIds(c.auth);
+  const ownedGroups = await loadOwnedGroupIds(c.userId);
+  const groupIds = [...new Set(rows.map((r) => r.group_id).filter((x): x is number => x !== null))];
+  const creatorIds = [...new Set(rows.map((r) => r.user_id).filter((id) => id !== subjectId))];
+  const [groupRows, creatorRows] = await Promise.all([
+    groupIds.length ? db.select({ id: groups.id, name: groups.name }).from(groups).where(inArray(groups.id, groupIds)) : Promise.resolve([]),
+    creatorIds.length ? db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, creatorIds)) : Promise.resolve([]),
+  ]);
+  const groupName = new Map(groupRows.map((g) => [g.id, g.name]));
+  const creatorName = new Map(creatorRows.map((u) => [u.id, u.name]));
   const ids = rows.map((r) => r.id);
   const contactIds = [...new Set(rows.map((r) => r.bankcontact_id).filter((x): x is number => x !== null))];
   const docIds = [...new Set(rows.map((r) => r.document_id).filter((x): x is number => x !== null))];
@@ -119,6 +148,7 @@ async function viewsOf(rows: OrderRow[]): Promise<ExemptionOrderView[]> {
   const docTitle = new Map(docs.map((d) => [d.id, d.title ?? d.file]));
   const accountsOf = new Map<number, ExemptionOrderAccount[]>();
   for (const l of links) {
+    if (readable !== null && !readable.includes(l.id)) continue;
     accountsOf.set(l.order_id, [...(accountsOf.get(l.order_id) ?? []), { id: l.id, label: l.label, iban: l.iban }]);
   }
   return rows.map((r) => ({
@@ -127,7 +157,7 @@ async function viewsOf(rows: OrderRow[]): Promise<ExemptionOrderView[]> {
     bank_name: r.bank_name,
     bankcontact_id: r.bankcontact_id,
     bankcontact_name: r.bankcontact_id !== null ? contactName.get(r.bankcontact_id) ?? null : null,
-    owner: r.owner,
+    owner: ownerFor(r.owner, r.user_id, subjectId),
     amount_cents: r.amount_cents,
     valid_from_tax_year: r.valid_from_tax_year,
     valid_to_tax_year: r.valid_to_tax_year,
@@ -135,24 +165,49 @@ async function viewsOf(rows: OrderRow[]): Promise<ExemptionOrderView[]> {
     document_id: r.document_id,
     document_title: r.document_id !== null ? docTitle.get(r.document_id) ?? null : null,
     accounts: accountsOf.get(r.id) ?? [],
+    group_id: r.group_id,
+    group_name: r.group_id !== null ? groupName.get(r.group_id) ?? null : null,
+    created_by: r.user_id !== subjectId ? creatorName.get(r.user_id) ?? null : null,
+    may_manage: mayManageShared(c.userId, { owner_user_id: r.user_id, group_id: r.group_id }, ownedGroups),
     created_at: r.created_at,
     updated_at: r.updated_at,
   }));
 }
 
-async function ordersOf(userId: number): Promise<ExemptionOrderView[]> {
+async function ordersOf(c: Caller, userId: number): Promise<ExemptionOrderView[]> {
+  const groupIds = await loadUserGroupIds(userId);
   const rows = await db
     .select()
     .from(financeExemptionOrder)
-    .where(eq(financeExemptionOrder.user_id, userId))
+    .where(visibleOrdersWhere(userId, groupIds))
     .orderBy(asc(financeExemptionOrder.bank_name), asc(financeExemptionOrder.valid_from_tax_year), asc(financeExemptionOrder.id));
-  return viewsOf(rows);
+  return viewsOf(rows, c, userId);
 }
 
-async function loadOwn(c: Caller, id: number): Promise<OrderRow> {
+/** An order the caller may change: its creator or an owner of its household. Others get not found or denied. */
+async function loadManageable(c: Caller, id: number): Promise<OrderRow> {
   const [row] = await db.select().from(financeExemptionOrder).where(eq(financeExemptionOrder.id, id)).limit(1);
-  if (!row || row.user_id !== c.userId) throw APIError.notFound(`exemption order ${id} not found`);
+  const groupIds = await loadUserGroupIds(c.userId);
+  if (!row || (row.user_id !== c.userId && (row.group_id === null || !groupIds.includes(row.group_id)))) {
+    throw APIError.notFound(`exemption order ${id} not found`);
+  }
+  if (!mayManageShared(c.userId, { owner_user_id: row.user_id, group_id: row.group_id }, await loadOwnedGroupIds(c.userId))) {
+    throw APIError.permissionDenied("only the order's creator and the household's owners may change it");
+  }
   return row;
+}
+
+/**
+ * The group an order is shared with: `true` = the caller's household (an
+ * order is shared with nothing else), `false` = only its creator,
+ * `undefined` on create = the household when there is one.
+ */
+async function shareGroupOf(c: Caller, shared: boolean | undefined, creatorId: number): Promise<number | null | undefined> {
+  if (shared === false) return null;
+  const household = await loadHouseholdGroup(c.userId);
+  if (shared === undefined) return creatorId === c.userId ? household?.id ?? null : undefined;
+  if (!household) throw APIError.failedPrecondition("you belong to no household to share the order with");
+  return household.id;
 }
 
 async function allowanceRows(): Promise<AllowanceRow[]> {
@@ -215,8 +270,16 @@ function checkSpan(from: number, to: number | null): void {
   if (to !== null && to < from) throw APIError.invalidArgument("valid_to_tax_year must not be before valid_from_tax_year");
 }
 
-async function writeAccounts(orderId: number, accountIds: number[]): Promise<void> {
-  await db.delete(financeExemptionOrderAccount).where(eq(financeExemptionOrderAccount.order_id, orderId));
+/**
+ * Set the order's accounts. A household member who edits the order sees only
+ * the accounts they may read (`readable`); the links to the others stay.
+ */
+async function writeAccounts(orderId: number, accountIds: number[], readable: number[] | null = null): Promise<void> {
+  await db.delete(financeExemptionOrderAccount).where(
+    readable === null
+      ? eq(financeExemptionOrderAccount.order_id, orderId)
+      : and(eq(financeExemptionOrderAccount.order_id, orderId), inArray(financeExemptionOrderAccount.account_id, readable.length ? readable : [-1])),
+  );
   if (accountIds.length) {
     await db.insert(financeExemptionOrderAccount).values(accountIds.map((account_id) => ({ order_id: orderId, account_id })));
   }
@@ -234,13 +297,15 @@ interface OrderInput {
   note?: string | null;
   document_id?: number | null;
   account_ids?: number[];
+  /** Share with the household (default on create: yes, when there is one). */
+  shared?: boolean;
 }
 
 export const listExemptionOrders = api(
   { expose: true, auth: true, method: "GET", path: "/finance/exemption-orders" },
   async (p: { user_id?: Query<number> }): Promise<{ items: ExemptionOrderView[] }> => {
     const c = caller();
-    return { items: await ordersOf(subjectOf(c, p.user_id)) };
+    return { items: await ordersOf(c, subjectOf(c, p.user_id)) };
   },
 );
 
@@ -254,6 +319,7 @@ export const createExemptionOrder = api(
     await checkBankcontact(p.bankcontact_id);
     await checkDocument(c, p.document_id);
     const accountIds = await checkAccounts(c, p.account_ids ?? []);
+    const groupId = await shareGroupOf(c, p.shared, c.userId);
     const [row] = await db
       .insert(financeExemptionOrder)
       .values({
@@ -266,10 +332,11 @@ export const createExemptionOrder = api(
         valid_to_tax_year: to,
         note: p.note?.trim() || null,
         document_id: p.document_id ?? null,
+        group_id: groupId ?? null,
       })
       .returning();
     await writeAccounts(row.id, accountIds);
-    return (await viewsOf([row]))[0];
+    return (await viewsOf([row], c))[0];
   },
 );
 
@@ -277,7 +344,7 @@ export const updateExemptionOrder = api(
   { expose: true, auth: true, method: "PATCH", path: "/finance/exemption-orders/:id" },
   async (p: { id: number } & Partial<OrderInput>): Promise<ExemptionOrderView> => {
     const c = caller();
-    const current = await loadOwn(c, p.id);
+    const current = await loadManageable(c, p.id);
     checkFields(p);
     const from = p.valid_from_tax_year ?? current.valid_from_tax_year;
     const to = p.valid_to_tax_year !== undefined ? p.valid_to_tax_year : current.valid_to_tax_year;
@@ -289,15 +356,17 @@ export const updateExemptionOrder = api(
     const patch: Partial<typeof financeExemptionOrder.$inferInsert> = { updated_at: new Date().toISOString() };
     if (p.bank_name !== undefined) patch.bank_name = p.bank_name.trim();
     if (p.bankcontact_id !== undefined) patch.bankcontact_id = p.bankcontact_id;
-    if (p.owner !== undefined) patch.owner = p.owner;
+    // The caller writes the owner as they read it; it is stored as the creator reads it.
+    if (p.owner !== undefined) patch.owner = ownerFor(p.owner, c.userId, current.user_id);
+    if (p.shared !== undefined) patch.group_id = await shareGroupOf(c, p.shared, current.user_id);
     if (p.amount_cents !== undefined) patch.amount_cents = p.amount_cents;
     if (p.valid_from_tax_year !== undefined) patch.valid_from_tax_year = p.valid_from_tax_year;
     if (p.valid_to_tax_year !== undefined) patch.valid_to_tax_year = p.valid_to_tax_year;
     if (p.note !== undefined) patch.note = p.note?.trim() || null;
     if (p.document_id !== undefined) patch.document_id = p.document_id;
     const [row] = await db.update(financeExemptionOrder).set(patch).where(eq(financeExemptionOrder.id, p.id)).returning();
-    if (accountIds !== undefined) await writeAccounts(row.id, accountIds);
-    return (await viewsOf([row]))[0];
+    if (accountIds !== undefined) await writeAccounts(row.id, accountIds, await readableFinanceAccountIds(c.auth));
+    return (await viewsOf([row], c))[0];
   },
 );
 
@@ -305,7 +374,7 @@ export const deleteExemptionOrder = api(
   { expose: true, auth: true, method: "DELETE", path: "/finance/exemption-orders/:id" },
   async (p: { id: number }): Promise<void> => {
     const c = caller();
-    await loadOwn(c, p.id);
+    await loadManageable(c, p.id);
     await db.delete(financeExemptionOrder).where(eq(financeExemptionOrder.id, p.id));
   },
 );
@@ -320,6 +389,8 @@ export interface ExemptionSummaryResponse {
   remaining_cents: number;
   banks: BankGroup<ExemptionOrderView>[];
   warnings: SummaryWarning[];
+  /** The caller's household an order can be shared with, null without one. */
+  share_group: { id: number; name: string } | null;
 }
 
 export const getExemptionSummary = api(
@@ -329,12 +400,14 @@ export const getExemptionSummary = api(
     const userId = subjectOf(c, p.user_id);
     const year = p.year ?? currentYear();
     checkYear("year", year);
-    const [household, allowances, orders] = await Promise.all([
+    const [household, allowances, orders, group] = await Promise.all([
       taxHouseholdFor(userId, year),
       allowanceRows(),
-      ordersOf(userId),
+      ordersOf(c, userId),
+      loadHouseholdGroup(c.userId),
     ]);
-    return { year, household, ...summarizeOrders(year, household, allowances, orders) };
+    const share_group = group ? { id: group.id, name: group.name } : null;
+    return { year, household, ...summarizeOrders(year, household, allowances, orders), share_group };
   },
 );
 

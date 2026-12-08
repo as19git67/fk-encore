@@ -16,6 +16,8 @@
 import { api, APIError, Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { and, eq, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { loadUserGroupIds } from "../lib/household";
+import { visibleOrdersWhere } from "./exemption-order-access";
 
 import db from "../db/database";
 import {
@@ -148,7 +150,7 @@ export const getCapitalIncomeForecast = api(
     const readable = await readableFinanceAccountIds(auth);
     const mayRead = (id: number) => readable === null || readable.includes(id);
     const orders = (
-      await db.select().from(financeExemptionOrder).where(eq(financeExemptionOrder.user_id, userId))
+      await db.select().from(financeExemptionOrder).where(visibleOrdersWhere(userId, await loadUserGroupIds(userId)))
     ).filter((o) => validIn(o, year));
     const links = orders.length
       ? await db

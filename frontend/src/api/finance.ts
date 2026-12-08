@@ -3343,6 +3343,13 @@ export interface ExemptionOrder {
   document_id: number | null
   document_title: string | null
   accounts: { id: number; label: string; iban: string | null }[]
+  /** The household the order is shared with, null = only its creator sees it. */
+  group_id: number | null
+  group_name: string | null
+  /** The creator's name when someone else entered the order, else null. */
+  created_by: string | null
+  /** Whether the caller may change or delete the order. */
+  may_manage: boolean
   created_at: string
   updated_at: string
 }
@@ -3357,6 +3364,8 @@ export interface ExemptionOrderInput {
   note?: string | null
   document_id?: number | null
   account_ids?: number[]
+  /** Share with the caller's household (default on create: yes, if there is one). */
+  shared?: boolean
 }
 
 export interface SaverAllowance {
@@ -3382,6 +3391,7 @@ export interface ExemptionSummary {
   remaining_cents: number
   banks: { bank_name: string; amount_cents: number; orders: ExemptionOrder[] }[]
   warnings: { code: string; message: string; pool?: AllowancePoolKey; order_ids?: number[] }[]
+  share_group: { id: number; name: string } | null
 }
 
 export async function listExemptionOrders(): Promise<{ items: ExemptionOrder[] }> {

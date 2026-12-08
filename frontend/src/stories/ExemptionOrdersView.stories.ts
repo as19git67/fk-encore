@@ -11,13 +11,14 @@ import type { CapitalIncomeForecast, ExemptionOrder, ExemptionProposal, Exemptio
 function order(p: Partial<ExemptionOrder> & Pick<ExemptionOrder, 'id' | 'bank_name' | 'owner' | 'amount_cents'>): ExemptionOrder {
   return {
     user_id: 1, bankcontact_id: null, bankcontact_name: null, valid_from_tax_year: 2023, valid_to_tax_year: null,
-    note: null, document_id: null, document_title: null, accounts: [], created_at: '2025-01-01T00:00:00Z', updated_at: '2025-01-01T00:00:00Z',
+    note: null, document_id: null, document_title: null, accounts: [],
+    group_id: 5, group_name: 'Haushalt Muster', created_by: null, may_manage: true, created_at: '2025-01-01T00:00:00Z', updated_at: '2025-01-01T00:00:00Z',
     ...p,
   }
 }
 
 const A = order({ id: 1, bank_name: 'Beispielbank', owner: 'joint', amount_cents: 150000, document_id: 11, document_title: 'Bestätigung Freistellungsauftrag', accounts: [{ id: 1, label: 'Girokonto', iban: null }, { id: 2, label: 'Depot', iban: null }] })
-const B = order({ id: 2, bank_name: 'Musterbank', owner: 'self', amount_cents: 50000, valid_from_tax_year: 2024, note: 'Tagesgeld' })
+const B = order({ id: 2, bank_name: 'Musterbank', amount_cents: 50000, valid_from_tax_year: 2024, note: 'Tagesgeld', user_id: 2, owner: 'spouse', created_by: 'Erika Muster', may_manage: false })
 const OLD = order({ id: 3, bank_name: 'Altbank', owner: 'joint', amount_cents: 30000, valid_from_tax_year: 2019, valid_to_tax_year: 2022 })
 
 function summary(over = false): ExemptionSummary {
@@ -33,6 +34,7 @@ function summary(over = false): ExemptionSummary {
     remaining_cents: 200000 - used,
     banks: orders.map((o) => ({ bank_name: o.bank_name, amount_cents: o.amount_cents, orders: [o] })),
     warnings: over ? [{ code: 'over_allowance', pool: 'joint', message: 'Die Aufträge des Haushalts übersteigen den Sparer-Pauschbetrag um 300,00 €.' }] : [],
+    share_group: { id: 5, name: 'Haushalt Muster' },
   }
 }
 

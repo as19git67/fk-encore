@@ -4,7 +4,8 @@
  * stage 1, #1549): which bank holds which order in a tax year, whether
  * the sum fits the household's saver's allowance, and the dialog to enter
  * or change an order. A change for a new year is a new order; the old one
- * ends the year before ("Ab {Jahr} ändern").
+ * ends the year before ("Ab {Jahr} ändern"). An order is shared with the
+ * household by default; only its creator and the household's owners change it.
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -17,6 +18,7 @@ import Message from 'primevue/message'
 import MultiSelect from 'primevue/multiselect'
 import Select from 'primevue/select'
 import Textarea from 'primevue/textarea'
+import ToggleSwitch from 'primevue/toggleswitch'
 import PageLayout from '../../components/layout/PageLayout.vue'
 import EmptyState from '../../components/layout/EmptyState.vue'
 import PageSkeleton from '../../components/layout/PageSkeleton.vue'
@@ -152,6 +154,8 @@ interface OrderForm {
   account_ids: number[]
   document: { id: number; title: string } | null
   note: string
+  /** Shared with the household (only offered when there is one). */
+  shared: boolean
 }
 
 const dialogVisible = ref(false)
@@ -166,6 +170,7 @@ function emptyForm(): OrderForm {
   return {
     bank_name: '', bankcontact_id: null, owner: summary.value?.household.joint ? 'joint' : 'self', amount: null,
     valid_from_tax_year: year.value, valid_to_tax_year: null, account_ids: [], document: null, note: '',
+    shared: !!summary.value?.share_group,
   }
 }
 
@@ -176,6 +181,7 @@ function formOf(o: ExemptionOrder): OrderForm {
     account_ids: o.accounts.map((a) => a.id),
     document: o.document_id !== null ? { id: o.document_id, title: o.document_title ?? `Dokument ${o.document_id}` } : null,
     note: o.note ?? '',
+    shared: o.group_id !== null,
   }
 }
 
@@ -209,6 +215,13 @@ function openEdit(o: ExemptionOrder) {
 function applyProposal(b: ProposalBank) {
   if (b.proposed_cents === null) return
   const order = b.order_id !== null ? allOrders.value.find((o) => o.id === b.order_id) : undefined
+  proposalNotice.value = null
+  if (order && !order.may_manage) {
+    proposalNotice.value =
+      `Den Auftrag bei ${b.bank_name} hat ${order.created_by ?? 'jemand anderes'} eingetragen. ` +
+      'Ändern können ihn nur diese Person und die Besitzer des Haushalts.'
+    return
+  }
   if (order) {
     if (order.valid_from_tax_year === year.value) openEdit(order)
     else openChangeFrom(order)
@@ -230,8 +243,22 @@ function openChangeFrom(o: ExemptionOrder) {
 }
 
 function canChangeFrom(o: ExemptionOrder): boolean {
-  return o.valid_from_tax_year < year.value
+  return o.may_manage && o.valid_from_tax_year < year.value
 }
+
+/** Shown in place of a change the caller may not make (from "Übernehmen"). */
+const proposalNotice = ref<string | null>(null)
+
+/** Who else sees the order, or who entered it, under the owner. */
+function shareText(o: ExemptionOrder): string | null {
+  if (o.created_by) return `eingetragen von ${o.created_by}`
+  return o.group_id !== null ? 'mit Haushalt geteilt' : null
+}
+
+const shareLabel = computed(() => {
+  const g = summary.value?.share_group
+  return g ? `Mit Haushalt „${g.name}“ teilen` : ''
+})
 
 const ownerOptions = computed(() => {
   const opts: { label: string; value: ExemptionOrderOwner }[] = [{ label: ownerLabel('self'), value: 'self' }]
@@ -297,6 +324,7 @@ async function save() {
     account_ids: f.account_ids,
     document_id: f.document?.id ?? null,
     note: f.note.trim() || null,
+    ...(summary.value?.share_group || !f.shared ? { shared: f.shared } : {}),
   }
   saving.value = true
   saveError.value = null
@@ -417,7 +445,10 @@ async function remove(o: ExemptionOrder) {
                 <span v-if="i === 0" class="fsa-bank">{{ b.bank_name }}</span>
                 <span v-if="o.note" class="fsa-note">{{ o.note }}</span>
               </td>
-              <td>{{ ownerLabel(o.owner) }}</td>
+              <td>
+                {{ ownerLabel(o.owner) }}
+                <span v-if="shareText(o)" class="fsa-note">{{ shareText(o) }}</span>
+              </td>
               <td class="num">{{ money(o.amount_cents) }}</td>
               <td>{{ span(o) }}</td>
               <td>
@@ -429,7 +460,7 @@ async function remove(o: ExemptionOrder) {
                 <span v-else class="fsa-muted">–</span>
               </td>
               <td class="fsa-actions">
-                <Button icon="pi pi-pencil" text rounded size="small" aria-label="Auftrag bearbeiten" @click="openEdit(o)" />
+                <Button v-if="o.may_manage" icon="pi pi-pencil" text rounded size="small" aria-label="Auftrag bearbeiten" @click="openEdit(o)" />
                 <Button
                   v-if="canChangeFrom(o)"
                   icon="pi pi-calendar-plus"
@@ -451,12 +482,13 @@ async function remove(o: ExemptionOrder) {
         <ul>
           <li v-for="o in otherYears" :key="o.id">
             <span>{{ o.bank_name }} · {{ ownerLabel(o.owner) }} · {{ money(o.amount_cents) }} · {{ span(o) }}</span>
-            <Button icon="pi pi-pencil" text rounded size="small" aria-label="Auftrag bearbeiten" @click="openEdit(o)" />
+            <Button v-if="o.may_manage" icon="pi pi-pencil" text rounded size="small" aria-label="Auftrag bearbeiten" @click="openEdit(o)" />
           </li>
         </ul>
       </details>
 
       <CapitalIncomeForecast ref="forecastRef" :year="year" />
+      <Message v-if="proposalNotice" severity="info" @close="proposalNotice = null">{{ proposalNotice }}</Message>
       <ExemptionProposal ref="proposalRef" :year="year" @apply="applyProposal" />
       <InterestReadings :year="year" :accounts="accounts" />
     </div>
@@ -539,9 +571,16 @@ async function remove(o: ExemptionOrder) {
           <label for="fsa-note">Notiz</label>
           <Textarea id="fsa-note" v-model="form.note" rows="2" auto-resize />
         </div>
+        <div v-if="summary?.share_group" class="fsa-share">
+          <ToggleSwitch v-model="form.shared" input-id="fsa-shared" />
+          <label for="fsa-shared">{{ shareLabel }}</label>
+        </div>
+        <p v-if="summary?.share_group" class="fsa-muted fsa-share-hint">
+          Geteilt sehen alle im Haushalt den Auftrag. Ändern können ihn nur, wer ihn eingetragen hat, und die Besitzer des Haushalts.
+        </p>
       </div>
       <template #footer>
-        <Button v-if="editing" label="Löschen" icon="pi pi-trash" severity="danger" text @click="remove(editing)" />
+        <Button v-if="editing?.may_manage" label="Löschen" icon="pi pi-trash" severity="danger" text @click="remove(editing)" />
         <span class="fsa-spacer" />
         <Button label="Abbrechen" severity="secondary" text @click="dialogVisible = false" />
         <Button label="Speichern" icon="pi pi-check" :loading="saving" @click="save" />
@@ -654,6 +693,15 @@ async function remove(o: ExemptionOrder) {
 .field label {
   font-size: var(--text-sm);
   font-weight: 600;
+}
+.fsa-share {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.fsa-share-hint {
+  margin: 0;
+  font-size: var(--text-xs);
 }
 .field-row {
   display: flex;
