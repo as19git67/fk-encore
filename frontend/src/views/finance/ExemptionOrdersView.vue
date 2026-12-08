@@ -22,6 +22,7 @@ import EmptyState from '../../components/layout/EmptyState.vue'
 import PageSkeleton from '../../components/layout/PageSkeleton.vue'
 import ErrorBanner from '../../components/layout/ErrorBanner.vue'
 import ScrollX from '../../components/layout/ScrollX.vue'
+import InterestReadings from '../../components/finance/InterestReadings.vue'
 import { useConfirmAsync } from '../../composables/useConfirmAsync'
 import { useAuthStore } from '../../stores/auth'
 import { formatCurrency } from '../../utils/financeFormat'
@@ -426,6 +427,8 @@ async function remove(o: ExemptionOrder) {
           </li>
         </ul>
       </details>
+
+      <InterestReadings :year="year" :accounts="accounts" />
     </div>
 
     <Dialog v-model:visible="dialogVisible" modal :header="dialogHeader" class="dialog-md">

@@ -43,6 +43,7 @@ import { hasPageWords, replacePageWords } from "./page-words-store";
 import { checkReceiptEnrichment, createSuggestionsForDocument } from "../finance/document-match.service";
 import { onDocumentClassified as linkForecastStatements } from "../finance/forecast-statements.service";
 import { readDepotPaper } from "../finance/depot-statement-enrichment";
+import { readInterestStatement } from "../finance/interest-reading";
 import {
   assertPathUnderDocumentsRoot,
 } from "./documents.service";
@@ -1200,6 +1201,9 @@ export async function runClassify(documentId: number): Promise<{ classification:
   // transaction, a depot statement becomes a holdings snapshot; the model is
   // asked about papers whose wording the rules do not recognise.
   void readDepotPaper(documentId).catch(err => console.error(`[documents] depot paper reading failed for document=${documentId}:`, err));
+  // A bank statement that credits interest (#1549): the reading feeds the
+  // exemption orders' income forecast.
+  void readInterestStatement(documentId).catch(err => console.error(`[documents] interest statement reading failed for document=${documentId}:`, err));
 
   // Report the category the document actually carries now: the fresh guess
   // when applied, or the pinned existing one when the category is protected.

@@ -4,7 +4,7 @@ import ExemptionOrdersView from '../views/finance/ExemptionOrdersView.vue'
 import { defaultHandlers } from './handlers'
 import { routeFromParameters } from './storyRoute'
 import { MOCK_ACCOUNTS } from './finance-mock-data'
-import type { ExemptionOrder, ExemptionSummary } from '../api/finance'
+import type { ExemptionOrder, ExemptionSummary, InterestReading } from '../api/finance'
 
 /** Finanzen › Freistellungsaufträge (#1549, stage 1). Synthetic banks and amounts. */
 
@@ -36,11 +36,27 @@ function summary(over = false): ExemptionSummary {
   }
 }
 
+const READINGS: InterestReading[] = [
+  {
+    id: 1, document_id: 21, document_title: 'Rechnungsabschluss Tagesgeld', doc_date: '2026-01-02', account_id: 2, account_label: 'Tagesgeld',
+    iban: 'DE00000000000000000000', bank_name: 'Musterbank', period_from: '2025-10-01', period_to: '2025-12-31', interest_cents: 12345,
+    rate_bp: 225, tax_withheld_cents: 0, allowance_used_cents: 12345, year_total_cents: 45678, method: 'regex', status: 'proposed',
+    transaction_id: 5, transaction_date: '2026-01-02', quote: 'Habenzinsen 2,25 % 123,45 EUR', page: 1,
+  },
+  {
+    id: 2, document_id: 22, document_title: 'Zinsabrechnung Festgeld', doc_date: '2025-06-30', account_id: null, account_label: null,
+    iban: null, bank_name: 'Beispielbank', period_from: '2025-01-01', period_to: '2025-06-30', interest_cents: 4210,
+    rate_bp: 150, tax_withheld_cents: 1110, allowance_used_cents: null, year_total_cents: null, method: 'llm', status: 'accepted',
+    transaction_id: null, transaction_date: null, quote: 'Ihre Zinsen: 42,10 EUR', page: null,
+  },
+]
+
 function handlers(s: ExemptionSummary) {
   return [
     http.get('/api/finance/exemption-orders/summary', () => HttpResponse.json(s)),
     http.get('/api/finance/exemption-orders', () => HttpResponse.json({ items: [...s.banks.flatMap((b) => b.orders), OLD] })),
     http.get('/api/finance/accounts', () => HttpResponse.json({ items: MOCK_ACCOUNTS })),
+    http.get('/api/finance/interest-readings', () => HttpResponse.json({ readings: READINGS })),
     ...defaultHandlers,
   ]
 }
