@@ -2775,6 +2775,42 @@ export const financeExemptionOrderAccount = pgTable(
   (table) => [primaryKey({ columns: [table.order_id, table.account_id] })],
 );
 
+export type InterestReadingMethod = "regex" | "llm" | "user";
+export type InterestReadingStatus = "proposed" | "accepted" | "rejected";
+
+// Interest read from a bank statement (migration 0332, stage 2 of the
+// exemption-order plan). One reading per document. When FinTS booked the
+// same credit, `transaction_id` points at it and the booking is the realised
+// figure; the reading then only adds rate and period.
+export const financeInterestReading = pgTable(
+  "finance_interest_reading",
+  {
+    id: serial("id").primaryKey(),
+    document_id: integer("document_id").notNull().references(() => documents.id, { onDelete: "cascade" }),
+    account_id: integer("account_id").references(() => financeAccount.id, { onDelete: "set null" }),
+    iban: text("iban"),
+    bank_name: text("bank_name"),
+    period_from: date("period_from", { mode: "string" }),
+    period_to: date("period_to", { mode: "string" }),
+    interest_cents: integer("interest_cents").notNull(),
+    rate_bp: integer("rate_bp"),
+    tax_withheld_cents: integer("tax_withheld_cents"),
+    allowance_used_cents: integer("allowance_used_cents"),
+    year_total_cents: integer("year_total_cents"),
+    method: text("method").$type<InterestReadingMethod>().notNull(),
+    status: text("status").$type<InterestReadingStatus>().notNull().default("proposed"),
+    transaction_id: bigint("transaction_id", { mode: "number" }).references(() => financeTransaction.id, { onDelete: "set null" }),
+    quote: text("quote"),
+    page: integer("page"),
+    created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+    updated_at: timestamp("updated_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("finance_interest_reading_document_unique").on(table.document_id),
+    index("finance_interest_reading_account_idx").on(table.account_id, table.period_to),
+  ],
+);
+
 // ---------- Depot Transactions ----------
 //
 // Per-position buys / sells / dividends / corporate actions. A position

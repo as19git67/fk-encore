@@ -3397,3 +3397,68 @@ export async function updateExemptionOrder(id: number, input: Partial<ExemptionO
 export async function deleteExemptionOrder(id: number): Promise<void> {
   return apiFetch(`/finance/exemption-orders/${id}`, { method: 'DELETE' })
 }
+
+// ─── Interest from bank statements (#1549, stage 2) ──────────────────────
+
+export type InterestReadingStatus = 'proposed' | 'accepted' | 'rejected'
+
+export interface InterestReading {
+  id: number
+  document_id: number
+  document_title: string
+  doc_date: string | null
+  account_id: number | null
+  account_label: string | null
+  iban: string | null
+  bank_name: string | null
+  period_from: string | null
+  period_to: string | null
+  interest_cents: number
+  rate_bp: number | null
+  tax_withheld_cents: number | null
+  allowance_used_cents: number | null
+  year_total_cents: number | null
+  method: 'regex' | 'llm' | 'user'
+  status: InterestReadingStatus
+  transaction_id: number | null
+  transaction_date: string | null
+  quote: string | null
+  page: number | null
+}
+
+export interface InterestReadingCorrection {
+  account_id?: number | null
+  period_from?: string | null
+  period_to?: string | null
+  interest_cents?: number
+  rate_bp?: number | null
+  tax_withheld_cents?: number | null
+  allowance_used_cents?: number | null
+  year_total_cents?: number | null
+}
+
+export interface InterestRescanResult {
+  scanned: number
+  read: number
+  next_before: number | null
+}
+
+export async function listInterestReadings(year: number): Promise<{ readings: InterestReading[] }> {
+  return apiFetch(`/finance/interest-readings?year=${year}`)
+}
+
+export async function acceptInterestReading(id: number): Promise<InterestReading> {
+  return apiFetch(`/finance/interest-readings/${id}/accept`, { method: 'POST' })
+}
+
+export async function rejectInterestReading(id: number): Promise<InterestReading> {
+  return apiFetch(`/finance/interest-readings/${id}/reject`, { method: 'POST' })
+}
+
+export async function correctInterestReading(id: number, input: InterestReadingCorrection): Promise<InterestReading> {
+  return apiFetch(`/finance/interest-readings/${id}`, { method: 'PATCH', body: JSON.stringify(input) })
+}
+
+export async function rescanInterestStatements(before: number | null = null): Promise<InterestRescanResult> {
+  return apiFetch('/finance/interest-readings/rescan', { method: 'POST', body: JSON.stringify({ before }) })
+}

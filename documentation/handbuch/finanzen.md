@@ -1820,6 +1820,31 @@ pflegt `finance.admin` als Daten (ab 2023: 1.000 € / 2.000 €).
   bisherigen anfangen.
 - **Test:** –
 
+### FIN-FSA-04 Zinsen aus Kontoauszügen prüfen
+
+- **Wo:** Abschnitt „Zinsen aus Kontoauszügen“ unter den Aufträgen
+- **Recht:** `finance.view` (Auszüge unter den sichtbaren Dokumenten)
+- **Vorbedingung:** Rechnungsabschlüsse oder Zinsabrechnungen liegen unter
+  Dokumente. Neue Auszüge werden nach der Einordnung von selbst gelesen;
+  „Auszüge einlesen“ liest alle sichtbaren Auszüge ohne Lesung nach.
+- **Schritte:**
+  1. Je Auszug Konto, Zeitraum, Zinsen, Satz, Steuern, freigestellten
+     Betrag und die gefundene Buchung prüfen; das Zitat zeigt die Zeile
+     des Auszugs.
+  2. Haken „Übernehmen“, Kreuz „Verwerfen“ oder Stift „Korrigieren“
+     (Konto, Zeitraum und Beträge von Hand).
+- **Ergebnis:** Die Lesung steht mit Status im Jahr, in dem ihr Zeitraum
+  endet. Ist dieselbe Gutschrift als Buchung da (gleiches Konto, gleicher
+  Betrag vor oder nach Steuern, bis 7 Tage um das Ende des Zeitraums),
+  steht sie unter „Buchung“ und zählt nur einmal. Eine Korrektur sucht die
+  Buchung neu; eine entschiedene oder korrigierte Lesung wird nie
+  überschrieben.
+- **Fehler und Grenzfälle:** Das Konto wird über die IBAN des Auszugs
+  gefunden, sonst über die Konten des Auftrags der Bank, die der Auszug
+  nennt; bei zwei Kandidaten bleibt es offen. Sollzinsen und
+  Wertpapierabrechnungen (Kupons) zählen nicht.
+- **Test:** –
+
 ---
 
 ## BAB: Belegabgleich (`/finanzen/belegabgleich`)
@@ -2020,6 +2045,7 @@ fertig, fehlgeschlagen).
 | FIN-FSA-01 | Jahr wählen und Stand lesen | view | – |
 | FIN-FSA-02 | Auftrag anlegen, bearbeiten oder löschen | view | – |
 | FIN-FSA-03 | Ab einem Jahr ändern | view | – |
+| FIN-FSA-04 | Zinsen aus Kontoauszügen prüfen | view | – |
 | FIN-BAB-01 | Vorschlag übernehmen, bearbeiten, verwerfen | write | – |
 | FIN-ZUG-01 | Zugriff vergeben, ändern, entziehen | finance.admin | – |
 | FIN-KIT-01 | Warteschlange steuern | data.manage | – |

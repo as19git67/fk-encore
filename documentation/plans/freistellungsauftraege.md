@@ -60,19 +60,30 @@ number names the statements, settlements and bookings it comes from.
    remaining), the table per bank and an edit dialog (`dialog-md`) with
    bank, owner, amount, validity, accounts, confirmation document. Entry in
    `config/modules.ts` under Finanzen.
-2. **Interest from bank statements.** `finance/interest-statement-extract.ts`
-   with tests on synthetic texts, `extractInterestStatement` in
-   `finance/llm-client.ts` (and the `/json-prompt` fields it asks for),
-   next free migration: `finance_interest_reading` (document_id, account_id or
-   iban and bank_name when no account matches, period_from, period_to,
-   interest_cents, rate_bp, tax_withheld_cents, allowance_used_cents,
-   year_total_cents, method regex|llm|user, status proposed|accepted|
-   rejected, transaction_id, quote, page). The reader runs where
-   `readDepotPaper` runs after classify (`documents/document-ops.ts`) and
-   on the existing rescan, keeps the rejection reason for anything that is
-   not a statement, and matches the account by IBAN first, then by the
-   accounts of the bank's order. Endpoints to accept, reject and correct a
-   reading; the booking link per the no-double-counting rule.
+2. **Interest from bank statements** — done. Migration 0332:
+   `finance_interest_reading` (one reading per document; account, or IBAN
+   and bank name when no account matches; period, interest, rate, taxes,
+   allowance used, the year's total, method regex|llm|user, status
+   proposed|accepted|rejected, the linked booking, quote and page).
+   Patterns, model answer, plausibility, anchoring and the booking match
+   are pure in `finance/interest-statement-extract.ts`: a value of the
+   model counts only when the text states it. The model is asked
+   (`extractInterestStatement` in `finance/llm-client.ts`) only when the
+   patterns miss the interest or the period. Securities papers (ISIN, WKN,
+   Nominale) stay with the depot reader; debit interest never counts.
+   `finance/interest-reading.ts` reads after classify next to
+   `readDepotPaper` and on the rescan, matches the account by IBAN among the
+   owner's accounts, else the single account of an order whose bank the
+   statement names, and links the booking (ISO `INTR` or "Zins" in purpose
+   or entry text, gross or net amount, ±7 days of the period end, a booking
+   only once). A reading the user decided or corrected is never read over.
+   Endpoints in `finance/interest-readings.ts`: `GET /finance/interest-readings?year=&status=`,
+   `POST …/:id/accept`, `POST …/:id/reject`, `PATCH …/:id` (correct: `user`
+   and `accepted`, the booking looked for again), `POST …/rescan` (paged,
+   `next_before`). Section "Zinsen aus Kontoauszügen"
+   (`components/finance/InterestReadings.vue`) on the page. A statement
+   that lists several accounts gets one reading for the first match; one
+   reading per account is left until a real statement needs it.
 3. **Expected income per bank.** `finance/capital-income.ts` as pure
    functions over the year's bookings, settlements and readings:
    realised interest (bookings first, readings without a booking second),

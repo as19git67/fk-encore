@@ -2318,6 +2318,13 @@
       "when": 1792500000000,
       "tag": "0331_finance_exemption_orders",
       "breakpoints": true
+    },
+    {
+      "idx": 332,
+      "version": "7",
+      "when": 1792600000000,
+      "tag": "0332_finance_interest_reading",
+      "breakpoints": true
     }
   ]
 }

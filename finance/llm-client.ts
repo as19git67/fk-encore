@@ -397,6 +397,45 @@ export async function extractStatementValues(
 }
 
 // -----------------------------------------------------------------------
+// /json-prompt (interest from a bank statement, #1549)
+// -----------------------------------------------------------------------
+
+/** The interest stands on the first pages of a statement. */
+const INTEREST_TEXT_LIMIT = 8_000;
+
+/**
+ * Asks the model for the interest a bank statement credits. `fields` maps
+ * each key to its meaning (INTEREST_LLM_FIELDS); interest-statement-extract.ts
+ * validates the answer and keeps only figures the text states.
+ */
+export async function extractInterestStatement(
+  text: string,
+  fields: Record<string, string>,
+): Promise<Record<string, unknown>> {
+  const keys = Object.entries(fields)
+    .map(([k, d]) => `- "${k}": ${d}`)
+    .join("\n");
+  const system =
+    "Du liest Kontoauszüge, Rechnungsabschlüsse und Zinsabrechnungen deutscher Banken (Tagesgeld, Festgeld, Girokonto). " +
+    "Antworte ausschließlich mit einem JSON-Objekt. Übernimm nur Werte, die wörtlich im Text stehen; erfinde nichts. " +
+    "Sollzinsen, Dispozinsen und Entgelte sind keine Zinserträge. Fehlt ein Wert, setze null. " +
+    "Beträge als Zahl in Euro ohne Tausenderpunkte (z. B. 1310.5), Datumsangaben als YYYY-MM-DD.";
+  const prompt =
+    `Gib ein JSON-Objekt mit genau diesen Schlüsseln zurück:\n${keys}\n\n` +
+    `Text des Auszugs:\n"""\n${text.slice(0, INTEREST_TEXT_LIMIT)}\n"""`;
+  const resp = await postJson<JsonPromptRequest, Record<string, unknown>>("/json-prompt", {
+    prompt,
+    system,
+    temperature: 0,
+    max_tokens: 400,
+  });
+  if (!resp || typeof resp !== "object") {
+    throw new LlmAnswerUnusableError("/json-prompt returned no object for the interest statement", null);
+  }
+  return resp;
+}
+
+// -----------------------------------------------------------------------
 // /json-prompt (portfolio — values from a securities settlement, #1336)
 // -----------------------------------------------------------------------
 
