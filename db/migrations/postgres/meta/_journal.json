@@ -2304,6 +2304,20 @@
       "when": 1792300000000,
       "tag": "0329_mcp_more_tools",
       "breakpoints": true
+    },
+    {
+      "idx": 330,
+      "version": "7",
+      "when": 1792400000000,
+      "tag": "0330_finance_fx_rate",
+      "breakpoints": true
+    },
+    {
+      "idx": 331,
+      "version": "7",
+      "when": 1792500000000,
+      "tag": "0331_finance_exemption_orders",
+      "breakpoints": true
     }
   ]
 }

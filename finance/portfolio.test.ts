@@ -321,7 +321,7 @@ describe("finance/portfolio — getPortfolio", () => {
     const alpha = resp.positions[0];
     // The buy's fees belong to its cost: 1005 / 10 = 100.50 a share.
     expect(alpha.cost_basis).toBe("603.00");
-    expect(alpha.cost_basis_source).toBe("tx-wac");
+    expect(alpha.cost_basis_source).toBe("tx-fifo");
     expect(alpha.unrealized_gain).toBe("117.00");
     // 590 proceeds − 4 × 100.50 cost
     expect(alpha.realized_gain).toBe("188.00");
@@ -739,10 +739,10 @@ describe("finance/portfolio — getPortfolioPosition", () => {
     expect(resp.position.value).toBe("962.00");
     // 6 × 100.50 (WAC with the buy's fees) + 2 × 130 (bank)
     expect(resp.position.cost_basis).toBe("863.00");
-    expect(resp.position.cost_basis_source).toBe("tx-wac");
+    expect(resp.position.cost_basis_source).toBe("tx-fifo");
 
     expect(resp.accounts.map((a) => [a.account_label, a.cost_basis, a.cost_basis_source])).toEqual([
-      ["Depot 1", "603.00", "tx-wac"],
+      ["Depot 1", "603.00", "tx-fifo"],
       ["Depot 2", "260.00", "bank"],
     ]);
 

@@ -19,6 +19,7 @@ import DepotTxSources from '../../components/finance/DepotTxSources.vue'
 import PortfolioReview from '../../components/finance/PortfolioReview.vue'
 import PortfolioPerformance from '../../components/finance/PortfolioPerformance.vue'
 import PortfolioAnalysis from '../../components/finance/PortfolioAnalysis.vue'
+import PortfolioTax from '../../components/finance/PortfolioTax.vue'
 import { useListSearch, useListToolbar } from '../../composables/useListToolbar'
 import { useSort } from '../../composables/useSort'
 import type { FilterChip } from '../../components/layout/listToolbar'
@@ -395,7 +396,10 @@ const hint = computed(() => {
   } else if (summary.value?.as_of) {
     parts.push(`Stand ${formatIsoDate(summary.value.as_of)}`)
   }
-  if (portfolio.value.mixed_currency) parts.push('gemischte Währungen — Summen nominal')
+  if (portfolio.value.fx?.converted) {
+    const missing = portfolio.value.fx.missing.length
+    parts.push(missing > 0 ? `in Euro umgerechnet, ${missing} Beträge ohne Kurs` : 'in Euro umgerechnet (EZB-Kurs des Tages)')
+  }
   return parts.join(' · ')
 })
 
@@ -822,8 +826,8 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <p class="pf-method">
-          Einstand: Einstandskurs der Bank, sonst gewichteter Durchschnitt der Käufe (∅).
-          Realisierte Gewinne nach Durchschnittsmethode, Erlöse und Erträge netto nach Gebühren und Steuern.
+          Einstand: Einstandskurs der Bank, sonst die noch offenen Käufe nach FIFO.
+          Realisierte Gewinne nach FIFO je Depot (zuerst gekauft, zuerst verkauft), Erlöse und Erträge netto nach Gebühren und Steuern.
         </p>
       </section>
 
@@ -907,10 +911,10 @@ onBeforeUnmount(() => {
                 <td v-if="showCostColumn" class="pf-col-num">
                   {{ formatCurrency(p.cost_basis, p.currency) }}
                   <span
-                    v-if="p.cost_basis_source === 'tx-wac'"
+                    v-if="p.cost_basis_source === 'tx-fifo'"
                     class="pf-cost-source"
-                    title="Aus Käufen berechnet (gewichteter Durchschnitt) — die Bank liefert keinen Einstandskurs"
-                  >∅</span>
+                    title="Aus den noch offenen Käufen berechnet (FIFO) — die Bank liefert keinen Einstandskurs"
+                  >FIFO</span>
                 </td>
                 <td v-if="showCostColumn" class="pf-col-num" :class="isSignedCell(p.unrealized_gain)">
                   <span>{{ formatSignedCurrency(p.unrealized_gain, p.currency) }}</span>
@@ -999,6 +1003,8 @@ onBeforeUnmount(() => {
           </table>
         </ScrollX>
       </section>
+
+      <PortfolioTax :accounts="accountIds" />
 
       <!-- ── Transactions ─────────────────────────────────────────── -->
       <section class="pf-section" aria-labelledby="pf-tx-heading">

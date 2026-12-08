@@ -1,4 +1,4 @@
-import type { Account, AnomalyItem, Bankcontact, OverviewResponse, PerformancePeriod, PortfolioAnalysisResponse, PortfolioPerformanceResponse, PortfolioPositionResponse, PortfolioResponse, PortfolioReviewResponse, PortfolioTransaction, PositionHistoryPoint, PositionNewsResponse, QuotesResponse, SettlementInspection, Tag, Transaction } from '../api/finance'
+import type { Account, AnomalyItem, Bankcontact, OverviewResponse, PerformancePeriod, PortfolioAnalysisResponse, PortfolioPerformanceResponse, PortfolioPositionResponse, PortfolioResponse, PortfolioReviewResponse, PortfolioTaxResponse, PortfolioTransaction, PositionHistoryPoint, PositionNewsResponse, QuotesResponse, SettlementInspection, Tag, Transaction } from '../api/finance'
 
 /**
  * Fixtures for the finance stories (issue #1281).
@@ -274,7 +274,7 @@ export const MOCK_PORTFOLIO: PortfolioResponse = {
   ],
   closed_hidden: 1,
   currency: 'EUR',
-  mixed_currency: false,
+  fx: { converted: false, missing: [] },
   summary: {
     as_of: '2026-09-30',
     price_as_of: '2026-10-02',
@@ -348,7 +348,7 @@ export const MOCK_PORTFOLIO: PortfolioResponse = {
       value: '5250.00',
       cost_basis: '4800.00',
       cost_basis_per_unit: '48.000000',
-      cost_basis_source: 'tx-wac',
+      cost_basis_source: 'tx-fifo',
       unrealized_gain: '450.00',
       unrealized_gain_pct: '9.38',
       weight_pct: '36.84',
@@ -412,7 +412,7 @@ export const MOCK_PORTFOLIO_EMPTY: PortfolioResponse = {
   accounts: [],
   closed_hidden: 0,
   currency: 'EUR',
-  mixed_currency: false,
+  fx: { converted: false, missing: [] },
   summary: {
     as_of: null,
     price_as_of: null,
@@ -481,7 +481,7 @@ export const MOCK_PORTFOLIO_POSITION: PortfolioPositionResponse = {
   position: MOCK_PORTFOLIO.positions[0]!,
   accounts: [
     { account_id: 11, account_label: 'Depot Beispielbank', amount: '40.00000000', value: '6000.00', cost_basis: '4800.00', cost_basis_source: 'bank', as_of: '2026-09-30' },
-    { account_id: 12, account_label: 'Depot Musterbroker', amount: '20.00000000', value: '3000.00', cost_basis: '2400.00', cost_basis_source: 'tx-wac', as_of: '2026-09-30' },
+    { account_id: 12, account_label: 'Depot Musterbroker', amount: '20.00000000', value: '3000.00', cost_basis: '2400.00', cost_basis_source: 'tx-fifo', as_of: '2026-09-30' },
   ],
   history: ([
     ['2024-03-01', '70', '118.000000', '8260.00'],
@@ -500,7 +500,7 @@ export const MOCK_PORTFOLIO_POSITION: PortfolioPositionResponse = {
     .concat([{ as_of: '2026-10-02', amount: '60', price: '150.000000', value: '9000.00', source: 'quote' as const }]),
   transactions: MOCK_PORTFOLIO_TRANSACTIONS.filter((t) => t.position_key === PF_ISIN_A),
   sales: [
-    { transaction_id: 903, account_id: 11, executed_at: '2026-02-03', quantity: '10.00000000', proceeds: '1418.95', cost: '1200.00', cost_per_unit: '120.000000', gain: '218.95' },
+    { transaction_id: 903, account_id: 11, executed_at: '2026-02-03', quantity: '10.00000000', proceeds: '1418.95', cost: '1200.00', cost_per_unit: '120.000000', gain: '218.95', lots: [{ acquired_at: '2025-03-12', quantity: '10.00000000', cost: '1200.00' }] },
   ],
   holding_gaps: [
     { account_id: 12, position_key: PF_ISIN_A, from: '2025-06-01', to: '2025-09-01', amount_before: '10.00000000', amount_after: '20.00000000', delta: '10.00000000', explained: '0.00000000', unexplained: '10.00000000', transaction_count: 0, from_document_id: null, to_document_id: null, split_ratio: null },
@@ -1029,6 +1029,50 @@ export function mockPortfolioAnalysis(opts: { mixed?: boolean; threshold?: numbe
     savings_plans: [
       { account_id: 12, account_label: 'Depot Musterbroker', key: PF_ISIN_B, name: 'Beispiel World ETF', currency: 'EUR', interval: 'monthly', amount: '150.00', executions: 14, first: '2025-08-01', last: '2026-09-01', active: true, next: '2026-10-01' },
       { account_id: 11, account_label: 'Depot Beispielbank', key: PF_ISIN_A, name: 'Alpha Industries AG', currency: 'EUR', interval: 'quarterly', amount: '300.00', executions: 4, first: '2024-01-15', last: '2024-10-15', active: false, next: null },
+    ],
+  }
+}
+
+/** The tax view of the portfolio (#1701), synthetic figures. */
+export function mockPortfolioTax(): PortfolioTaxResponse {
+  return {
+    currency: 'EUR',
+    years: [2026, 2025],
+    year: 2026,
+    accounts: MOCK_PORTFOLIO.accounts,
+    account_ids: [11, 12, 13],
+    pots: {
+      stock: { gains: '218.95', losses: '0.00', net: '218.95', sale_count: 1, unknown_count: 0 },
+      other: { gains: '0.00', losses: '84.20', net: '-84.20', sale_count: 1, unknown_count: 0 },
+    },
+    income: '142.50',
+    income_count: 3,
+    income_unknown_count: 0,
+    accumulation_tax: '4.12',
+    accumulation_count: 1,
+    carry_in: { stock: '0.00', other: '0.00' },
+    carry_out: { stock: '0.00', other: '0.00' },
+    taxable: '277.25',
+    taxes: {
+      kapitalertragsteuer: '54.74',
+      solidaritaetszuschlag: '3.01',
+      kirchensteuer: '0.00',
+      quellensteuer: '6.30',
+      sonstige: '0.00',
+      unsplit: '4.12',
+    },
+    taxes_total: '68.17',
+    sales: [
+      { transaction_id: 903, account_id: 11, account_label: 'Depot Beispielbank', key: 'DE0000000001', name: 'Beispiel AG', executed_at: '2026-02-03', pot: 'stock', pot_guessed: false, quantity: '10.00000000', proceeds: '1418.95', cost: '1200.00', gain: '218.95' },
+      { transaction_id: 904, account_id: 12, account_label: 'Depot Musterbroker', key: 'LU0000000002', name: 'Muster Welt ETF', executed_at: '2026-05-11', pot: 'other', pot_guessed: true, quantity: '4.00000000', proceeds: '315.80', cost: '400.00', gain: '-84.20' },
+    ],
+    complete: true,
+    fx_missing: [],
+    certificates: [{ document_id: 1, title: 'Jahressteuerbescheinigung', owner: 'self', values: { kapitalertragsteuer: '54.74' } }],
+    cross_check: [
+      { field: 'ertraege', label: 'Kapitalerträge', certificates: '277.25', depots: '277.25' },
+      { field: 'kapitalertragsteuer', label: 'Kapitalertragsteuer', certificates: '54.74', depots: '54.74' },
+      { field: 'solidaritaetszuschlag', label: 'Solidaritätszuschlag', certificates: '2.80', depots: '3.01' },
     ],
   }
 }

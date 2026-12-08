@@ -1633,10 +1633,10 @@ function goBack() {
                 <td v-if="showCostColumn" class="holdings-col-num holdings-col-cost">
                   {{ formatCurrency(h.cost_basis, h.currency ?? undefined) }}
                   <span
-                    v-if="h.cost_basis_source === 'tx-wac'"
+                    v-if="h.cost_basis_source === 'tx-fifo'"
                     class="holdings-cost-source"
-                    title="Aus Käufen berechnet (gewichteter Durchschnitt) — die Bank liefert keinen Einstandskurs"
-                  >∅</span>
+                    title="Aus den noch offenen Käufen berechnet (FIFO) — die Bank liefert keinen Einstandskurs"
+                  >FIFO</span>
                 </td>
                 <td
                   v-if="showGainColumn"

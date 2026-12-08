@@ -65,6 +65,7 @@ nicht ändern; die Knöpfe sind dann ausgeblendet oder deaktiviert.
 | `STR` | Steuer: Belege nach Anlage | `/finanzen/steuer` | `finance.view` und `documents.view` |
 | `BET` | Betriebe | `/finanzen/betriebe` | `finance.view` |
 | `BTD` | Betrieb | `/finanzen/betriebe/:id` | `finance.view` |
+| `FSA` | Steuer: Freistellungsaufträge | `/finanzen/freistellungsauftraege` | `finance.view` |
 | `BAB` | Belegabgleich | `/finanzen/belegabgleich` | `finance.view` |
 | `ZUG` | Einstellungen: Konto-Zugriff | `/finanzen/admin/zugriff` | `finance.admin` |
 | `KIT` | Einstellungen: KI-Tagging | `/finanzen/ki-tagging` | `data.manage` |
@@ -72,7 +73,7 @@ nicht ändern; die Knöpfe sind dann ausgeblendet oder deaktiviert.
 
 Das Untermenü zeigt „Übersicht“, „Erwartete Zahlungen“, „Anomalien“,
 „Portfolio“, „Kurse“, „Bankkontakte“, „Prognose“, „Steuer“ (mit „Belege
-nach Anlage“ und „Betriebe“), „Belegabgleich“, „Einstellungen“ (mit
+nach Anlage“, „Betriebe“ und „Freistellungsaufträge“), „Belegabgleich“, „Einstellungen“ (mit
 „Konto-Zugriff“, „KI-Tagging“ und darunter „Mein Profil“) und „Konten“.
 Die alten Pfade `/finanzen/umsaetze`, `/finanzen/analyse` und
 `/finanzen/lastschriften` leiten auf Übersicht bzw. Erwartete Zahlungen um.
@@ -1078,6 +1079,27 @@ und die Transaktionen.
   Geschichte; „Belege einlesen“ holt die älteren Stände dann zurück.
 - **Test:** –
 
+### FIN-POR-10 Steuersicht eines Jahres lesen
+
+- **Wo:** Abschnitt „Steuersicht“, Auswahl des Steuerjahres rechts
+- **Recht:** `finance.view`; die Gegenprobe mit der Jahressteuerbescheinigung
+  zusätzlich `documents.view`
+- **Vorbedingung:** ein Verkauf, eine Ausschüttung oder eine Steuer im Jahr
+- **Schritte:**
+  1. Jahr wählen.
+- **Ergebnis:** Topf Aktien und Topf Sonstige mit Gewinnen und Verlusten
+  (FIFO je Depot, vor Steuern), Verlustvortrag aus dem Vorjahr und ins
+  nächste Jahr, Erträge vor Steuern, Kapitalerträge nach Verrechnung,
+  einbehaltene Steuern nach Art, die Verkäufe des Jahres und — wenn eine
+  Jahressteuerbescheinigung gelesen ist — die Gegenprobe Zeile für Zeile.
+  Das Jahr steht in der Adresse (`taxYear`).
+- **Fehler und Grenzfälle:** Ein Papier ohne bekannte Art zählt unter
+  „Sonstige“ und trägt ein Fragezeichen. Steuern, deren Beleg die einzelnen
+  Steuern nicht lesbar aufführt, stehen unter „Nicht aufgeteilt“. Ein
+  Betrag in Fremdwährung ohne Wechselkurs für seinen Tag fehlt und wird
+  genannt. Geschlossene Depots zählen immer mit.
+- **Test:** –
+
 ---
 
 ## POS: Position (`/finanzen/portfolio/:key`)
@@ -1743,6 +1765,63 @@ Status nach § 3 Nr. 72 EStG mit Override), „Anlagegüter“, „EÜR“,
 
 ---
 
+## FSA: Steuer: Freistellungsaufträge (`/finanzen/freistellungsauftraege`)
+
+Je Steuerjahr die Freistellungsaufträge des Haushalts nach Bank, gegen den
+Sparer-Pauschbetrag. Bei Zusammenveranlagung gilt ein gemeinsamer Betrag,
+sonst einer je Person. Die Veranlagung kommt aus den Einstellungen der
+Bezugspersonen; ohne Angabe gilt Zusammenveranlagung, solange ein Ehegatte
+ohne eigene Steuererklärung eingetragen ist. Den Pauschbetrag je Jahr
+pflegt `finance.admin` als Daten (ab 2023: 1.000 € / 2.000 €).
+
+### FIN-FSA-01 Jahr wählen und Stand lesen
+
+- **Wo:** Auswahl des Jahres oben rechts
+- **Recht:** `finance.view`
+- **Vorbedingung:** keine
+- **Schritte:**
+  1. Jahr wählen.
+- **Ergebnis:** Kacheln „Sparer-Pauschbetrag“, „Erteilt“ und „Noch frei“
+  bzw. „Zu viel erteilt“ (bei Einzelveranlagung je Person), Hinweise und
+  die Tabelle der im Jahr gültigen Aufträge je Bank mit Konten und
+  Bestätigung. Aufträge anderer Jahre stehen zugeklappt darunter. Das Jahr
+  steht in der Adresse (`year`).
+- **Fehler und Grenzfälle:** Hinweise bei Summe über dem Pauschbetrag,
+  gemeinsamem Auftrag ohne Zusammenveranlagung, Auftrag des Ehegatten ohne
+  Ehegatten unter den Bezugspersonen und zwei Aufträgen derselben Person bei
+  einer Bank.
+- **Test:** –
+
+### FIN-FSA-02 Auftrag anlegen, bearbeiten oder löschen
+
+- **Wo:** Knopf „Neuer Auftrag“, Stift an der Zeile
+- **Recht:** `finance.view` (nur die eigenen Aufträge)
+- **Vorbedingung:** keine
+- **Schritte:**
+  1. Dialog: optional Bankkontakt (füllt Bank und Konten vor), Bank, Für
+     (ich, Ehegatte, gemeinsam), Betrag, gültig ab und bis Jahr, Konten bei
+     dieser Bank, optional die Bestätigung der Bank als Dokument, Notiz.
+  2. „Speichern“, oder „Löschen“ mit Rückfrage.
+- **Ergebnis:** Der Auftrag steht in jedem Jahr seiner Gültigkeit.
+- **Fehler und Grenzfälle:** Bank und Betrag sind Pflicht, „gültig bis“
+  nicht vor „gültig ab“; nur eigene Konten und sichtbare Dokumente.
+- **Test:** –
+
+### FIN-FSA-03 Ab einem Jahr ändern
+
+- **Wo:** Kalender-Knopf an einer Zeile, die vor dem gewählten Jahr beginnt
+- **Recht:** `finance.view`
+- **Vorbedingung:** Auftrag gilt seit einem früheren Jahr
+- **Schritte:**
+  1. Neuen Betrag (und was sich sonst ändert) eintragen, „Speichern“.
+- **Ergebnis:** Ein neuer Auftrag ab dem gewählten Jahr; der bisherige
+  endet im Jahr davor. Frühere Jahre zeigen weiter den alten Betrag.
+- **Fehler und Grenzfälle:** Der neue Auftrag muss nach dem Beginn des
+  bisherigen anfangen.
+- **Test:** –
+
+---
+
 ## BAB: Belegabgleich (`/finanzen/belegabgleich`)
 
 Vorschläge, die Belegdaten (Betrag, Datum, Händler aus OCR) mit
@@ -1893,6 +1972,7 @@ fertig, fehlgeschlagen).
 | FIN-POR-06 | Position öffnen | view | – |
 | FIN-POR-07 | Allokation und Erträge umschalten | view | – |
 | FIN-POR-08 | Weitere Transaktionen laden | view | – |
+| FIN-POR-10 | Steuersicht eines Jahres lesen | view | – |
 | FIN-POS-01 | Aktualisieren und Link teilen | view | – |
 | FIN-POS-02 | Verlauf lesen | view | – |
 | FIN-POS-03 | Nachrichten lesen | view | – |
@@ -1937,6 +2017,9 @@ fertig, fehlgeschlagen).
 | FIN-BTD-06 | Photovoltaik | view | – |
 | FIN-BTD-07 | Fläche anlegen, bearbeiten, löschen | view | – |
 | FIN-BTD-08 | Dokument verknüpfen oder lösen | view | – |
+| FIN-FSA-01 | Jahr wählen und Stand lesen | view | – |
+| FIN-FSA-02 | Auftrag anlegen, bearbeiten oder löschen | view | – |
+| FIN-FSA-03 | Ab einem Jahr ändern | view | – |
 | FIN-BAB-01 | Vorschlag übernehmen, bearbeiten, verwerfen | write | – |
 | FIN-ZUG-01 | Zugriff vergeben, ändern, entziehen | finance.admin | – |
 | FIN-KIT-01 | Warteschlange steuern | data.manage | – |

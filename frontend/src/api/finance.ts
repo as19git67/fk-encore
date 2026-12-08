@@ -354,7 +354,7 @@ export async function unlinkAccount(id: number): Promise<Account> {
 // Holdings (depot accounts)
 // ----------------------------------------------------------------------
 
-export type CostBasisSource = 'bank' | 'tx-wac' | null
+export type CostBasisSource = 'bank' | 'tx-fifo' | null
 
 export interface Holding {
   id: number
@@ -664,11 +664,18 @@ export interface PortfolioResponse {
   accounts: PortfolioAccount[]
   /** Closed depots left out of this view (no `closed` flag, no explicit selection). */
   closed_hidden: number
+  /** Always EUR: amounts in other currencies are converted at the rate of their day. */
   currency: string
-  mixed_currency: boolean
+  /** Whether any amount was in another currency, and which had no rate for its day. */
+  fx: { converted: boolean; missing: FxMissingRate[] }
   summary: PortfolioSummary
   positions: PortfolioPosition[]
   years: PortfolioYear[]
+}
+
+export interface FxMissingRate {
+  currency: string
+  day: string
 }
 
 export async function getPortfolio(
@@ -797,6 +804,80 @@ export async function getPortfolioAnalysis(
   if (opts.closed) params.set('closed', 'true')
   const qs = params.toString()
   return apiFetch(`/finance/portfolio/analysis${qs ? '?' + qs : ''}`)
+}
+
+// ── Tax view (#1701) ─────────────────────────────────────────────
+
+export type TaxPot = 'stock' | 'other'
+export type TaxKind = 'kapitalertragsteuer' | 'solidaritaetszuschlag' | 'kirchensteuer' | 'quellensteuer' | 'sonstige' | 'unsplit'
+
+export interface TaxPotFigures {
+  gains: string
+  losses: string
+  net: string
+  sale_count: number
+  unknown_count: number
+}
+
+export interface TaxSale {
+  transaction_id: number
+  account_id: number
+  account_label: string
+  key: string
+  name: string | null
+  executed_at: string
+  pot: TaxPot
+  pot_guessed: boolean
+  quantity: string
+  proceeds: string | null
+  cost: string | null
+  gain: string | null
+}
+
+export interface TaxCertificate {
+  document_id: number
+  title: string | null
+  owner: string
+  values: Record<string, string>
+}
+
+export interface TaxCrossCheckLine {
+  field: string
+  label: string
+  certificates: string | null
+  depots: string | null
+}
+
+export interface PortfolioTaxResponse {
+  currency: string
+  years: number[]
+  year: number
+  accounts: PortfolioAccount[]
+  account_ids: number[]
+  pots: Record<TaxPot, TaxPotFigures>
+  income: string
+  income_count: number
+  income_unknown_count: number
+  accumulation_tax: string
+  accumulation_count: number
+  carry_in: Record<TaxPot, string>
+  carry_out: Record<TaxPot, string>
+  taxable: string
+  taxes: Record<TaxKind, string>
+  taxes_total: string
+  sales: TaxSale[]
+  complete: boolean
+  fx_missing: FxMissingRate[]
+  certificates: TaxCertificate[] | null
+  cross_check: TaxCrossCheckLine[]
+}
+
+export async function getPortfolioTax(opts: { year?: number; accounts?: number[] } = {}): Promise<PortfolioTaxResponse> {
+  const params = new URLSearchParams()
+  if (opts.year) params.set('year', String(opts.year))
+  if (opts.accounts && opts.accounts.length > 0) params.set('accounts', opts.accounts.join(','))
+  const qs = params.toString()
+  return apiFetch(`/finance/portfolio/tax${qs ? '?' + qs : ''}`)
 }
 
 export interface PortfolioSettings {
@@ -1369,6 +1450,8 @@ export interface PositionSale {
   cost: string | null
   cost_per_unit: string | null
   gain: string | null
+  /** The lots the sale consumed, oldest first (FIFO). */
+  lots: Array<{ acquired_at: string; quantity: string; cost: string | null }>
 }
 
 export interface PositionYear {
@@ -3232,4 +3315,85 @@ export async function linkBusinessDocument(
 
 export async function unlinkBusinessDocument(linkId: number): Promise<{ deleted: boolean }> {
   return apiFetch(`/finance/business-documents/${linkId}`, { method: 'DELETE' })
+}
+
+// ----------------------------------------------------------------------
+// Exemption orders (Freistellungsaufträge, #1549)
+// ----------------------------------------------------------------------
+
+export type ExemptionOrderOwner = 'self' | 'spouse' | 'joint'
+
+export interface ExemptionOrder {
+  id: number
+  user_id: number
+  bank_name: string
+  bankcontact_id: number | null
+  bankcontact_name: string | null
+  owner: ExemptionOrderOwner
+  amount_cents: number
+  valid_from_tax_year: number
+  valid_to_tax_year: number | null
+  note: string | null
+  document_id: number | null
+  document_title: string | null
+  accounts: { id: number; label: string; iban: string | null }[]
+  created_at: string
+  updated_at: string
+}
+
+export interface ExemptionOrderInput {
+  bank_name: string
+  bankcontact_id?: number | null
+  owner: ExemptionOrderOwner
+  amount_cents: number
+  valid_from_tax_year: number
+  valid_to_tax_year?: number | null
+  note?: string | null
+  document_id?: number | null
+  account_ids?: number[]
+}
+
+export interface SaverAllowance {
+  valid_from_tax_year: number
+  single_cents: number
+  joint_cents: number
+}
+
+export type AllowancePoolKey = 'joint' | 'self' | 'spouse'
+
+export interface ExemptionSummary {
+  year: number
+  household: {
+    year: number
+    assessment: 'zusammen' | 'einzeln' | 'unknown'
+    joint: boolean
+    persons: { role: 'self' | 'spouse'; name: string | null }[]
+  }
+  allowance: SaverAllowance | null
+  pools: { key: AllowancePoolKey; limit_cents: number; used_cents: number; remaining_cents: number; order_ids: number[] }[]
+  limit_cents: number
+  used_cents: number
+  remaining_cents: number
+  banks: { bank_name: string; amount_cents: number; orders: ExemptionOrder[] }[]
+  warnings: { code: string; message: string; pool?: AllowancePoolKey; order_ids?: number[] }[]
+}
+
+export async function listExemptionOrders(): Promise<{ items: ExemptionOrder[] }> {
+  return apiFetch('/finance/exemption-orders')
+}
+
+export async function getExemptionSummary(year: number): Promise<ExemptionSummary> {
+  return apiFetch(`/finance/exemption-orders/summary?year=${year}`)
+}
+
+export async function createExemptionOrder(input: ExemptionOrderInput): Promise<ExemptionOrder> {
+  return apiFetch('/finance/exemption-orders', { method: 'POST', body: JSON.stringify(input) })
+}
+
+export async function updateExemptionOrder(id: number, input: Partial<ExemptionOrderInput>): Promise<ExemptionOrder> {
+  return apiFetch(`/finance/exemption-orders/${id}`, { method: 'PATCH', body: JSON.stringify(input) })
+}
+
+export async function deleteExemptionOrder(id: number): Promise<void> {
+  return apiFetch(`/finance/exemption-orders/${id}`, { method: 'DELETE' })
 }

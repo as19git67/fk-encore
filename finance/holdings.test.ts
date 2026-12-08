@@ -484,7 +484,7 @@ describe("finance/holdings — cost basis & unrealized gain", () => {
 
     const resp = await listHoldings({ id: accountId });
     const h = resp.items[0];
-    expect(h.cost_basis_source).toBe("tx-wac");
+    expect(h.cost_basis_source).toBe("tx-fifo");
     expect(h.cost_basis_per_unit).toBe("210.000000");
     expect(h.cost_basis).toBe("2100.00");
     expect(h.unrealized_gain).toBe("0.00");
@@ -547,7 +547,7 @@ describe("finance/holdings — cost basis & unrealized gain", () => {
 
     const resp = await listHoldings({ id: accountId });
     const h = resp.items[0];
-    expect(h.cost_basis_source).toBe("tx-wac");
+    expect(h.cost_basis_source).toBe("tx-fifo");
     expect(h.cost_basis_per_unit).toBe("50.000000");
     expect(h.cost_basis).toBe("5000.00");
     expect(h.unrealized_gain).toBe("1000.00");
@@ -587,7 +587,7 @@ describe("finance/holdings — cost basis & unrealized gain", () => {
     expect(h.unrealized_gain_pct).toBeNull();
   });
 
-  it("computes realized gain via chronological WAC walk", async () => {
+  it("computes realized gain FIFO", async () => {
     setAuth("1", ["finance.view", "finance.admin"]);
     const bcId = await insertBankcontact();
     const accountId = await insertDepot(bcId);
@@ -650,11 +650,13 @@ describe("finance/holdings — cost basis & unrealized gain", () => {
 
     const resp = await listHoldings({ id: accountId });
     const h = resp.items[0];
-    expect(h.realized_gain).toBe("1220.00");
+    // FIFO: both sales consume the first lot (10 @ 100):
+    // (1230 − 500) + (1490 − 500) = 1720.
+    expect(h.realized_gain).toBe("1720.00");
     expect(h.realized_gain_complete).toBe(true);
-    // Unrealized still works: remaining 10 @ WAC 150 → cost 1500, value 2600 → +1100
-    expect(h.cost_basis).toBe("1500.00");
-    expect(h.unrealized_gain).toBe("1100.00");
+    // Unrealized: the second lot is left, 10 @ 200 → cost 2000, value 2600 → +600
+    expect(h.cost_basis).toBe("2000.00");
+    expect(h.unrealized_gain).toBe("600.00");
   });
 
   it("returns null realized_gain for positions with no sells", async () => {
