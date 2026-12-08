@@ -2406,6 +2406,10 @@ export const financeAccount = pgTable(
     iban: text("iban").unique(),
     account_number: text("account_number").notNull(),
     label: text("label").notNull(),
+    // Interest rate entered by hand (basis points, 225 = 2.25 %), the
+    // fallback when no statement reading states one (migration 0333).
+    interest_rate_bp: integer("interest_rate_bp"),
+    interest_rate_note: text("interest_rate_note"),
     // Non-null marks the account as closed: sync ignores it and the
     // manual booking endpoint refuses inserts. Stored as a timestamp
     // (rather than a boolean) so the UI can show *when* it happened

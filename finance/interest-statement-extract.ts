@@ -440,6 +440,14 @@ export interface BookingCandidate {
   transaction_code: string | null;
 }
 
+/** A booking that credits interest: ISO subfamily `INTR`, or "Zins" in purpose or entry text. */
+export function isInterestBooking(c: Pick<BookingCandidate, "purpose" | "entry_text" | "transaction_code">): boolean {
+  return (c.transaction_code ?? "").toUpperCase() === "INTR" || /zins/i.test(`${c.purpose ?? ""} ${c.entry_text ?? ""}`);
+}
+
+/** The same rule in SQL, for `~*` on purpose and entry text. */
+export const INTEREST_BOOKING_PATTERN = "zins";
+
 /** Days around the period's end a booking may lie. */
 export const BOOKING_WINDOW_DAYS = 7;
 
@@ -462,9 +470,7 @@ export function pickInterestBooking(
   for (const c of candidates) {
     if (taken.has(c.id)) continue;
     if (!amounts.some((a) => Math.abs(c.amount - a) < 0.005)) continue;
-    const interestLike =
-      (c.transaction_code ?? "").toUpperCase() === "INTR" || /zins/i.test(`${c.purpose ?? ""} ${c.entry_text ?? ""}`);
-    if (!interestLike) continue;
+    if (!isInterestBooking(c)) continue;
     const distance = Math.abs(daysBetween(ref, c.booking_date.slice(0, 10)));
     if (distance > BOOKING_WINDOW_DAYS) continue;
     if (!best || distance < best.distance) best = { id: c.id, distance };

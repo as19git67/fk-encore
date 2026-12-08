@@ -1845,6 +1845,31 @@ pflegt `finance.admin` als Daten (ab 2023: 1.000 € / 2.000 €).
   Wertpapierabrechnungen (Kupons) zählen nicht.
 - **Test:** –
 
+### FIN-FSA-05 Erwartete Kapitalerträge je Bank lesen
+
+- **Wo:** Abschnitt „Erwartete Kapitalerträge“ unter den Aufträgen
+- **Recht:** `finance.view` (nur Konten, die der Nutzer sieht)
+- **Vorbedingung:** Aufträge des Jahres mit ihren Konten (FIN-FSA-02);
+  für die Schätzung bis Jahresende ein Kontostand und ein Zinssatz, aus
+  einem Auszug (FIN-FSA-04) oder von Hand im Kontodialog unter Finanzen ›
+  Konten („Zinssatz“).
+- **Schritte:**
+  1. Je Bank Auftrag, Erträge bisher, noch erwartet, Summe und Spielraum
+     lesen.
+  2. Pfeil öffnet die Herkunft: Zinsen, Depot (Ausschüttungen, Gewinne und
+     Verluste, steuerpflichtig nach Verlustverrechnung), einbehaltene
+     Steuern, Konten mit Stand und Zinssatz, und jede Buchung, jeder
+     Auszug, jede Ausschüttung und jeder Verkauf mit Betrag.
+- **Ergebnis:** Der Spielraum ist der Auftrag minus der Summe; rot heißt,
+  die Bank wird auf den Rest Steuer einbehalten. Eigene Konten ohne
+  Auftrag stehen als „ohne Auftrag“ darunter, wenn sie Erträge haben.
+- **Fehler und Grenzfälle:** Zinsen zählen im Jahr, in dem ihr Zeitraum
+  endet (Festgeld also im Jahr der Fälligkeit). Fehlt bei einem verzinsten
+  Konto Satz oder Stand, ist die Bank „unvollständig“. Die Vorabpauschale
+  steht nicht in den Belegen und fehlt in der Summe (Hinweis bei der Bank).
+  Erwartete Ausschüttungen sind die des Vorjahrs am selben Tag.
+- **Test:** –
+
 ---
 
 ## BAB: Belegabgleich (`/finanzen/belegabgleich`)
@@ -2046,6 +2071,7 @@ fertig, fehlgeschlagen).
 | FIN-FSA-02 | Auftrag anlegen, bearbeiten oder löschen | view | – |
 | FIN-FSA-03 | Ab einem Jahr ändern | view | – |
 | FIN-FSA-04 | Zinsen aus Kontoauszügen prüfen | view | – |
+| FIN-FSA-05 | Erwartete Kapitalerträge je Bank lesen | view | – |
 | FIN-BAB-01 | Vorschlag übernehmen, bearbeiten, verwerfen | write | – |
 | FIN-ZUG-01 | Zugriff vergeben, ändern, entziehen | finance.admin | – |
 | FIN-KIT-01 | Warteschlange steuern | data.manage | – |

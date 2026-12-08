@@ -23,6 +23,7 @@ import PageSkeleton from '../../components/layout/PageSkeleton.vue'
 import ErrorBanner from '../../components/layout/ErrorBanner.vue'
 import ScrollX from '../../components/layout/ScrollX.vue'
 import InterestReadings from '../../components/finance/InterestReadings.vue'
+import CapitalIncomeForecast from '../../components/finance/CapitalIncomeForecast.vue'
 import { useConfirmAsync } from '../../composables/useConfirmAsync'
 import { useAuthStore } from '../../stores/auth'
 import { formatCurrency } from '../../utils/financeFormat'
@@ -61,6 +62,7 @@ const accounts = ref<Account[]>([])
 const loading = ref(false)
 const loaded = ref(false)
 const error = ref<string | null>(null)
+const forecastRef = ref<InstanceType<typeof CapitalIncomeForecast> | null>(null)
 
 function fail(e: unknown, fallback: string): string {
   return e instanceof Error ? e.message : fallback
@@ -73,6 +75,7 @@ async function load() {
     const [s, all] = await Promise.all([getExemptionSummary(year.value), listExemptionOrders()])
     summary.value = s
     allOrders.value = all.items
+    if (loaded.value) void forecastRef.value?.reload()
   } catch (e: unknown) {
     error.value = fail(e, 'Freistellungsaufträge konnten nicht geladen werden')
   } finally {
@@ -428,6 +431,7 @@ async function remove(o: ExemptionOrder) {
         </ul>
       </details>
 
+      <CapitalIncomeForecast ref="forecastRef" :year="year" />
       <InterestReadings :year="year" :accounts="accounts" />
     </div>
 

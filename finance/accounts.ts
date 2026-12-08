@@ -54,6 +54,9 @@ interface AccountView {
   iban: string | null;
   account_number: string;
   label: string;
+  /** Interest rate entered by hand in basis points (225 = 2.25 %); null when none. */
+  interest_rate_bp: number | null;
+  interest_rate_note: string | null;
   /** Non-null when the account was closed. Closed accounts reject new
    *  bookings (manual + sync) but stay visible for historical access. */
   closed_at: string | null;
@@ -97,6 +100,8 @@ function toView(
     iban: row.iban,
     account_number: row.account_number,
     label: row.label,
+    interest_rate_bp: row.interest_rate_bp,
+    interest_rate_note: row.interest_rate_note,
     closed_at: row.closed_at,
     created_at: row.created_at,
     access_count: accessCount,
@@ -138,6 +143,8 @@ export const listAccounts = api(
           iban: financeAccount.iban,
           account_number: financeAccount.account_number,
           label: financeAccount.label,
+          interest_rate_bp: financeAccount.interest_rate_bp,
+          interest_rate_note: financeAccount.interest_rate_note,
           closed_at: financeAccount.closed_at,
           watch_from: financeAccount.watch_from,
           created_at: financeAccount.created_at,
@@ -363,6 +370,9 @@ interface PatchParams {
   type_kind?: string;
   currency_code?: string;
   account_number?: string;
+  /** Interest rate in basis points (1–2000); null removes it. */
+  interest_rate_bp?: number | null;
+  interest_rate_note?: string | null;
 }
 
 export const updateAccount = api(
@@ -438,6 +448,16 @@ export const updateAccount = api(
         throw APIError.invalidArgument(`unknown currency '${p.currency_code}'`);
       }
       patch.currency_code = currency.code;
+    }
+
+    if (p.interest_rate_bp !== undefined) {
+      if (p.interest_rate_bp !== null && (!Number.isInteger(p.interest_rate_bp) || p.interest_rate_bp <= 0 || p.interest_rate_bp > 2000)) {
+        throw APIError.invalidArgument("interest_rate_bp must be a whole number between 1 and 2000");
+      }
+      patch.interest_rate_bp = p.interest_rate_bp;
+    }
+    if (p.interest_rate_note !== undefined) {
+      patch.interest_rate_note = p.interest_rate_note === null ? null : p.interest_rate_note.trim() || null;
     }
 
     if (Object.keys(patch).length === 0) {

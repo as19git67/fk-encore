@@ -4,7 +4,7 @@ import ExemptionOrdersView from '../views/finance/ExemptionOrdersView.vue'
 import { defaultHandlers } from './handlers'
 import { routeFromParameters } from './storyRoute'
 import { MOCK_ACCOUNTS } from './finance-mock-data'
-import type { ExemptionOrder, ExemptionSummary, InterestReading } from '../api/finance'
+import type { CapitalIncomeForecast, ExemptionOrder, ExemptionSummary, InterestReading } from '../api/finance'
 
 /** Finanzen › Freistellungsaufträge (#1549, stage 1). Synthetic banks and amounts. */
 
@@ -51,9 +51,54 @@ const READINGS: InterestReading[] = [
   },
 ]
 
+const FORECAST: CapitalIncomeForecast = {
+  year: 2025,
+  as_of: '2025-08-15',
+  fx_missing: 0,
+  realised_cents: 103955,
+  expected_cents: 52600,
+  total_cents: 156555,
+  order_cents: 200000,
+  banks: [
+    {
+      bank_name: 'Beispielbank', has_order: true, order_cents: 150000,
+      accounts: [
+        { account_id: 1, label: 'Girokonto', kind: 'cash', balance_cents: 250000, balance_as_of: '2025-08-14', rate_bp: 150, rate_source: 'reading', rate_reading_id: 2, interest_rate_note: null, projected_cents: 1400, incomplete: false },
+        { account_id: 3, label: 'Depot', kind: 'depot', balance_cents: null, balance_as_of: null, rate_bp: null, rate_source: null, rate_reading_id: null, interest_rate_note: null, projected_cents: 0, incomplete: false },
+      ],
+      interest_cents: 4210, interest_projected_cents: 1400, dividends_cents: 61245, dividends_expected_cents: 38000,
+      gains_net_cents: 30000, depot_taxable_cents: 91245, accumulation_tax_cents: 0,
+      realised_cents: 95455, expected_cents: 39400, total_cents: 134855, tax_withheld_cents: 1110, headroom_cents: 15145,
+      incomplete: false, notes: [],
+      sources: [
+        { kind: 'dividend', id: 41, account_id: 3, account_label: 'Depot', date: '2025-03-14', amount_cents: 61245, document_id: null, reading_id: null, label: 'Welt-Indexfonds' },
+        { kind: 'reading', id: 2, account_id: 1, account_label: 'Girokonto', date: '2025-06-30', amount_cents: 4210, document_id: 22, reading_id: 2, label: null },
+        { kind: 'sale', id: 42, account_id: 3, account_label: 'Depot', date: '2025-07-01', amount_cents: 30000, document_id: null, reading_id: null, label: 'Europa-Indexfonds' },
+        { kind: 'expected_dividend', id: 40, account_id: 3, account_label: 'Depot', date: '2025-09-15', amount_cents: 38000, document_id: null, reading_id: null, label: 'Welt-Indexfonds' },
+        { kind: 'projection', id: null, account_id: 1, account_label: 'Girokonto', date: '2025-12-31', amount_cents: 1400, document_id: null, reading_id: null, label: null },
+      ],
+    },
+    {
+      bank_name: 'Musterbank', has_order: true, order_cents: 50000,
+      accounts: [
+        { account_id: 2, label: 'Tagesgeld', kind: 'cash', balance_cents: 1500000, balance_as_of: '2025-08-14', rate_bp: 225, rate_source: 'manual', rate_reading_id: null, interest_rate_note: 'Aktionszins bis 31.12.', projected_cents: 13200, incomplete: false },
+      ],
+      interest_cents: 8500, interest_projected_cents: 13200, dividends_cents: 0, dividends_expected_cents: 0,
+      gains_net_cents: 0, depot_taxable_cents: 0, accumulation_tax_cents: 0,
+      realised_cents: 8500, expected_cents: 13200, total_cents: 21700, tax_withheld_cents: 0, headroom_cents: 28300,
+      incomplete: false, notes: [],
+      sources: [
+        { kind: 'booking', id: 5, account_id: 2, account_label: 'Tagesgeld', date: '2025-06-30', amount_cents: 8500, document_id: 21, reading_id: 1, label: null },
+        { kind: 'projection', id: null, account_id: 2, account_label: 'Tagesgeld', date: '2025-12-31', amount_cents: 13200, document_id: null, reading_id: null, label: null },
+      ],
+    },
+  ],
+}
+
 function handlers(s: ExemptionSummary) {
   return [
     http.get('/api/finance/exemption-orders/summary', () => HttpResponse.json(s)),
+    http.get('/api/finance/exemption-orders/forecast', () => HttpResponse.json(FORECAST)),
     http.get('/api/finance/exemption-orders', () => HttpResponse.json({ items: [...s.banks.flatMap((b) => b.orders), OLD] })),
     http.get('/api/finance/accounts', () => HttpResponse.json({ items: MOCK_ACCOUNTS })),
     http.get('/api/finance/interest-readings', () => HttpResponse.json({ readings: READINGS })),

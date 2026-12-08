@@ -84,18 +84,34 @@ number names the statements, settlements and bookings it comes from.
    (`components/finance/InterestReadings.vue`) on the page. A statement
    that lists several accounts gets one reading for the first match; one
    reading per account is left until a real statement needs it.
-3. **Expected income per bank.** `finance/capital-income.ts` as pure
-   functions over the year's bookings, settlements and readings:
-   realised interest (bookings first, readings without a booking second),
-   projected interest (balance × rate × remaining fraction of the year,
-   per account), realised and expected dividends, Vorabpauschale,
-   tax withheld so far — each figure with its sources (booking ids,
-   settlement ids, reading ids). `interest_rate_bp` on `finance_account`
-   (own migration) with the field in the account dialog.
-   `GET /finance/exemption-orders/forecast?year=` returns the figures per
-   bank; the page shows them in the table next to the order, and a
-   drawer per bank lists the sources with links to the documents and
-   bookings.
+3. **Expected income per bank** — done. Migration 0333: `interest_rate_bp`
+   (1–2000) and `interest_rate_note` on `finance_account`, entered in the
+   account dialog ("Zinssatz", only for accounts that can earn interest).
+   `finance/capital-income.ts` is pure: realised interest (a booking a
+   reading matched counts once, with the reading's amount before tax; a
+   reading without a booking counts by itself; a bare booking counts as
+   booked — never a booking beside its reading, whatever year the reading
+   is in), the rate (newest reading with a rate, else the manual one),
+   projected interest (balance × rate × the days of the year after today;
+   nothing for a year that is over, the whole year for one ahead), expected
+   dividends (last year's payouts of a position still held, on the same day
+   this year, unless one came within 45 days already), and the bank's sum
+   with the headroom (order minus total, a negative total counts as 0).
+   The depot part is the FIFO tax view of the bank's depots
+   (`buildTaxYears`): `taxable` already carries dividends and gains after
+   the loss offset, so it stands for what the bank charges against the
+   order. The Vorabpauschale itself is not in the settlements (only the tax
+   withheld on it), so it is missing from the sum and the bank gets a note
+   saying so. `GET /finance/exemption-orders/forecast?year=` in
+   `finance/capital-income-api.ts`: the banks of the caller's orders of the
+   year with their readable accounts, plus own accounts no order lists,
+   grouped by their bank and shown only with income (loans, cards and cash
+   never); each bank with accounts (balance, rate and its source), parts,
+   notes and every source. Section "Erwartete Kapitalerträge"
+   (`components/finance/CapitalIncomeForecast.vue`) on the page; a row
+   opens its sources with links to statements and bookings. Cash accounts
+   in another currency are taken at face value; depots are converted with
+   the ECB rates like the portfolio.
 4. **Comparison and proposal.** `finance/exemption-proposal.ts` (pure,
    tested): delta per bank, tax expected to be withheld, the proposed
    distribution; `GET /finance/exemption-orders/proposal?year=`. The

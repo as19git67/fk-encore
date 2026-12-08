@@ -6,6 +6,7 @@ import Column from 'primevue/column'
 import Dialog from 'primevue/dialog'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
+import InputNumber from 'primevue/inputnumber'
 import Select from 'primevue/select'
 import ToggleSwitch from 'primevue/toggleswitch'
 import DatePicker from 'primevue/datepicker'
@@ -94,7 +95,13 @@ const editForm = ref({
   closed: false,
   closedAtDate: null as Date | null,
   bankcontact_id: null as number | null,
+  /** Percent, e.g. 2.25 — sent as basis points. */
+  interest_rate: null as number | null,
+  interest_rate_note: '',
 })
+
+/** Accounts that can earn interest; the rate feeds the forecast in Freistellungsaufträge. */
+const earnsInterest = computed(() => !['kredit', 'kreditkarte', 'bargeld', 'depot'].includes(editForm.value.type_kind))
 
 const isEditingCash = computed(() => editForm.value.type_kind === 'bargeld')
 
@@ -121,6 +128,8 @@ function openEdit(acc?: any) {
       closed: !!acc.closed_at,
       closedAtDate: acc.closed_at ? new Date(acc.closed_at) : null,
       bankcontact_id: acc.bankcontact_id ?? null,
+      interest_rate: acc.interest_rate_bp != null ? acc.interest_rate_bp / 100 : null,
+      interest_rate_note: acc.interest_rate_note ?? '',
     }
   } else {
     editId.value = null
@@ -133,6 +142,8 @@ function openEdit(acc?: any) {
       closed: false,
       closedAtDate: null,
       bankcontact_id: null,
+      interest_rate: null,
+      interest_rate_note: '',
     }
   }
   editErrorMsg.value = null
@@ -156,6 +167,13 @@ async function saveAccount() {
         account_number: editForm.value.account_number.trim(),
         iban: editForm.value.iban.trim() || null,
         closed_at: closedAtIso,
+        ...(earnsInterest.value
+          ? {
+              interest_rate_bp:
+                editForm.value.interest_rate === null ? null : Math.round(editForm.value.interest_rate * 100),
+              interest_rate_note: editForm.value.interest_rate_note.trim() || null,
+            }
+          : {}),
       })
       // Link/Unlink bankcontact if changed
       const current = store.byId(editId.value)
@@ -320,6 +338,27 @@ function goToManualBooking() {
         <InputText v-model="editForm.account_number" />
       </div>
       <div class="field"><label>IBAN</label><InputText v-model="editForm.iban" /></div>
+      <template v-if="editId && earnsInterest">
+        <div class="field">
+          <label for="acc-rate">Zinssatz (% p. a.)</label>
+          <InputNumber
+            id="acc-rate"
+            v-model="editForm.interest_rate"
+            locale="de-DE"
+            :min="0.01"
+            :max="20"
+            :min-fraction-digits="0"
+            :max-fraction-digits="2"
+            suffix=" %"
+            placeholder="z. B. 2,25 %"
+          />
+          <small class="hint">Für die Prognose bei den Freistellungsaufträgen. Ein Zinssatz aus einem Kontoauszug geht vor.</small>
+        </div>
+        <div class="field">
+          <label for="acc-rate-note">Notiz zum Zinssatz</label>
+          <InputText id="acc-rate-note" v-model="editForm.interest_rate_note" placeholder="z. B. Aktionszins bis 30.6." />
+        </div>
+      </template>
 
       <div class="field">
         <label>Bankzugang</label>
@@ -420,6 +459,10 @@ function goToManualBooking() {
 .hint-error {
   color: var(--p-red-500);
   font-size: var(--text-base);
+}
+.hint {
+  color: var(--p-text-muted-color);
+  font-size: var(--text-xs);
 }
 .footer-leading-btn {
   margin-right: auto;

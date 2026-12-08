@@ -172,7 +172,7 @@ function emptyYear(year: number): TaxYearFigures {
 }
 
 /** The single taxes of the transactions with a tax, read from their papers. */
-async function loadTaxParts(txIds: number[]): Promise<Map<number, Partial<Record<TaxPartKind, number>> | null>> {
+export async function loadTaxParts(txIds: number[]): Promise<Map<number, Partial<Record<TaxPartKind, number>> | null>> {
   const out = new Map<number, Partial<Record<TaxPartKind, number>> | null>();
   if (txIds.length === 0) return out;
   const rows = await db
