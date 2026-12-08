@@ -15,7 +15,7 @@ export type BlockKind =
   | 'accounts' | 'transactions' | 'analysis' | 'debits' | 'categories'
   | 'documents' | 'document' | 'photos' | 'recaps' | 'albums'
   | 'meters' | 'readings' | 'consumption' | 'trip_plans' | 'home_systems' | 'home_parts'
-  | 'positions' | 'depot_transactions' | 'quotes' | 'news' | 'comments' | 'activity' | 'businesses' | 'business_assets' | 'euer' | 'performance' | 'table' | 'proposal'
+  | 'positions' | 'depot_transactions' | 'quotes' | 'news' | 'comments' | 'activity' | 'businesses' | 'business_assets' | 'euer' | 'capital_income' | 'performance' | 'table' | 'proposal'
 
 /**
  * A chart of a block's rows, derived by the server (`assistant/charts.ts`),

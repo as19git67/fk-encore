@@ -125,6 +125,15 @@ describe("renderTaxWorksheetPdf", () => {
     expect(t).not.toContain("noch keine Werte ausgelesen");
   });
 
+  it("notes the exemption orders under Anlage KAP without a value for the form", async () => {
+    const w = { ...worksheet(null), exemptionOrders: { joint: true, limit_cents: 200000, used_cents: 150000, orders: [{ bank_name: "Beispielbank", owner: "joint", amount_cents: 150000 }] } };
+    const t = await text(await renderTaxWorksheetPdf(w, "2026-10-19"));
+    expect(t).toContain("Freistellungsaufträge 2025 (Hinweis zur Anlage KAP)");
+    expect(t).toContain("Beispielbank (gemeinsam)");
+    expect(t).toContain("1.500,00 €");
+    expect(t).toContain("laut Jahressteuerbescheinigung");
+  });
+
   it("says so when no value is read yet", async () => {
     const t = await text(await renderTaxWorksheetPdf(worksheet(null), "2026-10-19"));
     expect(t).toContain("noch keine Werte ausgelesen");

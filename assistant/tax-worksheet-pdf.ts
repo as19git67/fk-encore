@@ -237,6 +237,15 @@ export function renderTaxWorksheetPdf(w: TaxWorksheet, generatedOn: string): Pro
     row(["", "Einbehaltene Steuern", money(Number(w.depot.taxes))]);
     row(["", "Gebühren", money(Number(w.depot.fees))]);
   }
+  if (w.exemptionOrders) {
+    const e = w.exemptionOrders;
+    const owner: Record<string, string> = { joint: "gemeinsam", self: "eigener", spouse: "Ehegatte" };
+    heading(`Freistellungsaufträge ${w.year} (Hinweis zur Anlage KAP)`);
+    for (const o of e.orders) row(["", `${o.bank_name} (${owner[o.owner] ?? o.owner})`, money(o.amount_cents / 100)]);
+    rule();
+    row(["", `Erteilt von ${money(e.limit_cents / 100)} Sparer-Pauschbetrag${e.joint ? " (zusammen)" : ""}`, money(e.used_cents / 100)], true);
+    row(["", "Kein Wert für das Formular: einzutragen ist der in Anspruch genommene Pauschbetrag laut Jahressteuerbescheinigung der Banken.", ""]);
+  }
 
   if (w.hints.length) {
     heading("Hinweise");

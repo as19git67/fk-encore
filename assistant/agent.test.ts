@@ -248,11 +248,11 @@ describe("the loop", () => {
       { ...answer("Hallo."), usage: { n_ctx: 30000, prompt_tokens: 900, completion_tokens: 4 } },
     ]);
     const res = await runTurn({
-      user: USER, history, question: "Hallo?", tools: [], chat: fn, now: NOW, contextTokens: 7700,
+      user: USER, history, question: "Hallo?", tools: [], chat: fn, now: NOW, contextTokens: 7900,
     });
-    expect(res.context).toMatchObject({ used: 904, window: 30000, historyTurns: 2, keptTurns: 1, digested: 0, budget: 7700 - 1024 });
+    expect(res.context).toMatchObject({ used: 904, window: 30000, historyTurns: 2, keptTurns: 1, digested: 0, budget: 7900 - 1024 });
     expect(res.context.estimated).toBeGreaterThan(0);
-    expect(res.context.estimated).toBeLessThanOrEqual(7700 - 1024);
+    expect(res.context.estimated).toBeLessThanOrEqual(7900 - 1024);
   });
 
   it("budgets against the model's window, learnt from the first reply, and forgets the oldest first", async () => {

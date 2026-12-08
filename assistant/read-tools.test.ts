@@ -900,8 +900,16 @@ describe("tax_worksheet", () => {
     clients.finance.getPortfolio.mockResolvedValue({ years: [{ year: 2025, realized: "210.00", sell_count: 1, realized_complete: true, income: "120.00", dividend_count: 4, fees: "9.90", taxes: "31.60" }] });
     clients.finance.listBusinesses.mockResolvedValue({ items: [{ id: 2, name: "Landwirtschaft Musterhof", kind: "landwirtschaft", tax_section: "anlage-l" }] });
     clients.finance.getBusinessEuer.mockResolvedValue({ total_income: 86000, total_expenses: 249640, result: -163640, afa: { sum: 240000 }, booking_count: 3, hints: [] });
+    clients.finance.getExemptionSummary.mockResolvedValue({
+      household: { joint: true }, limit_cents: 200000, used_cents: 150000,
+      banks: [{ orders: [{ bank_name: "Beispielbank", owner: "joint", amount_cents: 100000 }] }, { orders: [{ bank_name: "Musterbank", owner: "joint", amount_cents: 50000 }] }],
+    });
     const out = await tool("tax_worksheet").run({ year: 2025 }, ctx());
     expect(clients.finance.getBusinessEuer).toHaveBeenCalledWith({ id: 2, year: 2025 });
+    expect(clients.finance.getExemptionSummary).toHaveBeenCalledWith({ year: 2025 });
+    expect(out.text).toContain("== Freistellungsaufträge 2025 (note for Anlage KAP, not a value) ==");
+    expect(out.text).toContain("Beispielbank 1000.00 EUR (joint); Musterbank 500.00 EUR (joint); in all 1500.00 EUR of the Sparer-Pauschbetrag of 2000.00 EUR (joint).");
+    expect(out.text).toContain("never for the orders");
     expect(out.text).toContain("== Landwirtschaft Musterhof (anlage-l, EÜR 2025) ==");
     expect(out.text).toContain("Betriebseinnahmen 860.00 EUR; Betriebsausgaben 2496.40 EUR (AfA 2400.00 EUR included); Verlust -1636.40 EUR from 3 booking(s). Details: euer_report(business_id = 2).");
     expect(clients.documents.listTaxDocuments).toHaveBeenNthCalledWith(2, { year: 2024, tax_return_person: undefined });
@@ -1098,5 +1106,69 @@ describe("what an empty list says (stage 2 of assistent-wegfindung.md)", () => {
     expect(out.rowCount).toBe(0);
     expect(out.hint).toContain("No photos of the previous result match these filters. To search all photos instead, call again without from_previous_result");
     expect(clients.photo.listPhotos).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("exemption orders", () => {
+  const SUMMARY = {
+    year: 2026,
+    household: { joint: true, assessment: "zusammen" },
+    allowance: { single_cents: 100000, joint_cents: 200000 },
+    pools: [{ key: "joint", limit_cents: 200000, used_cents: 150000, remaining_cents: 50000 }],
+    limit_cents: 200000, used_cents: 150000, remaining_cents: 50000,
+    banks: [
+      { bank_name: "Beispielbank", amount_cents: 100000, orders: [{ id: 1, bank_name: "Beispielbank", owner: "joint", amount_cents: 100000, valid_from_tax_year: 2024, valid_to_tax_year: null, accounts: [{ label: "Tagesgeld A" }] }] },
+      { bank_name: "Musterbank", amount_cents: 50000, orders: [{ id: 2, bank_name: "Musterbank", owner: "joint", amount_cents: 50000, valid_from_tax_year: 2026, valid_to_tax_year: null, accounts: [] }] },
+    ],
+    warnings: [],
+  };
+  const PROPOSAL = {
+    year: 2026, withholding_rate: 0.26375,
+    banks: [
+      { bank_name: "Beispielbank", pool: "joint", has_order: true, order_cents: 100000, expected_cents: 160000, delta_cents: -60000, tax_expected_cents: 15825, proposed_cents: 160000, change_cents: 60000, incomplete: false, certificates: [], readings_allowance_cents: 0 },
+      { bank_name: "Musterbank", pool: "joint", has_order: true, order_cents: 50000, expected_cents: 20000, delta_cents: 30000, tax_expected_cents: 0, proposed_cents: 40000, change_cents: -10000, incomplete: false, certificates: [{ document_id: 81, allowance_used_cents: 18000 }], readings_allowance_cents: 0 },
+    ],
+    tax_expected_cents: 15825, tax_after_proposal_cents: 0,
+    warnings: [{ code: "tax_expected", bank_name: "Beispielbank", message: "Bei Beispielbank fällt voraussichtlich Kapitalertragsteuer an." }],
+    unmatched_certificates: [],
+  };
+
+  it("exemption_orders prints the orders, the comparison and the proposal per bank", async () => {
+    clients.finance.getExemptionSummary.mockResolvedValue(SUMMARY);
+    clients.finance.getExemptionProposal.mockResolvedValue(PROPOSAL);
+    const out = await tool("exemption_orders").run({ year: 2026 }, ctx());
+    expect(clients.finance.getExemptionSummary).toHaveBeenCalledWith({ year: 2026 });
+    expect(out.text).toContain("Sparer-Pauschbetrag 2000.00 EUR; orders 1500.00 EUR; not yet allocated 500.00 EUR.");
+    expect(out.text).toContain("Beispielbank: 1000.00 EUR for joint (both spouses), from 2024 (until revoked), accounts Tagesgeld A");
+    expect(out.text).toContain("Beispielbank (joint (both spouses)): order 1000.00 EUR; expected 1600.00 EUR; tax withheld without a change 158.25 EUR; proposed order 1600.00 EUR (+600.00 EUR)");
+    expect(out.text).toContain("annual tax certificate(s): document 81 allowance used 180.00 EUR");
+    expect(out.text).toContain("tax withheld in all: 158.25 EUR as the orders stand, 0.00 EUR with the proposal.");
+    expect(out.text).toContain("- Bei Beispielbank fällt voraussichtlich Kapitalertragsteuer an.");
+    expect(out.block).toMatchObject({ kind: "capital_income", route: "/finanzen/freistellungsauftraege?year=2026" });
+    expect(out.block?.rows.map((r) => [r.bank_name, r.proposed_cents, r.tax_cents])).toEqual([["Beispielbank", 160000, 15825], ["Musterbank", 40000, 0]]);
+  });
+
+  it("exemption_orders still lists the orders when the comparison fails", async () => {
+    clients.finance.getExemptionSummary.mockResolvedValue(SUMMARY);
+    clients.finance.getExemptionProposal.mockRejectedValue(new Error("down"));
+    const out = await tool("exemption_orders").run({}, ctx());
+    expect(out.text).toContain("Musterbank: 500.00 EUR");
+    expect(out.text).not.toContain("== Comparison");
+    expect(out.block?.rows.map((r) => [r.bank_name, r.expected_cents])).toEqual([["Beispielbank", null], ["Musterbank", null]]);
+  });
+
+  it("capital_income_forecast prints income, projection and headroom per bank", async () => {
+    clients.finance.getCapitalIncomeForecast.mockResolvedValue({
+      year: 2026, as_of: "2026-10-15", realised_cents: 42000, expected_cents: 18000, total_cents: 60000, order_cents: 50000, fx_missing: 0,
+      banks: [{
+        bank_name: "Musterbank", has_order: true, order_cents: 50000, interest_cents: 42000, interest_projected_cents: 18000, dividends_cents: 0, dividends_expected_cents: 0,
+        depot_taxable_cents: 0, realised_cents: 42000, expected_cents: 18000, total_cents: 60000, tax_withheld_cents: 0, headroom_cents: -10000, incomplete: false,
+        notes: [], accounts: [{ label: "Tagesgeld B", rate_bp: 250, rate_source: "reading" }],
+      }],
+    });
+    const out = await tool("capital_income_forecast").run({ year: 2026 }, ctx());
+    expect(out.text).toContain("realised so far 420.00 EUR, still expected 180.00 EUR, total 600.00 EUR against orders of 500.00 EUR.");
+    expect(out.text).toContain("Musterbank: interest 420.00 EUR so far + 180.00 EUR projected; dividends 0.00 EUR so far + 0.00 EUR expected; total 600.00 EUR; order 500.00 EUR, exceeded by 100.00 EUR; rates Tagesgeld B 2.50 % (from a statement)");
+    expect(out.block?.rows[0]).toMatchObject({ bank_name: "Musterbank", expected_cents: 60000, headroom_cents: -10000 });
   });
 });

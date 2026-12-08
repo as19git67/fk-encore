@@ -44,6 +44,14 @@ describe("displayOf", () => {
       .toMatchObject({ value: "AfA 100,00 € · BW 1.900,00 €" });
   });
 
+  it("shows a bank's order, expected income and the tax or headroom", () => {
+    expect(displayOf("capital_income", { bank_name: "Beispielbank", order_cents: 100000, expected_cents: 160000, tax_cents: 15825, proposed_cents: 160000 }))
+      .toMatchObject({ title: "Beispielbank", subtitle: "Auftrag 1.000,00\u00a0€ · erwartet 1.600,00\u00a0€ · Vorschlag 1.600,00\u00a0€", value: "Steuer 158,25\u00a0€", tone: "out" });
+    expect(displayOf("capital_income", { bank_name: "Musterbank", order_cents: 0, expected_cents: 20000, headroom_cents: null }))
+      .toMatchObject({ subtitle: "kein Auftrag · erwartet 200,00\u00a0€", tone: "neutral" });
+    expect(displayOf("capital_income", { bank_name: "Musterbank", order_cents: 50000, expected_cents: 20000, headroom_cents: 30000 }).value).toBe("frei 300,00\u00a0€");
+  });
+
   it("shows a quote with its change", () => {
     const d = displayOf("quotes", { key: "x", name: "Fonds", status: "ok", value: "1000", currency: "EUR", price: "101.5", change_percent: "1.2", news_unread: 2 });
     expect(d).toMatchObject({ subtitle: "1.000,00 € · 2 neue Nachrichten", value: "101,50 € · +1.2 %", tone: "in" });

@@ -1892,6 +1892,24 @@ pflegt `finance.admin` als Daten (ab 2023: 1.000 € / 2.000 €).
   ein Hinweis da; Bescheinigungen ohne passende Bank stehen darunter.
 - **Test:** –
 
+### FIN-FSA-07 Den Assistenten fragen
+
+- **Wo:** Assistent (`/assistent`)
+- **Recht:** `finance.view` und `module.assistant`
+- **Vorbedingung:** Aufträge des Jahres (FIN-FSA-02).
+- **Schritte:**
+  1. Fragen wie „Wie sollte ich meine Freistellungsaufträge verteilen?“
+     oder „Wie viele Zinsen bekomme ich dieses Jahr noch?“ stellen.
+  2. Die Antwort nennt Aufträge, erwartete Erträge, Steuer und Vorschlag
+     je Bank; die Zeilen daneben öffnen die Seite des Jahres.
+- **Ergebnis:** Dieselben Zahlen wie auf der Seite (FIN-FSA-05 und -06).
+  Der Assistent ändert keinen Auftrag; das geschieht bei der Bank und
+  danach auf der Seite.
+- **Fehler und Grenzfälle:** Die Ausfüllhilfe der Steuer nennt die
+  Aufträge unter Anlage KAP nur als Hinweis. In die Anlage gehört der
+  verbrauchte Pauschbetrag laut Jahressteuerbescheinigung.
+- **Test:** –
+
 ---
 
 ## BAB: Belegabgleich (`/finanzen/belegabgleich`)
@@ -2095,6 +2113,7 @@ fertig, fehlgeschlagen).
 | FIN-FSA-04 | Zinsen aus Kontoauszügen prüfen | view | – |
 | FIN-FSA-05 | Erwartete Kapitalerträge je Bank lesen | view | – |
 | FIN-FSA-06 | Vorschlag zur Verteilung übernehmen | view | – |
+| FIN-FSA-07 | Den Assistenten fragen | view | – |
 | FIN-BAB-01 | Vorschlag übernehmen, bearbeiten, verwerfen | write | – |
 | FIN-ZUG-01 | Zugriff vergeben, ändern, entziehen | finance.admin | – |
 | FIN-KIT-01 | Warteschlange steuern | data.manage | – |

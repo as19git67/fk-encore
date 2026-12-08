@@ -65,6 +65,7 @@ export const BLOCK_TITLES: Record<string, string> = {
   businesses: "Betriebe",
   business_assets: "Anlagegüter und Flächen",
   euer: "Einnahmen-Überschuss-Rechnung",
+  capital_income: "Freistellungsaufträge und Kapitalerträge",
   performance: "Wertentwicklung",
   proposal: "Vorschlag",
   table: "Ergebnis",
@@ -251,6 +252,23 @@ export function displayOf(kind: string, r: Row, columns: string[] = genericColum
         tone: r.kind === "expense" ? "out" : r.kind === "income" ? "in" : "neutral",
         route: route(r),
       };
+    case "capital_income": {
+      // Amounts in cents: the order, the expected income, and either the tax
+      // withheld with the proposal (exemption_orders) or the headroom (forecast).
+      const c = (v: unknown) => (has(v) ? formatMoney(Number(v) / 100) : "");
+      const headroom = num(r.headroom_cents);
+      return {
+        title: str(r.bank_name),
+        subtitle: join([
+          has(r.order_cents) && Number(r.order_cents) ? `Auftrag ${c(r.order_cents)}` : "kein Auftrag",
+          has(r.expected_cents) ? `erwartet ${c(r.expected_cents)}` : "",
+          has(r.proposed_cents) ? `Vorschlag ${c(r.proposed_cents)}` : "",
+        ]),
+        value: num(r.tax_cents) ? `Steuer ${c(r.tax_cents)}` : headroom !== null ? (headroom >= 0 ? `frei ${c(headroom)}` : `über ${c(-headroom)}`) : undefined,
+        tone: num(r.tax_cents) || (headroom !== null && headroom < 0) ? "out" : "neutral",
+        route: route(r),
+      };
+    }
     case "positions": {
       const gain = has(r.unrealized_gain)
         ? `${formatMoney(r.unrealized_gain, r.currency)}${r.unrealized_gain_pct ? ` (${str(r.unrealized_gain_pct)} %)` : ""}`

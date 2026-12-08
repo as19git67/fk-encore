@@ -97,6 +97,7 @@ const TITLES: Record<string, string> = {
   businesses: 'Betriebe',
   business_assets: 'Anlagegüter und Flächen',
   euer: 'Einnahmen-Überschuss-Rechnung',
+  capital_income: 'Freistellungsaufträge und Kapitalerträge',
   performance: 'Wertentwicklung',
   table: 'Ergebnis',
 }
@@ -224,6 +225,12 @@ const genericColumns = computed(() => {
 })
 
 /** The second scalar column names a row better than its id; fall back to the first. */
+/** The line the server built for the row (`display` from present.ts). */
+function displayOf(r: Row): { title: string; subtitle?: string; value?: string } {
+  const d = r.display as { title?: string; subtitle?: string; value?: string } | undefined
+  return { title: d?.title ?? str(r.bank_name ?? r.name), subtitle: d?.subtitle, value: d?.value }
+}
+
 function titleOf(r: Row): string {
   const key = genericColumns.value[1] ?? genericColumns.value[0]
   return key ? str(r[key]) : ''
@@ -438,6 +445,19 @@ const analysisGroups = computed(() =>
             <span class="row-sub">{{ r.kind === 'income' ? 'Einnahme' : r.kind === 'expense' ? 'Ausgabe' : 'AfA' }}{{ r.count ? ` · ${str(r.count)} ${r.kind === 'afa' ? 'Anlagegüter' : 'Buchungen'}` : '' }}</span>
           </span>
           <span class="row-amount">{{ money(r.sum) }}</span>
+        </component>
+      </li>
+    </ul>
+
+    <!-- Exemption orders and capital income per bank: the server's own line (display) -->
+    <ul v-else-if="block.kind === 'capital_income'" class="rows">
+      <li v-for="r in shown" :key="str(r.id)">
+        <component :is="r.route ? 'RouterLink' : 'div'" :to="r.route ? str(r.route) : undefined" :class="['row', 'scroll-anchor', { 'row--static': !r.route }]" :data-anchor="r.route ? anchorFor(r) : undefined" @click="r.route && remember(r)">
+          <span class="row-main">
+            <span class="row-title">{{ displayOf(r).title }}</span>
+            <span v-if="displayOf(r).subtitle" class="row-sub">{{ displayOf(r).subtitle }}</span>
+          </span>
+          <span v-if="displayOf(r).value" class="row-amount">{{ displayOf(r).value }}</span>
         </component>
       </li>
     </ul>

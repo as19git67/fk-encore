@@ -28,6 +28,9 @@ export const clients = {
     getBusiness: vi.fn(),
     getBusinessEuer: vi.fn(),
     listBusinessDocuments: vi.fn(),
+    getExemptionSummary: vi.fn(),
+    getExemptionProposal: vi.fn(),
+    getCapitalIncomeForecast: vi.fn(),
   },
   documents: {
     listDocumentCategories: vi.fn(),

@@ -52,6 +52,7 @@ export type BlockKind =
   | "businesses"
   | "business_assets"
   | "euer"
+  | "capital_income"
   | "performance"
   | "proposal"
   | "table";
