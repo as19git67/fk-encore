@@ -112,14 +112,31 @@ number names the statements, settlements and bookings it comes from.
    opens its sources with links to statements and bookings. Cash accounts
    in another currency are taken at face value; depots are converted with
    the ECB rates like the portfolio.
-4. **Comparison and proposal.** `finance/exemption-proposal.ts` (pure,
-   tested): delta per bank, tax expected to be withheld, the proposed
-   distribution; `GET /finance/exemption-orders/proposal?year=`. The
-   cross-check against `document_tax_value` of the household's
-   Jahressteuerbescheinigungen and against the year-end readings. The
-   page gets the proposal column and a "Vorschlag übernehmen" action that
-   fills the edit dialogs, one bank at a time, and the warnings (sum over
-   the allowance, certificate over the order, projection incomplete).
+4. **Comparison and proposal** — done. `finance/exemption-proposal.ts`
+   (pure): per bank the order against the expected total of the forecast,
+   the delta, and the tax withheld on the overshoot (`WITHHOLDING_RATE`,
+   25 % plus 5.5 % Soli; church tax is unknown to the app and left out,
+   the page says so). The proposal hands out each pool's allowance in
+   proportion to the expected income of its banks, in 10 € steps, the
+   steps left by rounding to the largest remainders (`distribute`); a bank
+   without an order takes part only above 10 € expected; a pool with no
+   expected income keeps its orders (no proposal). A bank's pool is the
+   joint pool under joint assessment, else the owner of its largest order,
+   a bank without an order the caller's own. Warnings: tax expected, at
+   least 100 € unused, certificate or statements over the order, forecast
+   incomplete, several orders at one bank (proposal not applied there).
+   `GET /finance/exemption-orders/proposal?year=` in
+   `finance/exemption-proposal-api.ts` loads summary and forecast, the
+   Jahressteuerbescheinigungen of the year the caller may see
+   (`document_tax_value`, `sparer_pauschbetrag` and `kapitalertragsteuer`;
+   matched to a bank when sender and bank name contain one another,
+   letters only; the rest listed as unmatched) and the allowance used per
+   the year's statement readings of the bank's accounts. Section
+   "Vergleich und Vorschlag" (`components/finance/ExemptionProposal.vue`):
+   "Übernehmen" opens the order dialog with the proposed amount — the
+   order itself when it starts in the year, "Ab {Jahr} ändern" when it is
+   older, a new order with the bank's accounts when there is none. The
+   over-allowance warning stays with the summary of stage 1.
 5. **Assistant and worksheet.** The two read tools, their bench cases,
    the note under Anlage KAP in the tax worksheet, and the entry in
    `CLAUDE.md`'s list of plans marked done.

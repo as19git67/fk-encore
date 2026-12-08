@@ -3535,3 +3535,53 @@ export interface CapitalIncomeForecast {
 export async function getCapitalIncomeForecast(year: number): Promise<CapitalIncomeForecast> {
   return apiFetch(`/finance/exemption-orders/forecast?year=${year}`)
 }
+
+// ─── Comparison and proposal (#1549, stage 4) ────────────────────────────
+
+export type ProposalWarningCode =
+  | 'tax_expected'
+  | 'unused_allowance'
+  | 'certificate_over_order'
+  | 'reading_over_order'
+  | 'projection_incomplete'
+  | 'several_orders'
+
+export interface ProposalCertificate {
+  document_id: number
+  sender: string | null
+  title: string | null
+  allowance_used_cents: number | null
+  withheld_cents: number | null
+}
+
+export interface ProposalBank {
+  bank_name: string
+  pool: AllowancePoolKey
+  has_order: boolean
+  order_id: number | null
+  order_count: number
+  order_cents: number
+  expected_cents: number
+  delta_cents: number
+  tax_expected_cents: number
+  proposed_cents: number | null
+  change_cents: number | null
+  certificates: ProposalCertificate[]
+  readings_allowance_cents: number
+  incomplete: boolean
+  account_ids: number[]
+}
+
+export interface ExemptionProposal {
+  year: number
+  withholding_rate: number
+  banks: ProposalBank[]
+  tax_expected_cents: number
+  tax_after_proposal_cents: number
+  warnings: { code: ProposalWarningCode; bank_name: string | null; message: string }[]
+  unmatched_certificates: ProposalCertificate[]
+}
+
+export async function getExemptionProposal(year: number): Promise<ExemptionProposal> {
+  return apiFetch(`/finance/exemption-orders/proposal?year=${year}`)
+}

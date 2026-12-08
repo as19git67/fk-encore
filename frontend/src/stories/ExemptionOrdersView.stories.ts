@@ -4,7 +4,7 @@ import ExemptionOrdersView from '../views/finance/ExemptionOrdersView.vue'
 import { defaultHandlers } from './handlers'
 import { routeFromParameters } from './storyRoute'
 import { MOCK_ACCOUNTS } from './finance-mock-data'
-import type { CapitalIncomeForecast, ExemptionOrder, ExemptionSummary, InterestReading } from '../api/finance'
+import type { CapitalIncomeForecast, ExemptionOrder, ExemptionProposal, ExemptionSummary, InterestReading } from '../api/finance'
 
 /** Finanzen › Freistellungsaufträge (#1549, stage 1). Synthetic banks and amounts. */
 
@@ -95,10 +95,33 @@ const FORECAST: CapitalIncomeForecast = {
   ],
 }
 
+const PROPOSAL: ExemptionProposal = {
+  year: 2025,
+  withholding_rate: 0.26375,
+  tax_expected_cents: 0,
+  tax_after_proposal_cents: 0,
+  banks: [
+    {
+      bank_name: 'Beispielbank', pool: 'joint', has_order: true, order_id: 1, order_count: 1, order_cents: 150000, expected_cents: 134855,
+      delta_cents: 15145, tax_expected_cents: 0, proposed_cents: 172000, change_cents: 22000, readings_allowance_cents: 0, incomplete: false,
+      account_ids: [1, 3],
+      certificates: [{ document_id: 31, sender: 'Beispielbank AG', title: 'Jahressteuerbescheinigung 2025', allowance_used_cents: 98000, withheld_cents: 0 }],
+    },
+    {
+      bank_name: 'Musterbank', pool: 'joint', has_order: true, order_id: 2, order_count: 1, order_cents: 50000, expected_cents: 21700,
+      delta_cents: 28300, tax_expected_cents: 0, proposed_cents: 28000, change_cents: -22000, readings_allowance_cents: 12345, incomplete: false,
+      account_ids: [2], certificates: [],
+    },
+  ],
+  warnings: [{ code: 'unused_allowance', bank_name: 'Musterbank', message: 'Musterbank: 283,00 € des Auftrags werden voraussichtlich nicht gebraucht.' }],
+  unmatched_certificates: [],
+}
+
 function handlers(s: ExemptionSummary) {
   return [
     http.get('/api/finance/exemption-orders/summary', () => HttpResponse.json(s)),
     http.get('/api/finance/exemption-orders/forecast', () => HttpResponse.json(FORECAST)),
+    http.get('/api/finance/exemption-orders/proposal', () => HttpResponse.json(PROPOSAL)),
     http.get('/api/finance/exemption-orders', () => HttpResponse.json({ items: [...s.banks.flatMap((b) => b.orders), OLD] })),
     http.get('/api/finance/accounts', () => HttpResponse.json({ items: MOCK_ACCOUNTS })),
     http.get('/api/finance/interest-readings', () => HttpResponse.json({ readings: READINGS })),

@@ -1,0 +1,188 @@
+/**
+ * Comparison and proposal for the caller's exemption orders
+ * (documentation/plans/freistellungsauftraege.md, stage 4, issue #1549):
+ * `GET /finance/exemption-orders/proposal?year=`.
+ *
+ * Loads the summary of the orders, the income forecast per bank, the
+ * Jahressteuerbescheinigungen of the year the caller may see
+ * (`document_tax_value`, kind `jahressteuerbescheinigung`) and the
+ * allowance used per the year's statement readings; the comparison and
+ * the proposal are computed in finance/exemption-proposal.ts.
+ */
+
+import { api, APIError, Query } from "encore.dev/api";
+import { getAuthData } from "~encore/auth";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
+
+import db from "../db/database";
+import { documents, documentTaxValue, financeInterestReading } from "../db/schema";
+import { loadUserGroupIds, visibleDocumentsWhere } from "../documents/visibility";
+import { requirePermission } from "../user/auth-handler";
+import { getCapitalIncomeForecast } from "./capital-income-api";
+import { getExemptionSummary } from "./exemption-orders";
+import {
+  buildProposal,
+  WITHHOLDING_RATE,
+  type CertificateIn,
+  type ProposalBankIn,
+  type ProposalWarningCode,
+  type ReadingAllowanceIn,
+} from "./exemption-proposal";
+import type { PoolKey } from "./exemption-summary";
+
+export interface ProposalCertificate {
+  document_id: number;
+  sender: string | null;
+  title: string | null;
+  allowance_used_cents: number | null;
+  withheld_cents: number | null;
+}
+
+export interface ProposalBankView {
+  bank_name: string;
+  /** "joint" | "self" | "spouse" */
+  pool: string;
+  has_order: boolean;
+  order_id: number | null;
+  order_count: number;
+  order_cents: number;
+  expected_cents: number;
+  delta_cents: number;
+  tax_expected_cents: number;
+  proposed_cents: number | null;
+  change_cents: number | null;
+  certificates: ProposalCertificate[];
+  readings_allowance_cents: number;
+  incomplete: boolean;
+  /** The bank's accounts, to fill a new order's account list. */
+  account_ids: number[];
+}
+
+export interface ProposalWarningView {
+  code: ProposalWarningCode;
+  bank_name: string | null;
+  message: string;
+}
+
+export interface ProposalResponse {
+  year: number;
+  /** 0.26375: Kapitalertragsteuer plus Solidaritätszuschlag, without church tax. */
+  withholding_rate: number;
+  banks: ProposalBankView[];
+  tax_expected_cents: number;
+  tax_after_proposal_cents: number;
+  warnings: ProposalWarningView[];
+  unmatched_certificates: ProposalCertificate[];
+}
+
+const key = (name: string) => name.trim().toLocaleLowerCase("de-DE");
+
+export const getExemptionProposal = api(
+  { expose: true, method: "GET", path: "/finance/exemption-orders/proposal", auth: true },
+  async ({ year: y }: { year?: Query<number> }): Promise<ProposalResponse> => {
+    const auth = getAuthData()!;
+    requirePermission(auth, "finance.view");
+    const userId = Number(auth.userID);
+    const year = y ?? new Date().getFullYear();
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) throw APIError.invalidArgument("year must be between 2000 and 2100");
+
+    const [summary, forecast] = await Promise.all([getExemptionSummary({ year }), getCapitalIncomeForecast({ year })]);
+    const ordersByBank = new Map(summary.banks.map((b) => [key(b.bank_name), b]));
+    const ownPool: PoolKey = summary.household.joint ? "joint" : "self";
+
+    const banks: (ProposalBankIn & { account_ids: number[] })[] = forecast.banks.map((f) => {
+      const group = ordersByBank.get(key(f.bank_name));
+      const orders = group?.orders ?? [];
+      const largest = [...orders].sort((a, b) => b.amount_cents - a.amount_cents)[0];
+      const pool: PoolKey = summary.household.joint ? "joint" : largest ? (largest.owner === "joint" ? "self" : largest.owner) : ownPool;
+      return {
+        bank_name: f.bank_name,
+        pool,
+        order_cents: group?.amount_cents ?? 0,
+        has_order: orders.length > 0,
+        order_id: orders.length === 1 ? orders[0].id : null,
+        order_count: orders.length,
+        expected_cents: f.total_cents,
+        incomplete: f.incomplete,
+        account_ids: f.accounts.map((a) => a.account_id),
+      };
+    });
+
+    // Allowance used per the statement readings of the year, per bank.
+    const accountBank = new Map<number, string>();
+    for (const b of banks) for (const id of b.account_ids) accountBank.set(id, b.bank_name);
+    const readingRows = accountBank.size
+      ? await db
+          .select({
+            account_id: financeInterestReading.account_id,
+            document_id: financeInterestReading.document_id,
+            allowance: financeInterestReading.allowance_used_cents,
+          })
+          .from(financeInterestReading)
+          .innerJoin(documents, eq(documents.id, financeInterestReading.document_id))
+          .where(
+            and(
+              inArray(financeInterestReading.account_id, [...accountBank.keys()]),
+              ne(financeInterestReading.status, "rejected"),
+              sql`${financeInterestReading.allowance_used_cents} IS NOT NULL`,
+              sql`left(coalesce(${financeInterestReading.period_to}::text, ${documents.doc_date}::text), 4) = ${String(year)}`,
+            ),
+          )
+      : [];
+    const readings: ReadingAllowanceIn[] = readingRows
+      .filter((r) => r.account_id !== null && r.allowance !== null)
+      .map((r) => ({ bank_name: accountBank.get(r.account_id!)!, document_id: r.document_id, allowance_used_cents: r.allowance! }));
+
+    // Jahressteuerbescheinigungen of the year the caller may see.
+    const groupIds = await loadUserGroupIds(userId);
+    const certRows = await db
+      .select({
+        document_id: documentTaxValue.document_id,
+        field_key: documentTaxValue.field_key,
+        value: documentTaxValue.value,
+        sender: documents.sender,
+        title: documents.title,
+      })
+      .from(documentTaxValue)
+      .innerJoin(documents, eq(documents.id, documentTaxValue.document_id))
+      .where(
+        and(
+          eq(documentTaxValue.tax_year, year),
+          eq(documentTaxValue.evidence_kind, "jahressteuerbescheinigung"),
+          inArray(documentTaxValue.field_key, ["sparer_pauschbetrag", "kapitalertragsteuer"]),
+          ne(documentTaxValue.status, "rejected"),
+          visibleDocumentsWhere(userId, groupIds),
+        ),
+      );
+    const certById = new Map<number, CertificateIn>();
+    for (const r of certRows) {
+      const c = certById.get(r.document_id) ?? {
+        document_id: r.document_id,
+        sender: r.sender,
+        title: r.title,
+        allowance_used_cents: null,
+        withheld_cents: null,
+      };
+      if (r.field_key === "sparer_pauschbetrag") c.allowance_used_cents = (c.allowance_used_cents ?? 0) + Number(r.value);
+      else c.withheld_cents = (c.withheld_cents ?? 0) + Number(r.value);
+      certById.set(r.document_id, c);
+    }
+
+    const proposal = buildProposal({
+      pools: summary.pools.map((p) => ({ key: p.key, limit_cents: p.limit_cents })),
+      banks,
+      certificates: [...certById.values()],
+      readings,
+    });
+    const accountsOf = new Map(banks.map((b) => [b.bank_name, b.account_ids]));
+    return {
+      year,
+      withholding_rate: WITHHOLDING_RATE,
+      banks: proposal.banks.map((b) => ({ ...b, account_ids: accountsOf.get(b.bank_name) ?? [] })),
+      tax_expected_cents: proposal.tax_expected_cents,
+      tax_after_proposal_cents: proposal.tax_after_proposal_cents,
+      warnings: proposal.warnings.map((w) => ({ code: w.code, bank_name: w.bank_name ?? null, message: w.message })),
+      unmatched_certificates: proposal.unmatched_certificates,
+    };
+  },
+);

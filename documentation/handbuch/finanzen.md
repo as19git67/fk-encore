@@ -1870,6 +1870,28 @@ pflegt `finance.admin` als Daten (ab 2023: 1.000 € / 2.000 €).
   Erwartete Ausschüttungen sind die des Vorjahrs am selben Tag.
 - **Test:** –
 
+### FIN-FSA-06 Vorschlag zur Verteilung übernehmen
+
+- **Wo:** Abschnitt „Vergleich und Vorschlag“ unter den erwarteten Kapitalerträgen
+- **Recht:** `finance.view`
+- **Vorbedingung:** Erwartete Erträge je Bank (FIN-FSA-05).
+- **Schritte:**
+  1. Je Bank Auftrag, erwartete Erträge, die Steuer, die ohne Änderung
+     einbehalten würde, den Vorschlag und die Änderung lesen.
+  2. „Übernehmen“ öffnet den Auftrag mit dem vorgeschlagenen Betrag; ein
+     Auftrag aus einem früheren Jahr wird „Ab {Jahr} geändert“, eine Bank
+     ohne Auftrag bekommt einen neuen mit ihren Konten.
+  3. Im Dialog prüfen und speichern.
+- **Ergebnis:** Der Pauschbetrag ist im Verhältnis der erwarteten Erträge
+  verteilt, in Schritten von 10 €. Erst „Speichern“ ändert etwas.
+- **Fehler und Grenzfälle:** Die Steuer rechnet mit 26,375 % ohne
+  Kirchensteuer. Eine Bank ohne Auftrag bekommt nur einen vorgeschlagen,
+  wenn mehr als 10 € erwartet werden. Bei mehreren Aufträgen einer Bank
+  ist „Übernehmen“ gesperrt. Nennt die Jahressteuerbescheinigung (oder
+  ein Kontoauszug) mehr verbrauchten Pauschbetrag als der Auftrag, steht
+  ein Hinweis da; Bescheinigungen ohne passende Bank stehen darunter.
+- **Test:** –
+
 ---
 
 ## BAB: Belegabgleich (`/finanzen/belegabgleich`)
@@ -2072,6 +2094,7 @@ fertig, fehlgeschlagen).
 | FIN-FSA-03 | Ab einem Jahr ändern | view | – |
 | FIN-FSA-04 | Zinsen aus Kontoauszügen prüfen | view | – |
 | FIN-FSA-05 | Erwartete Kapitalerträge je Bank lesen | view | – |
+| FIN-FSA-06 | Vorschlag zur Verteilung übernehmen | view | – |
 | FIN-BAB-01 | Vorschlag übernehmen, bearbeiten, verwerfen | write | – |
 | FIN-ZUG-01 | Zugriff vergeben, ändern, entziehen | finance.admin | – |
 | FIN-KIT-01 | Warteschlange steuern | data.manage | – |
