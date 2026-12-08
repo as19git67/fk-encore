@@ -24,13 +24,14 @@ import ErrorBanner from '../../components/layout/ErrorBanner.vue'
 import ScrollX from '../../components/layout/ScrollX.vue'
 import InterestReadings from '../../components/finance/InterestReadings.vue'
 import CapitalIncomeForecast from '../../components/finance/CapitalIncomeForecast.vue'
+import ExemptionProposal from '../../components/finance/ExemptionProposal.vue'
 import { useConfirmAsync } from '../../composables/useConfirmAsync'
 import { useAuthStore } from '../../stores/auth'
 import { formatCurrency } from '../../utils/financeFormat'
 import { searchDocuments, type SearchDocumentSummary } from '../../api/documents'
 import {
   createExemptionOrder, deleteExemptionOrder, getExemptionSummary, listAccounts, listExemptionOrders, updateExemptionOrder,
-  type Account, type AllowancePoolKey, type ExemptionOrder, type ExemptionOrderOwner, type ExemptionSummary,
+  type Account, type AllowancePoolKey, type ProposalBank, type ExemptionOrder, type ExemptionOrderOwner, type ExemptionSummary,
 } from '../../api/finance'
 
 const route = useRoute()
@@ -63,6 +64,7 @@ const loading = ref(false)
 const loaded = ref(false)
 const error = ref<string | null>(null)
 const forecastRef = ref<InstanceType<typeof CapitalIncomeForecast> | null>(null)
+const proposalRef = ref<InstanceType<typeof ExemptionProposal> | null>(null)
 
 function fail(e: unknown, fallback: string): string {
   return e instanceof Error ? e.message : fallback
@@ -75,7 +77,10 @@ async function load() {
     const [s, all] = await Promise.all([getExemptionSummary(year.value), listExemptionOrders()])
     summary.value = s
     allOrders.value = all.items
-    if (loaded.value) void forecastRef.value?.reload()
+    if (loaded.value) {
+      void forecastRef.value?.reload()
+      void proposalRef.value?.reload()
+    }
   } catch (e: unknown) {
     error.value = fail(e, 'Freistellungsaufträge konnten nicht geladen werden')
   } finally {
@@ -196,6 +201,26 @@ function openEdit(o: ExemptionOrder) {
 }
 
 /** A new order from the shown year on; the old one ends the year before. */
+/**
+ * "Übernehmen" in the proposal: the bank's order opened with the proposed
+ * amount — edited in place when it starts this year, otherwise changed from
+ * this year on; a bank without an order gets a new one with its accounts.
+ */
+function applyProposal(b: ProposalBank) {
+  if (b.proposed_cents === null) return
+  const order = b.order_id !== null ? allOrders.value.find((o) => o.id === b.order_id) : undefined
+  if (order) {
+    if (order.valid_from_tax_year === year.value) openEdit(order)
+    else openChangeFrom(order)
+  } else {
+    openCreate()
+    form.value.bank_name = b.bank_name
+    form.value.owner = b.pool
+    form.value.account_ids = b.account_ids.filter((id) => accounts.value.some((a) => a.id === id))
+  }
+  form.value.amount = b.proposed_cents / 100
+}
+
 function openChangeFrom(o: ExemptionOrder) {
   editing.value = null
   supersedes.value = o
@@ -432,6 +457,7 @@ async function remove(o: ExemptionOrder) {
       </details>
 
       <CapitalIncomeForecast ref="forecastRef" :year="year" />
+      <ExemptionProposal ref="proposalRef" :year="year" @apply="applyProposal" />
       <InterestReadings :year="year" :accounts="accounts" />
     </div>
 
