@@ -26,7 +26,7 @@ function summary(over = false): ExemptionSummary {
   const used = orders.reduce((s, o) => s + o.amount_cents, 0)
   return {
     year: 2025,
-    household: { year: 2025, assessment: 'zusammen', joint: true, persons: [{ role: 'self', name: 'Max Muster' }, { role: 'spouse', name: 'Erika Muster' }] },
+    household: { year: 2025, assessment: 'zusammen', joint: true, persons: [{ role: 'self', name: 'Max Muster', church_tax_pct: 9 }, { role: 'spouse', name: 'Erika Muster', church_tax_pct: null }] },
     allowance: { valid_from_tax_year: 2023, single_cents: 100000, joint_cents: 200000 },
     pools: [{ key: 'joint', limit_cents: 200000, used_cents: used, remaining_cents: 200000 - used, order_ids: orders.map((o) => o.id) }],
     limit_cents: 200000,
@@ -100,19 +100,20 @@ const FORECAST: CapitalIncomeForecast = {
 const PROPOSAL: ExemptionProposal = {
   year: 2025,
   withholding_rate: 0.26375,
+  church_tax: [{ role: 'self', name: 'Max Muster', church_tax_pct: 9 }, { role: 'spouse', name: 'Erika Muster', church_tax_pct: null }],
   tax_expected_cents: 0,
   tax_after_proposal_cents: 0,
   banks: [
     {
       bank_name: 'Beispielbank', pool: 'joint', has_order: true, order_id: 1, order_count: 1, order_cents: 150000, expected_cents: 134855,
       delta_cents: 15145, tax_expected_cents: 0, proposed_cents: 172000, change_cents: 22000, readings_allowance_cents: 0, incomplete: false,
-      account_ids: [1, 3],
+      account_ids: [1, 3], rate: 0.2719, uncovered_cents: 0,
       certificates: [{ document_id: 31, sender: 'Beispielbank AG', title: 'Jahressteuerbescheinigung 2025', allowance_used_cents: 98000, withheld_cents: 0 }],
     },
     {
       bank_name: 'Musterbank', pool: 'joint', has_order: true, order_id: 2, order_count: 1, order_cents: 50000, expected_cents: 21700,
       delta_cents: 28300, tax_expected_cents: 0, proposed_cents: 28000, change_cents: -22000, readings_allowance_cents: 12345, incomplete: false,
-      account_ids: [2], certificates: [],
+      account_ids: [2], certificates: [], rate: 0.2719, uncovered_cents: 0,
     },
   ],
   warnings: [{ code: 'unused_allowance', bank_name: 'Musterbank', message: 'Musterbank: 283,00 € des Auftrags werden voraussichtlich nicht gebraucht.' }],

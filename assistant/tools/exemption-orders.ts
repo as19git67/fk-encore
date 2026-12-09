@@ -40,8 +40,8 @@ interface Summary {
   banks: { bank_name: string; amount_cents: number; orders: SummaryOrder[] }[];
   warnings: { code: string; message: string }[];
 }
-interface ProposalBank { bank_name: string; pool: string; has_order: boolean; order_cents: number; expected_cents: number; delta_cents: number; tax_expected_cents: number; proposed_cents: number | null; change_cents: number | null; incomplete: boolean; certificates: { document_id: number; allowance_used_cents: number | null }[]; readings_allowance_cents: number }
-interface Proposal { year: number; withholding_rate: number; banks: ProposalBank[]; tax_expected_cents: number; tax_after_proposal_cents: number; warnings: { code: string; bank_name: string | null; message: string }[]; unmatched_certificates: { document_id: number; sender: string | null }[] }
+interface ProposalBank { bank_name: string; pool: string; has_order: boolean; order_cents: number; expected_cents: number; delta_cents: number; tax_expected_cents: number; proposed_cents: number | null; change_cents: number | null; incomplete: boolean; certificates: { document_id: number; allowance_used_cents: number | null }[]; readings_allowance_cents: number; rate?: number; uncovered_cents?: number }
+interface Proposal { year: number; withholding_rate: number; church_tax?: { role: string; name: string | null; church_tax_pct: number | null }[]; banks: ProposalBank[]; tax_expected_cents: number; tax_after_proposal_cents: number; warnings: { code: string; bank_name: string | null; message: string }[]; unmatched_certificates: { document_id: number; sender: string | null }[] }
 interface ForecastBank { bank_name: string; has_order: boolean; order_cents: number | null; interest_cents: number; interest_projected_cents: number; dividends_cents: number; dividends_expected_cents: number; depot_taxable_cents: number; realised_cents: number; expected_cents: number; total_cents: number; tax_withheld_cents: number; headroom_cents: number | null; incomplete: boolean; notes: string[]; accounts: { label: string; rate_bp: number | null; rate_source: string | null }[] }
 interface Forecast { year: number; as_of: string; banks: ForecastBank[]; realised_cents: number; expected_cents: number; total_cents: number; order_cents: number; fx_missing: number }
 
@@ -59,7 +59,11 @@ export function exemptionOrdersText(s: Summary, p: Proposal | null): string {
     }
   }
   if (p) {
-    out.push(`\n== Comparison with the expected income and proposal (withholding ${(p.withholding_rate * 100).toFixed(3)} % without church tax) ==`);
+    const church = (p.church_tax ?? []).filter((c) => c.church_tax_pct !== null);
+    const churchText = church.length
+      ? `plus church tax ${church.map((c) => `${c.church_tax_pct} % for ${POOL[c.role] ?? c.role}`).join(", ")}`
+      : "no church tax";
+    out.push(`\n== Comparison with the expected income and proposal (withholding ${(p.withholding_rate * 100).toFixed(3)} % ${churchText}) ==`);
     for (const b of p.banks) {
       const parts = [
         `order ${eur(b.order_cents)}`,
@@ -68,6 +72,8 @@ export function exemptionOrdersText(s: Summary, p: Proposal | null): string {
         b.proposed_cents !== null ? `proposed order ${eur(b.proposed_cents)}${b.change_cents ? ` (${b.change_cents > 0 ? "+" : "−"}${eur(Math.abs(b.change_cents))})` : " (no change)"}` : "no proposal",
         b.certificates.length ? `annual tax certificate(s): ${b.certificates.map((c) => `document ${c.document_id}${c.allowance_used_cents !== null ? ` allowance used ${eur(c.allowance_used_cents)}` : ""}`).join(", ")}` : "",
         b.readings_allowance_cents ? `exempted per bank statements ${eur(b.readings_allowance_cents)}` : "",
+        b.rate && Math.abs(b.rate - p.withholding_rate) > 1e-6 ? `rate with church tax ${(b.rate * 100).toFixed(2)} %` : "",
+        b.uncovered_cents ? `joint-account income not covered by the single order here ${eur(b.uncovered_cents)}` : "",
       ].filter(Boolean);
       out.push(`  ${b.bank_name} (${POOL[b.pool] ?? b.pool}): ${parts.join("; ")}`);
     }

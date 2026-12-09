@@ -18,8 +18,10 @@ import {
   financeExemptionOrder,
   financeInterestReading,
   financeTransaction,
+  userSubjectPersons,
 } from "../db/schema";
-import { createExemptionOrder } from "./exemption-orders";
+import { createExemptionOrder, putChurchTax } from "./exemption-orders";
+import { withholdingRate } from "./tax-household";
 import { getExemptionProposal } from "./exemption-proposal-api";
 
 const ME = 7450;
@@ -93,6 +95,7 @@ beforeEach(async () => {
   const accountIds = mine.map((r) => r.id);
   await db.delete(documents).where(inArray(documents.user_id, [ME, OTHER]));
   await db.delete(financeExemptionOrder).where(inArray(financeExemptionOrder.user_id, [ME, OTHER]));
+  await db.delete(userSubjectPersons).where(inArray(userSubjectPersons.user_id, [ME, OTHER]));
   if (accountIds.length) {
     await db.delete(financeTransaction).where(inArray(financeTransaction.account_id, accountIds));
     await db.delete(financeAccount).where(inArray(financeAccount.id, accountIds));
@@ -140,5 +143,42 @@ describe("exemption proposal", () => {
     const res = await getExemptionProposal({ year: 2025 });
     expect(res.banks[0].certificates).toEqual([]);
     expect(res.unmatched_certificates).toEqual([]);
+  });
+
+  it("adds church tax and leaves a joint account at a single-order bank uncovered", async () => {
+    await db.insert(userSubjectPersons).values([
+      { user_id: ME, full_name: "Max Muster", relation_tag: "ich", relation_kind: "self" },
+      { user_id: ME, full_name: "Erika Muster", relation_tag: "ehefrau", relation_kind: "spouse" },
+    ]);
+    await putChurchTax({ role: "self", church_tax_pct: 9 });
+    const giro = await account("Gemeinschaftskonto", ME);
+    await db.update(financeAccount).set({ joint_account: true }).where(eq(financeAccount.id, giro));
+    await interest(giro, "2025-06-30", "500.00");
+    await createExemptionOrder({ bank_name: "Beispielbank", owner: "self", amount_cents: 100_000, valid_from_tax_year: 2025, account_ids: [giro] });
+
+    const res = await getExemptionProposal({ year: 2025 });
+    expect(res.church_tax).toEqual([
+      { role: "self", name: "Max Muster", church_tax_pct: 9 },
+      { role: "spouse", name: "Erika Muster", church_tax_pct: null },
+    ]);
+    const b = res.banks[0];
+    expect(b.rate).toBeCloseTo(withholdingRate(9), 6);
+    expect(b.uncovered_cents).toBe(50_000);
+    expect(b.tax_expected_cents).toBe(Math.round(50_000 * withholdingRate(9)));
+    const w = res.warnings.find((x) => x.code === "joint_account_single_order")!;
+    expect(w.message).toContain("Gemeinschaftskonto");
+    expect(w.message).toContain("Max Muster");
+  });
+
+  it("covers a joint account with a joint order and refuses church tax without the person", async () => {
+    const giro = await account("Gemeinschaftskonto", ME);
+    await db.update(financeAccount).set({ joint_account: true }).where(eq(financeAccount.id, giro));
+    await interest(giro, "2025-06-30", "500.00");
+    await createExemptionOrder({ bank_name: "Beispielbank", owner: "joint", amount_cents: 100_000, valid_from_tax_year: 2025, account_ids: [giro] });
+    const res = await getExemptionProposal({ year: 2025 });
+    expect(res.banks[0]).toMatchObject({ uncovered_cents: 0, tax_expected_cents: 0 });
+    expect(res.warnings.map((w) => w.code)).not.toContain("joint_account_single_order");
+    await expect(putChurchTax({ role: "spouse", church_tax_pct: 8 })).rejects.toThrow(/Bezugspersonen/);
+    await expect(putChurchTax({ role: "self", church_tax_pct: 7 })).rejects.toThrow(/8, 9 or null/);
   });
 });

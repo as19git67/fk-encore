@@ -257,6 +257,8 @@ export interface Account {
    *  forecast prefers the rate of the newest statement. */
   interest_rate_bp?: number | null
   interest_rate_note?: string | null
+  /** A joint account of spouses (Gemeinschaftskonto): only a joint exemption order covers it. */
+  joint_account?: boolean
   /** Non-null timestamp when the account is closed. Closed accounts are
    *  read-only — sync skips them and the manual booking endpoint refuses
    *  inserts. Patch with `closed_at: null` to reopen. */
@@ -297,6 +299,7 @@ export interface UpdateAccountInput {
   account_number?: string
   interest_rate_bp?: number | null
   interest_rate_note?: string | null
+  joint_account?: boolean
 }
 
 export async function listAccounts(): Promise<{ items: Account[] }> {
@@ -3382,7 +3385,7 @@ export interface ExemptionSummary {
     year: number
     assessment: 'zusammen' | 'einzeln' | 'unknown'
     joint: boolean
-    persons: { role: 'self' | 'spouse'; name: string | null }[]
+    persons: { role: 'self' | 'spouse'; name: string | null; church_tax_pct: number | null }[]
   }
   allowance: SaverAllowance | null
   pools: { key: AllowancePoolKey; limit_cents: number; used_cents: number; remaining_cents: number; order_ids: number[] }[]
@@ -3555,6 +3558,7 @@ export type ProposalWarningCode =
   | 'reading_over_order'
   | 'projection_incomplete'
   | 'several_orders'
+  | 'joint_account_single_order'
 
 export interface ProposalCertificate {
   document_id: number
@@ -3580,11 +3584,16 @@ export interface ProposalBank {
   readings_allowance_cents: number
   incomplete: boolean
   account_ids: number[]
+  /** Share withheld above the order, church tax included. */
+  rate: number
+  /** Joint-account income no order of this bank covers. */
+  uncovered_cents: number
 }
 
 export interface ExemptionProposal {
   year: number
   withholding_rate: number
+  church_tax: { role: 'self' | 'spouse'; name: string | null; church_tax_pct: number | null }[]
   banks: ProposalBank[]
   tax_expected_cents: number
   tax_after_proposal_cents: number
@@ -3594,4 +3603,12 @@ export interface ExemptionProposal {
 
 export async function getExemptionProposal(year: number): Promise<ExemptionProposal> {
   return apiFetch(`/finance/exemption-orders/proposal?year=${year}`)
+}
+
+/** Church tax of a person of the household: 8 or 9 (percent), null = none. */
+export async function putChurchTax(role: 'self' | 'spouse', churchTaxPct: number | null): Promise<void> {
+  await apiFetch('/finance/exemption-orders/church-tax', {
+    method: 'PUT',
+    body: JSON.stringify({ role, church_tax_pct: churchTaxPct }),
+  })
 }

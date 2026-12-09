@@ -38,6 +38,13 @@ const signed = (cents: number | null) => (cents === null ? '–' : `${cents > 0 
 const ratePercent = computed(() =>
   proposal.value ? (proposal.value.withholding_rate * 100).toLocaleString('de-DE', { maximumFractionDigits: 3 }) : '',
 )
+/** Church tax of the household as the hint names it, empty without. */
+const churchText = computed(() => {
+  const withTax = (proposal.value?.church_tax ?? []).filter((c) => c.church_tax_pct !== null)
+  if (withTax.length === 0) return 'ohne Kirchensteuer'
+  const who = (role: 'self' | 'spouse') => (role === 'self' ? 'dich' : 'den Ehegatten')
+  return `dazu Kirchensteuer ${withTax.map((c) => `${c.church_tax_pct} % für ${who(c.role)}`).join(' und ')}`
+})
 const anyChange = computed(() => proposal.value?.banks.some((b) => b.change_cents !== null && b.change_cents !== 0) ?? false)
 
 function applyTitle(b: ProposalBank): string {
@@ -51,7 +58,7 @@ function applyTitle(b: ProposalBank): string {
     <h2 id="exp-title" class="exp-title">Vergleich und Vorschlag {{ year }}</h2>
     <p class="exp-hint">
       Der Vorschlag verteilt den Pauschbetrag im Verhältnis der erwarteten Erträge, in Schritten von 10 €. Die Steuer rechnet mit
-      {{ ratePercent }} % (Kapitalertragsteuer und Solidaritätszuschlag, ohne Kirchensteuer). „Übernehmen“ öffnet den Auftrag
+      {{ ratePercent }} % (Kapitalertragsteuer und Solidaritätszuschlag, {{ churchText }}). „Übernehmen“ öffnet den Auftrag
       zum Prüfen; gespeichert wird erst dort.
     </p>
 
@@ -62,7 +69,7 @@ function applyTitle(b: ProposalBank): string {
       <template v-else>
         <ul v-if="proposal.warnings.length" class="exp-warnings">
           <li v-for="(w, i) in proposal.warnings" :key="i">
-            <Message :severity="w.code === 'tax_expected' || w.code.endsWith('over_order') ? 'warn' : 'info'" :closable="false">
+            <Message :severity="w.code === 'tax_expected' || w.code === 'joint_account_single_order' || w.code.endsWith('over_order') ? 'warn' : 'info'" :closable="false">
               {{ w.message }}
             </Message>
           </li>

@@ -1323,6 +1323,8 @@ export const userSubjectPersons = pgTable("user_subject_persons", {
   // tax_year >= this value belong to their own return ("Steuerakte"), not the
   // user's (migration 0146).
   own_tax_return_from_tax_year: integer("own_tax_return_from_tax_year"),
+  // Church tax rate in percent (8 or 9), null = no church tax (migration 0335).
+  church_tax_pct: integer("church_tax_pct"),
   created_at: timestamp("created_at", { mode: "string" }).notNull().defaultNow(),
   updated_at: timestamp("updated_at", { mode: "string" }).notNull().defaultNow(),
 });
@@ -2410,6 +2412,9 @@ export const financeAccount = pgTable(
     // fallback when no statement reading states one (migration 0333).
     interest_rate_bp: integer("interest_rate_bp"),
     interest_rate_note: text("interest_rate_note"),
+    // A joint account of spouses: only a joint exemption order covers it
+    // (migration 0335).
+    joint_account: boolean("joint_account").notNull().default(false),
     // Non-null marks the account as closed: sync ignores it and the
     // manual booking endpoint refuses inserts. Stored as a timestamp
     // (rather than a boolean) so the UI can show *when* it happened

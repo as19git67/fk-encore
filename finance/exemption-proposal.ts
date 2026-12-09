@@ -8,8 +8,14 @@
 //
 // Per bank: order against expected income — what stays unused, what runs
 // over, and the tax the bank will withhold on the overshoot (25 %
-// Kapitalertragsteuer plus 5.5 % Solidaritätszuschlag on it; church tax is
-// not known to the app and left out, the page says so).
+// Kapitalertragsteuer plus 5.5 % Solidaritätszuschlag on it, and church
+// tax at the household's rate for the order's owner — `rate` per bank,
+// from `poolRate` in tax-household.ts).
+//
+// A joint account of spouses is covered only by a joint order: at a bank
+// whose orders are all for one spouse, the income of its joint accounts
+// (`uncovered_cents`) is taxed in full and left out of the proposal's
+// weights; the bank gets the warning `joint_account_single_order`.
 //
 // The proposal hands out each pool's allowance in proportion to the
 // expected income of the banks in that pool, in steps of 10 €, the steps
@@ -20,7 +26,7 @@
 
 import type { PoolKey } from "./exemption-summary";
 
-/** 25 % Kapitalertragsteuer plus 5.5 % Solidaritätszuschlag on it. */
+/** 25 % Kapitalertragsteuer plus 5.5 % Solidaritätszuschlag on it, without church tax. */
 export const WITHHOLDING_RATE = 0.25 * 1.055;
 /** Proposals move in steps of 10 €. */
 export const PROPOSAL_STEP_CENTS = 1000;
@@ -40,6 +46,12 @@ export interface ProposalBankIn {
   /** Expected income of the year (realised plus still expected), may be negative after losses. */
   expected_cents: number;
   incomplete: boolean;
+  /** Share withheld above the order (with church tax); WITHHOLDING_RATE when absent. */
+  rate?: number;
+  /** Income of joint accounts no order of this bank covers (only single orders here). */
+  uncovered_cents?: number;
+  /** The joint accounts behind `uncovered_cents` and whose order it is, for the warning. */
+  joint_accounts?: { labels: string[]; order_owner: string };
 }
 
 export interface PoolIn {
@@ -81,6 +93,10 @@ export interface ProposalBank {
   /** Allowance used per the year-end statements of the bank's accounts. */
   readings_allowance_cents: number;
   incomplete: boolean;
+  /** Share withheld above the order, church tax included. */
+  rate: number;
+  /** Joint-account income no order of this bank covers. */
+  uncovered_cents: number;
 }
 
 export type ProposalWarningCode =
@@ -89,7 +105,8 @@ export type ProposalWarningCode =
   | "certificate_over_order"
   | "reading_over_order"
   | "projection_incomplete"
-  | "several_orders";
+  | "several_orders"
+  | "joint_account_single_order";
 
 export interface ProposalWarning {
   code: ProposalWarningCode;
@@ -111,9 +128,13 @@ export function euro(cents: number): string {
   return (cents / 100).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
 }
 
-/** Tax withheld on income above the order. */
-export function taxOn(expectedCents: number, orderCents: number): number {
-  return Math.round(Math.max(0, expectedCents - orderCents) * WITHHOLDING_RATE);
+/**
+ * Tax withheld on income above the order; `uncoveredCents` (joint-account
+ * income at a bank with single orders only) is taxed whatever the order.
+ */
+export function taxOn(expectedCents: number, orderCents: number, rate = WITHHOLDING_RATE, uncoveredCents = 0): number {
+  const uncovered = Math.max(0, Math.min(uncoveredCents, expectedCents));
+  return Math.round((Math.max(0, expectedCents - uncovered - orderCents) + uncovered) * rate);
 }
 
 function letters(s: string): string {
@@ -160,6 +181,8 @@ export function buildProposal(input: {
   const banks: ProposalBank[] = input.banks.map((b) => {
     const certificates = input.certificates.filter((c) => senderMatchesBank(c.sender, b.bank_name));
     for (const c of certificates) matched.add(c.document_id);
+    const rate = b.rate ?? WITHHOLDING_RATE;
+    const uncovered = Math.max(0, Math.min(b.uncovered_cents ?? 0, Math.max(0, b.expected_cents)));
     const readingsAllowance = input.readings
       .filter((r) => r.bank_name === b.bank_name)
       .reduce((s, r) => s + r.allowance_used_cents, 0);
@@ -171,21 +194,24 @@ export function buildProposal(input: {
       order_count: b.order_count,
       order_cents: b.order_cents,
       expected_cents: b.expected_cents,
-      delta_cents: b.order_cents - Math.max(0, b.expected_cents),
-      tax_expected_cents: taxOn(b.expected_cents, b.order_cents),
+      delta_cents: b.order_cents - Math.max(0, b.expected_cents - uncovered),
+      tax_expected_cents: taxOn(b.expected_cents, b.order_cents, rate, uncovered),
       proposed_cents: null,
       change_cents: null,
       certificates,
       readings_allowance_cents: readingsAllowance,
       incomplete: b.incomplete,
+      rate,
+      uncovered_cents: uncovered,
     };
   });
 
   for (const pool of input.pools) {
     const members = banks.filter((b) => b.pool === pool.key);
-    const eligible = members.map((b) =>
-      b.expected_cents > 0 && (b.has_order || b.expected_cents > MIN_NEW_ORDER_INCOME_CENTS) ? b.expected_cents : 0,
-    );
+    const eligible = members.map((b) => {
+      const coverable = b.expected_cents - b.uncovered_cents;
+      return coverable > 0 && (b.has_order || coverable > MIN_NEW_ORDER_INCOME_CENTS) ? coverable : 0;
+    });
     if (eligible.every((w) => w <= 0)) continue;
     const shares = distribute(pool.limit_cents, eligible);
     members.forEach((b, i) => {
@@ -193,7 +219,25 @@ export function buildProposal(input: {
       b.change_cents = shares[i] - b.order_cents;
     });
   }
-  const taxAfter = banks.reduce((s, b) => s + taxOn(b.expected_cents, b.proposed_cents ?? b.order_cents), 0);
+  const taxAfter = banks.reduce(
+    (s, b) => s + taxOn(b.expected_cents, b.proposed_cents ?? b.order_cents, b.rate, b.uncovered_cents),
+    0,
+  );
+
+  input.banks.forEach((inB, i) => {
+    const b = banks[i];
+    if (!inB.joint_accounts || b.uncovered_cents <= 0) return;
+    const names = inB.joint_accounts.labels.join(", ");
+    const several = inB.joint_accounts.labels.length > 1;
+    warnings.push({
+      code: "joint_account_single_order",
+      bank_name: b.bank_name,
+      message:
+        `${b.bank_name}: ${names} ${several ? "sind Gemeinschaftskonten" : "ist ein Gemeinschaftskonto"}, der Auftrag hier gilt nur für ${inB.joint_accounts.order_owner}. ` +
+        `Gemeinschaftskonten von Ehegatten deckt nur ein gemeinsamer Auftrag: ${euro(b.uncovered_cents)} Erträge bleiben voraussichtlich ohne Freistellung, ` +
+        `darauf gehen etwa ${euro(Math.round(b.uncovered_cents * b.rate))} Steuern ab.`,
+    });
+  });
 
   for (const b of banks) {
     if (b.tax_expected_cents > 0) {
