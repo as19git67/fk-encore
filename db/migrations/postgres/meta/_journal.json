@@ -2332,6 +2332,13 @@
       "when": 1792700000000,
       "tag": "0333_finance_account_interest_rate",
       "breakpoints": true
+    },
+    {
+      "idx": 334,
+      "version": "7",
+      "when": 1792800000000,
+      "tag": "0334_finance_exemption_order_share",
+      "breakpoints": true
     }
   ]
 }

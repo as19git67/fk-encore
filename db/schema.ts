@@ -2765,6 +2765,9 @@ export const financeExemptionOrder = pgTable("finance_exemption_order", {
   valid_to_tax_year: integer("valid_to_tax_year"),
   note: text("note"),
   document_id: integer("document_id").references(() => documents.id, { onDelete: "set null" }),
+  // Shared with this (household) group: its members see the order and count
+  // it in their allowance; null = only its creator (migration 0334).
+  group_id: integer("group_id").references(() => groups.id, { onDelete: "set null" }),
   created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
   updated_at: timestamp("updated_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
 });

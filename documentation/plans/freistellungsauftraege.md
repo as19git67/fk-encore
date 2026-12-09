@@ -23,7 +23,7 @@ number names the statements, settlements and bookings it comes from.
 
 | Question | Decision |
 |---|---|
-| Where it lives | In the finance service (`finance/exemption-orders.ts`), page `frontend/src/views/finance/ExemptionOrdersView.vue`. Orders are personal data: read and changed with `finance.view` by the user who owns them; `finance.admin` sees everyone's. No new permission. |
+| Where it lives | In the finance service (`finance/exemption-orders.ts`), page `frontend/src/views/finance/ExemptionOrdersView.vue`. Orders are personal data, read with `finance.view`; `finance.admin` sees everyone's. No new permission. An order is shared with the creator's household group (`group_id`, stage 6) — new orders by default, older ones stay private until shared; everyone in the household reads it, only its creator and the household's owners change or delete it (`mayManageShared`). Only the household: the allowance belongs to the tax household, so no other group makes sense. |
 | Whose allowance | The tax household, not the user account: the user's subject persons (`user_subject_persons`) with `relation_kind` `self` and `spouse`, joint when `user_assessment_settings` says `zusammen` for the year (the same rule `documents/tax-form-values.ts` uses). An order carries `owner` `self` / `spouse` / `joint`; a joint order counts against the joint allowance, a single one against its person's half. A household without a spouse has only `self`. |
 | The allowance | `finance_saver_allowance` (valid_from_tax_year, single_cents, joint_cents), seeded with 2009: 801 / 1 602 € and 2023: 1 000 / 2 000 €. The law changes it; the code never carries the number. Admins can add a row (`finance.admin`); the page shows the row in force for the chosen year. |
 | What a bank is | `finance_exemption_order` names its bank with `bank_name` and an optional `bankcontact_id` (`finance_bankcontact` is global and has no owner; a manual account has no bank at all, so the name is the key the user sees). The accounts that belong to that bank are listed in `finance_exemption_order_account` (giro, Tagesgeld, Festgeld, depot) — the income forecast sums over those accounts. Accounts of a bank contact are preselected when the contact is chosen. |
@@ -153,6 +153,21 @@ number names the statements, settlements and bookings it comes from.
    value)", in the PDF as "Hinweis zur Anlage KAP": the form asks for the
    allowance used as the annual tax certificates state it, never for the
    orders. Handbook FIN-FSA-07.
+6. **Sharing with the household** — done. Migration 0334 adds `group_id`
+   (the household group, `ON DELETE SET NULL`). Visibility in one place,
+   `finance/exemption-order-access.ts`: `visibleOrdersWhere` (own or in one
+   of the caller's groups), used by the list, the summary, the forecast,
+   the proposal and the interest readings' bank match. `owner` is stored
+   relative to the creator; `ownerFor` swaps `self` and `spouse` for the
+   other spouse, `joint` stays — the household is the married couple the
+   allowance belongs to. `shared` on create and update (default on create:
+   the household, if there is one); the summary names `share_group`. An
+   order carries `created_by` (when someone else entered it) and
+   `may_manage`; editing keeps links to accounts the editor cannot read,
+   and the forecast counts only accounts the viewer can read. The page has
+   the switch "Mit Haushalt teilen" in the dialog and shows "eingetragen
+   von …" or "mit Haushalt geteilt" under the owner; edit buttons only with
+   `may_manage`. Handbook FIN-FSA-08.
 
 ## Open questions
 
