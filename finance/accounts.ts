@@ -57,6 +57,8 @@ interface AccountView {
   /** Interest rate entered by hand in basis points (225 = 2.25 %); null when none. */
   interest_rate_bp: number | null;
   interest_rate_note: string | null;
+  /** A joint account of spouses: only a joint exemption order covers it. */
+  joint_account: boolean;
   /** Non-null when the account was closed. Closed accounts reject new
    *  bookings (manual + sync) but stay visible for historical access. */
   closed_at: string | null;
@@ -102,6 +104,7 @@ function toView(
     label: row.label,
     interest_rate_bp: row.interest_rate_bp,
     interest_rate_note: row.interest_rate_note,
+    joint_account: row.joint_account,
     closed_at: row.closed_at,
     created_at: row.created_at,
     access_count: accessCount,
@@ -145,6 +148,7 @@ export const listAccounts = api(
           label: financeAccount.label,
           interest_rate_bp: financeAccount.interest_rate_bp,
           interest_rate_note: financeAccount.interest_rate_note,
+          joint_account: financeAccount.joint_account,
           closed_at: financeAccount.closed_at,
           watch_from: financeAccount.watch_from,
           created_at: financeAccount.created_at,
@@ -373,6 +377,8 @@ interface PatchParams {
   /** Interest rate in basis points (1–2000); null removes it. */
   interest_rate_bp?: number | null;
   interest_rate_note?: string | null;
+  /** A joint account of spouses (Gemeinschaftskonto). */
+  joint_account?: boolean;
 }
 
 export const updateAccount = api(
@@ -459,6 +465,7 @@ export const updateAccount = api(
     if (p.interest_rate_note !== undefined) {
       patch.interest_rate_note = p.interest_rate_note === null ? null : p.interest_rate_note.trim() || null;
     }
+    if (p.joint_account !== undefined) patch.joint_account = p.joint_account;
 
     if (Object.keys(patch).length === 0) {
       throw APIError.invalidArgument("no fields to update");

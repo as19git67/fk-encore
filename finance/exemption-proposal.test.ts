@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { buildProposal, distribute, senderMatchesBank, taxOn, type ProposalBankIn } from "./exemption-proposal";
+import { householdOf, poolRate, withholdingRate } from "./tax-household";
 
 const bank = (p: Partial<ProposalBankIn> & Pick<ProposalBankIn, "bank_name">): ProposalBankIn => ({
   pool: "joint",
@@ -17,6 +18,31 @@ describe("taxOn", () => {
   it("is 26.375 % of the overshoot and nothing below the order", () => {
     expect(taxOn(150_000, 100_000)).toBe(13_188);
     expect(taxOn(50_000, 100_000)).toBe(0);
+  });
+
+  it("takes the rate with church tax and taxes uncovered joint-account income in full", () => {
+    expect(taxOn(150_000, 100_000, 0.28)).toBe(14_000);
+    // 30 000 of the 150 000 are a joint account's: 120 000 − 100 000 plus 30 000 taxed.
+    expect(taxOn(150_000, 100_000, 0.28, 30_000)).toBe(14_000);
+    expect(taxOn(100_000, 100_000, 0.28, 30_000)).toBe(8_400);
+  });
+});
+
+describe("withholdingRate and poolRate", () => {
+  it("is 26.375 % without church tax and lower Kapitalertragsteuer plus church tax with it", () => {
+    expect(withholdingRate(null)).toBeCloseTo(0.26375, 6);
+    expect(withholdingRate(8)).toBeCloseTo(1.135 / 4.08, 6);
+    expect(withholdingRate(9)).toBeCloseTo(1.145 / 4.09, 6);
+  });
+
+  it("splits a joint order half to each spouse", () => {
+    const h = householdOf(2025, "zusammen", [
+      { relation_kind: "self", full_name: "Max Muster", own_tax_return_from_tax_year: null, church_tax_pct: 9 },
+      { relation_kind: "spouse", full_name: "Erika Muster", own_tax_return_from_tax_year: null, church_tax_pct: null },
+    ]);
+    expect(poolRate(h, "self")).toBeCloseTo(withholdingRate(9), 6);
+    expect(poolRate(h, "spouse")).toBeCloseTo(0.26375, 6);
+    expect(poolRate(h, "joint")).toBeCloseTo((withholdingRate(9) + 0.26375) / 2, 6);
   });
 });
 
@@ -119,5 +145,33 @@ describe("buildProposal", () => {
       readings: [],
     });
     expect(p.warnings.map((w) => w.code)).toContain("several_orders");
+  });
+
+  it("warns about a joint account at a bank with a single order and keeps its income out of the weights", () => {
+    const p = buildProposal({
+      pools: [{ key: "joint", limit_cents: 100_000 }],
+      banks: [
+        bank({
+          bank_name: "A",
+          order_cents: 50_000,
+          expected_cents: 60_000,
+          rate: 0.28,
+          uncovered_cents: 40_000,
+          joint_accounts: { labels: ["Gemeinschaftskonto"], order_owner: "Max" },
+        }),
+        bank({ bank_name: "B", order_id: 2, order_cents: 50_000, expected_cents: 20_000 }),
+      ],
+      certificates: [],
+      readings: [],
+    });
+    const a = p.banks[0];
+    expect(a.uncovered_cents).toBe(40_000);
+    expect(a.tax_expected_cents).toBe(11_200);
+    // Coverable 20 000 at each bank: the allowance splits half and half.
+    expect(p.banks.map((b) => b.proposed_cents)).toEqual([50_000, 50_000]);
+    const w = p.warnings.find((x) => x.code === "joint_account_single_order")!;
+    expect(w.message).toContain("Gemeinschaftskonto");
+    expect(w.message).toContain("Max");
+    expect(w.message).toContain("400,00 €");
   });
 });

@@ -98,10 +98,15 @@ const editForm = ref({
   /** Percent, e.g. 2.25 — sent as basis points. */
   interest_rate: null as number | null,
   interest_rate_note: '',
+  /** Gemeinschaftskonto of spouses: only a joint exemption order covers it. */
+  joint_account: false,
 })
 
 /** Accounts that can earn interest; the rate feeds the forecast in Freistellungsaufträge. */
 const earnsInterest = computed(() => !['kredit', 'kreditkarte', 'bargeld', 'depot'].includes(editForm.value.type_kind))
+
+/** Accounts whose income an exemption order covers: interest-bearing ones and depots. */
+const earnsCapitalIncome = computed(() => earnsInterest.value || editForm.value.type_kind === 'depot')
 
 const isEditingCash = computed(() => editForm.value.type_kind === 'bargeld')
 
@@ -130,6 +135,7 @@ function openEdit(acc?: any) {
       bankcontact_id: acc.bankcontact_id ?? null,
       interest_rate: acc.interest_rate_bp != null ? acc.interest_rate_bp / 100 : null,
       interest_rate_note: acc.interest_rate_note ?? '',
+      joint_account: !!acc.joint_account,
     }
   } else {
     editId.value = null
@@ -144,6 +150,7 @@ function openEdit(acc?: any) {
       bankcontact_id: null,
       interest_rate: null,
       interest_rate_note: '',
+      joint_account: false,
     }
   }
   editErrorMsg.value = null
@@ -167,6 +174,7 @@ async function saveAccount() {
         account_number: editForm.value.account_number.trim(),
         iban: editForm.value.iban.trim() || null,
         closed_at: closedAtIso,
+        ...(earnsCapitalIncome.value ? { joint_account: editForm.value.joint_account } : {}),
         ...(earnsInterest.value
           ? {
               interest_rate_bp:
@@ -359,6 +367,13 @@ function goToManualBooking() {
           <InputText id="acc-rate-note" v-model="editForm.interest_rate_note" placeholder="z. B. Aktionszins bis 30.6." />
         </div>
       </template>
+      <div v-if="editId && earnsCapitalIncome" class="field">
+        <div class="joint-row">
+          <ToggleSwitch v-model="editForm.joint_account" input-id="acc-joint" />
+          <label for="acc-joint">Gemeinschaftskonto (Ehegatten)</label>
+        </div>
+        <small class="hint">Ein Gemeinschaftskonto deckt nur ein gemeinsamer Freistellungsauftrag. Die Freistellungsaufträge warnen, wenn die Bank nur einen Auftrag für einen von euch hat.</small>
+      </div>
 
       <div class="field">
         <label>Bankzugang</label>
@@ -466,5 +481,10 @@ function goToManualBooking() {
 }
 .footer-leading-btn {
   margin-right: auto;
+}
+.joint-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 </style>

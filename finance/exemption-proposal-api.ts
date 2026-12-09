@@ -15,7 +15,7 @@ import { getAuthData } from "~encore/auth";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 
 import db from "../db/database";
-import { documents, documentTaxValue, financeInterestReading } from "../db/schema";
+import { documents, documentTaxValue, financeAccount, financeInterestReading } from "../db/schema";
 import { loadUserGroupIds, visibleDocumentsWhere } from "../documents/visibility";
 import { requirePermission } from "../user/auth-handler";
 import { getCapitalIncomeForecast } from "./capital-income-api";
@@ -29,6 +29,7 @@ import {
   type ReadingAllowanceIn,
 } from "./exemption-proposal";
 import type { PoolKey } from "./exemption-summary";
+import { poolRate, type TaxHousehold } from "./tax-household";
 
 export interface ProposalCertificate {
   document_id: number;
@@ -56,6 +57,10 @@ export interface ProposalBankView {
   incomplete: boolean;
   /** The bank's accounts, to fill a new order's account list. */
   account_ids: number[];
+  /** Share withheld above the order, church tax included. */
+  rate: number;
+  /** Joint-account income no order of this bank covers. */
+  uncovered_cents: number;
 }
 
 export interface ProposalWarningView {
@@ -68,6 +73,8 @@ export interface ProposalResponse {
   year: number;
   /** 0.26375: Kapitalertragsteuer plus Solidaritätszuschlag, without church tax. */
   withholding_rate: number;
+  /** Church tax per person of the household (8 or 9, null = none). */
+  church_tax: { role: "self" | "spouse"; name: string | null; church_tax_pct: number | null }[];
   banks: ProposalBankView[];
   tax_expected_cents: number;
   tax_after_proposal_cents: number;
@@ -76,6 +83,12 @@ export interface ProposalResponse {
 }
 
 const key = (name: string) => name.trim().toLocaleLowerCase("de-DE");
+
+/** Who a single order is for, as the warning names it. */
+function ownerName(household: TaxHousehold, owner: "self" | "spouse"): string {
+  const name = household.persons.find((p) => p.role === owner)?.name;
+  return name ?? (owner === "self" ? "dich" : "deinen Ehepartner");
+}
 
 export const getExemptionProposal = api(
   { expose: true, method: "GET", path: "/finance/exemption-orders/proposal", auth: true },
@@ -89,12 +102,32 @@ export const getExemptionProposal = api(
     const [summary, forecast] = await Promise.all([getExemptionSummary({ year }), getCapitalIncomeForecast({ year })]);
     const ordersByBank = new Map(summary.banks.map((b) => [key(b.bank_name), b]));
     const ownPool: PoolKey = summary.household.joint ? "joint" : "self";
+    const allAccountIds = [...new Set(forecast.banks.flatMap((b) => b.accounts.map((a) => a.account_id)))];
+    const jointIds = new Set(
+      allAccountIds.length
+        ? (
+            await db
+              .select({ id: financeAccount.id })
+              .from(financeAccount)
+              .where(and(inArray(financeAccount.id, allAccountIds), eq(financeAccount.joint_account, true)))
+          ).map((r) => r.id)
+        : [],
+    );
 
     const banks: (ProposalBankIn & { account_ids: number[] })[] = forecast.banks.map((f) => {
       const group = ordersByBank.get(key(f.bank_name));
       const orders = group?.orders ?? [];
       const largest = [...orders].sort((a, b) => b.amount_cents - a.amount_cents)[0];
       const pool: PoolKey = summary.household.joint ? "joint" : largest ? (largest.owner === "joint" ? "self" : largest.owner) : ownPool;
+      const owner = largest?.owner ?? (summary.household.joint ? "joint" : "self");
+      // A joint account is covered only by a joint order; with single orders
+      // only, its income stays taxed (exemption-proposal.ts).
+      const singleOwners = orders.length > 0 && orders.every((o) => o.owner !== "joint");
+      const joint = f.accounts.filter((a) => jointIds.has(a.account_id));
+      const jointSet = new Set(joint.map((a) => a.account_id));
+      const uncovered = singleOwners && joint.length > 0
+        ? Math.max(0, f.sources.filter((s) => jointSet.has(s.account_id) && s.kind !== "tax").reduce((t, s) => t + s.amount_cents, 0))
+        : 0;
       return {
         bank_name: f.bank_name,
         pool,
@@ -105,6 +138,11 @@ export const getExemptionProposal = api(
         expected_cents: f.total_cents,
         incomplete: f.incomplete,
         account_ids: f.accounts.map((a) => a.account_id),
+        rate: poolRate(summary.household, owner),
+        uncovered_cents: uncovered,
+        joint_accounts: uncovered > 0
+          ? { labels: joint.map((a) => a.label), order_owner: ownerName(summary.household, largest!.owner as "self" | "spouse") }
+          : undefined,
       };
     });
 
@@ -178,6 +216,7 @@ export const getExemptionProposal = api(
     return {
       year,
       withholding_rate: WITHHOLDING_RATE,
+      church_tax: summary.household.persons.map((p) => ({ role: p.role, name: p.name, church_tax_pct: p.church_tax_pct })),
       banks: proposal.banks.map((b) => ({ ...b, account_ids: accountsOf.get(b.bank_name) ?? [] })),
       tax_expected_cents: proposal.tax_expected_cents,
       tax_after_proposal_cents: proposal.tax_after_proposal_cents,

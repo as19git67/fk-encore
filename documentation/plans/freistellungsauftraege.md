@@ -115,8 +115,7 @@ number names the statements, settlements and bookings it comes from.
 4. **Comparison and proposal** — done. `finance/exemption-proposal.ts`
    (pure): per bank the order against the expected total of the forecast,
    the delta, and the tax withheld on the overshoot (`WITHHOLDING_RATE`,
-   25 % plus 5.5 % Soli; church tax is unknown to the app and left out,
-   the page says so). The proposal hands out each pool's allowance in
+   25 % plus 5.5 % Soli; church tax per person since stage 7). The proposal hands out each pool's allowance in
    proportion to the expected income of its banks, in 10 € steps, the
    steps left by rounding to the largest remainders (`distribute`); a bank
    without an order takes part only above 10 € expected; a pool with no
@@ -168,6 +167,22 @@ number names the statements, settlements and bookings it comes from.
    the switch "Mit Haushalt teilen" in the dialog and shows "eingetragen
    von …" or "mit Haushalt geteilt" under the owner; edit buttons only with
    `may_manage`. Handbook FIN-FSA-08.
+7. **Church tax and joint accounts** — done. Migration 0335.
+   Church tax is a person's: `user_subject_persons.church_tax_pct` (8 or 9,
+   null = none) for `self` and `spouse`, set on the page per person
+   (`PUT /finance/exemption-orders/church-tax`, the person must exist
+   under Bezugspersonen). The rate withheld above an order is
+   `withholdingRate` in `finance/tax-household.ts`: § 32d Abs. 1 EStG
+   lowers the Kapitalertragsteuer by the church tax, income × (1.055 + k)
+   / (4 + k) — 26.375 % without, 27.82 % at 8 %, 28.00 % at 9 %. A joint
+   order's income is half each spouse's, so `poolRate` takes the mean of
+   the two rates; each bank's rate follows the owner of its order. A
+   joint account of spouses is `finance_account.joint_account`, set in
+   the account dialog. Only a joint order covers it: at a bank whose
+   orders are all for one spouse, the income of its joint accounts (the
+   forecast's sources on those accounts) is `uncovered_cents`, taxed in
+   full, left out of the proposal's weights, and the bank gets the
+   warning `joint_account_single_order`. Handbook FIN-FSA-09.
 
 ## Open questions
 
@@ -175,11 +190,3 @@ number names the statements, settlements and bookings it comes from.
   period that ends next year is expected income of next year. Stage 3
   attributes interest to the year the period ends in, which is what the
   bank's certificate will do; the plan notes it so nobody "fixes" it.
-- A joint account at a bank where only one spouse holds an order: the
-  income is counted against that bank's order whoever owns it, since the
-  bank does the same. Whether the app should warn about the mismatch is
-  decided once the first real household shows one.
-- Church tax: the rate differs by state (8 or 9 %) and the app has no
-  field for it; stage 4 uses 26.375 % without church tax and says so on
-  the page. A field on the household settings can follow if the number
-  matters.

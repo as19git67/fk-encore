@@ -2339,6 +2339,13 @@
       "when": 1792800000000,
       "tag": "0334_finance_exemption_order_share",
       "breakpoints": true
+    },
+    {
+      "idx": 335,
+      "version": "7",
+      "when": 1792900000000,
+      "tag": "0335_church_tax_and_joint_account",
+      "breakpoints": true
     }
   ]
 }

@@ -32,7 +32,7 @@ import { useAuthStore } from '../../stores/auth'
 import { formatCurrency } from '../../utils/financeFormat'
 import { searchDocuments, type SearchDocumentSummary } from '../../api/documents'
 import {
-  createExemptionOrder, deleteExemptionOrder, getExemptionSummary, listAccounts, listExemptionOrders, updateExemptionOrder,
+  createExemptionOrder, deleteExemptionOrder, getExemptionSummary, listAccounts, listExemptionOrders, putChurchTax, updateExemptionOrder,
   type Account, type AllowancePoolKey, type ProposalBank, type ExemptionOrder, type ExemptionOrderOwner, type ExemptionSummary,
 } from '../../api/finance'
 
@@ -114,6 +114,23 @@ function ownerLabel(owner: ExemptionOrderOwner): string {
   const name = personName(owner)
   const base = owner === 'self' ? 'Ich' : 'Ehegatte'
   return name ? `${base} (${name})` : base
+}
+
+// Church tax per person: the bank withholds it on top above the order.
+const CHURCH_TAX_OPTIONS = [
+  { label: 'keine', value: null },
+  { label: '8 %', value: 8 },
+  { label: '9 %', value: 9 },
+]
+
+async function setChurchTax(role: 'self' | 'spouse', pct: number | null) {
+  try {
+    await putChurchTax(role, pct)
+    await load()
+  } catch (e: unknown) {
+    error.value = fail(e, 'Kirchensteuer konnte nicht gespeichert werden') +
+      ' Die Person muss unter Dokumente › Bezugspersonen eingetragen sein.'
+  }
 }
 
 const POOL_LABEL: Record<AllowancePoolKey, string> = { joint: 'Gemeinsam', self: 'Ich', spouse: 'Ehegatte' }
@@ -400,6 +417,18 @@ async function remove(o: ExemptionOrder) {
           <span class="fsa-label">Sparer-Pauschbetrag {{ summary.year }}</span>
           <span class="fsa-value">{{ summary.allowance ? money(summary.limit_cents) : '–' }}</span>
           <span class="fsa-sub">{{ assessmentText }}</span>
+          <div v-for="p in summary.household.persons" :key="p.role" class="fsa-church">
+            <label :for="`fsa-church-${p.role}`" class="fsa-sub">Kirchensteuer {{ p.role === 'self' ? 'ich' : 'Ehegatte' }}</label>
+            <Select
+              :input-id="`fsa-church-${p.role}`"
+              :model-value="p.church_tax_pct"
+              :options="CHURCH_TAX_OPTIONS"
+              option-label="label"
+              option-value="value"
+              size="small"
+              @update:model-value="(v: number | null) => setChurchTax(p.role, v)"
+            />
+          </div>
         </div>
         <div class="fsa-tile">
           <span class="fsa-label">Erteilt</span>
@@ -693,6 +722,12 @@ async function remove(o: ExemptionOrder) {
 .field label {
   font-size: var(--text-sm);
   font-weight: 600;
+}
+.fsa-church {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 .fsa-share {
   display: flex;

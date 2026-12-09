@@ -1884,8 +1884,8 @@ pflegt `finance.admin` als Daten (ab 2023: 1.000 € / 2.000 €).
   3. Im Dialog prüfen und speichern.
 - **Ergebnis:** Der Pauschbetrag ist im Verhältnis der erwarteten Erträge
   verteilt, in Schritten von 10 €. Erst „Speichern“ ändert etwas.
-- **Fehler und Grenzfälle:** Die Steuer rechnet mit 26,375 % ohne
-  Kirchensteuer. Eine Bank ohne Auftrag bekommt nur einen vorgeschlagen,
+- **Fehler und Grenzfälle:** Die Steuer rechnet mit 26,375 %, mit
+  Kirchensteuer (FIN-FSA-09) mit dem Satz des Inhabers. Eine Bank ohne Auftrag bekommt nur einen vorgeschlagen,
   wenn mehr als 10 € erwartet werden. Bei mehreren Aufträgen einer Bank
   ist „Übernehmen“ gesperrt. Nennt die Jahressteuerbescheinigung (oder
   ein Kontoauszug) mehr verbrauchten Pauschbetrag als der Auftrag, steht
@@ -1928,6 +1928,27 @@ pflegt `finance.admin` als Daten (ab 2023: 1.000 € / 2.000 €).
   Stift, und „Übernehmen“ im Vorschlag sagt, wer ihn ändern kann. Konten,
   die nur der andere sieht, bleiben am Auftrag, zählen aber in der eigenen
   Prognose nicht mit.
+- **Test:** –
+
+### FIN-FSA-09 Kirchensteuer und Gemeinschaftskonten
+
+- **Wo:** Finanzen › Steuer › Freistellungsaufträge, erste Kachel;
+  Finanzen › Konten, Dialog eines Kontos
+- **Recht:** `finance.view`
+- **Vorbedingung:** Ich und der Ehegatte stehen unter Dokumente ›
+  Bezugspersonen.
+- **Schritte:**
+  1. Unter dem Pauschbetrag je Person „Kirchensteuer“ auf keine, 8 % oder
+     9 % stellen.
+  2. Im Kontodialog „Gemeinschaftskonto (Ehegatten)“ für ein gemeinsames
+     Konto oder Depot einschalten.
+- **Ergebnis:** Die Steuer im Vergleich rechnet mit Kirchensteuer des
+  Inhabers (gemeinsamer Auftrag: halb und halb). Hat eine Bank mit einem
+  Gemeinschaftskonto nur einen Auftrag für einen von beiden, steht ein
+  Hinweis da: dieses Konto deckt nur ein gemeinsamer Auftrag, seine
+  Erträge gelten als nicht freigestellt.
+- **Fehler und Grenzfälle:** Fehlt die Person unter Bezugspersonen, lehnt
+  die Seite die Kirchensteuer mit diesem Hinweis ab.
 - **Test:** –
 
 ---
@@ -2135,6 +2156,7 @@ fertig, fehlgeschlagen).
 | FIN-FSA-06 | Vorschlag zur Verteilung übernehmen | view | – |
 | FIN-FSA-07 | Den Assistenten fragen | view | – |
 | FIN-FSA-08 | Aufträge mit dem Haushalt teilen | view | – |
+| FIN-FSA-09 | Kirchensteuer und Gemeinschaftskonten | view | – |
 | FIN-BAB-01 | Vorschlag übernehmen, bearbeiten, verwerfen | write | – |
 | FIN-ZUG-01 | Zugriff vergeben, ändern, entziehen | finance.admin | – |
 | FIN-KIT-01 | Warteschlange steuern | data.manage | – |

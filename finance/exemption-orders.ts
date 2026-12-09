@@ -27,6 +27,7 @@ import {
   financeExemptionOrderAccount,
   financeSaverAllowance,
   groups,
+  userSubjectPersons,
   users,
   type ExemptionOrderOwner,
 } from "../db/schema";
@@ -434,5 +435,33 @@ export const putSaverAllowance = api(
       .values(row)
       .onConflictDoUpdate({ target: financeSaverAllowance.valid_from_tax_year, set: { single_cents: p.single_cents, joint_cents: p.joint_cents } });
     return row;
+  },
+);
+
+/**
+ * Church tax of a person of the caller's tax household: 8 or 9 (percent),
+ * null = none. Stored on the Bezugsperson (`self` or `spouse`); the
+ * comparison and proposal add it to the tax withheld above an order.
+ */
+export const putChurchTax = api(
+  { expose: true, auth: true, method: "PUT", path: "/finance/exemption-orders/church-tax" },
+  async (p: { role: "self" | "spouse"; church_tax_pct: number | null }): Promise<{ role: "self" | "spouse"; church_tax_pct: number | null }> => {
+    const c = caller();
+    if (p.church_tax_pct !== null && p.church_tax_pct !== 8 && p.church_tax_pct !== 9) {
+      throw APIError.invalidArgument("church_tax_pct must be 8, 9 or null");
+    }
+    const [person] = await db
+      .select({ id: userSubjectPersons.id })
+      .from(userSubjectPersons)
+      .where(and(eq(userSubjectPersons.user_id, c.userId), eq(userSubjectPersons.relation_kind, p.role)))
+      .orderBy(asc(userSubjectPersons.id))
+      .limit(1);
+    if (!person) {
+      throw APIError.failedPrecondition(
+        p.role === "self" ? "add yourself under Bezugspersonen first" : "add the spouse under Bezugspersonen first",
+      );
+    }
+    await db.update(userSubjectPersons).set({ church_tax_pct: p.church_tax_pct }).where(eq(userSubjectPersons.id, person.id));
+    return { role: p.role, church_tax_pct: p.church_tax_pct };
   },
 );
