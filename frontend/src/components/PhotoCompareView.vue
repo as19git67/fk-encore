@@ -101,7 +101,11 @@ async function loadMissingMembers() {
     const nextMembers = new Map(fetchedMembers.value)
     const nextScores = new Map<number, FreshScore>()
     for (const p of res.photos) {
-      nextScores.set(p.id, { ai_quality_score: p.ai_quality_score ?? null, ai_quality_details: p.ai_quality_details ?? null })
+      nextScores.set(p.id, {
+        ai_quality_score: p.ai_quality_score ?? null,
+        ai_quality_details: p.ai_quality_details ?? null,
+        orientation: p.orientation ?? null,
+      })
       // Only backfill members not already in allPhotos, and skip ones that were
       // already hidden — don't resurface a photo the user deselected.
       if (!props.allPhotos.some((a) => a.id === p.id) && p.curation_status !== 'hidden') {

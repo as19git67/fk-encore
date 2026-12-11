@@ -26,4 +26,15 @@ describe('mergeFreshScore', () => {
     const out = mergeFreshScore(scored, { ai_quality_score: null, ai_quality_details: null })
     expect(out.ai_quality_score).toBe(0.4)
   })
+
+  it('fills a missing orientation from the fresh read (album list has none)', () => {
+    const out = mergeFreshScore(base, { ai_quality_score: null, ai_quality_details: null, orientation: 'portrait' })
+    expect(out.orientation).toBe('portrait')
+  })
+
+  it('keeps an orientation the base already has', () => {
+    const shaped = { ...base, orientation: 'landscape' as const }
+    const out = mergeFreshScore(shaped, { ai_quality_score: null, ai_quality_details: null, orientation: 'portrait' })
+    expect(out.orientation).toBe('landscape')
+  })
 })

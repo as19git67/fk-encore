@@ -4867,7 +4867,7 @@ export async function getAlbumLogic(
   const groupByClause = includeAllPc
     ? sql`
     GROUP BY p.id, p.user_id, p.filename, p.original_name, p.mime_type, p.size, p.hash, p.image_data_hash,
-             p.taken_at, p.created_at, p.updated_at,
+             p.taken_at, p.created_at, p.updated_at, p.width, p.height,
              p.ai_quality_score, p.auto_crop, p.description, p.link_visibility,
              p.latitude, p.longitude,
              p.location_name, p.location_city, p.location_country, p.location_short,
@@ -4876,7 +4876,7 @@ export async function getAlbumLogic(
   const photoRows = (await db.execute(sql`
     SELECT
       p.id, p.user_id, p.filename, p.original_name, p.mime_type, p.size, p.hash, p.image_data_hash,
-      p.taken_at, p.created_at, p.updated_at,
+      p.taken_at, p.created_at, p.updated_at, p.width, p.height,
       p.ai_quality_score, p.auto_crop, p.description, p.link_visibility,
       (p.ai_quality_details->>'clip_aesthetics')::real AS clip_aesthetics,
       ${knownFaceExistsSql("p", participantIds)} AS has_known_face,
@@ -4970,6 +4970,9 @@ export async function getAlbumLogic(
       description: r.description ?? undefined,
       link_visibility: (r.link_visibility as PhotoLinkVisibility) ?? "auto",
       has_known_face: !!r.has_known_face,
+      // The similar-photo review of the album reads this to recognise a
+      // format pair (portrait and landscape of one motif).
+      orientation: photoOrientation(r.width, r.height),
       curation_stats: isShared ? {
         fav_count: Number(r.fav_count),
         hide_count: Number(r.hide_count),
