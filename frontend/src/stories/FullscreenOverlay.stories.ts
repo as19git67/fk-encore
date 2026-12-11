@@ -1,4 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/vue3'
+import { ref } from 'vue'
+import type { PhotoLinkVisibility } from '../api/photos'
 import FullscreenOverlay from '../components/FullscreenOverlay.vue'
 import PhotoDetailSidebar from '../components/PhotoDetailSidebar.vue'
 import { defaultHandlers } from './handlers'
@@ -73,6 +75,31 @@ export const TeilenMitAuswahl: Story = {
     canShare: true,
     linkTo: (id: number) => ({ path: '/fotos', query: { photoId: String(id) } }),
   },
+}
+
+// Everything the toolbar can show on a desktop: the public-link toggle, the
+// slideshow with its interval dropdown, share and the editor. The story keeps
+// the photo in its own state so the link toggle flips like in the gallery.
+export const VolleToolbar: Story = {
+  name: 'Volle Toolbar (Freigabelink, Diashow)',
+  args: {
+    prevPhoto: null,
+    nextPhoto: MOCK_PHOTOS[1]!,
+    canShare: true,
+    autoAdvanceMs: 5000,
+    linkTo: (id: number) => ({ path: '/fotos', query: { photoId: String(id) } }),
+  },
+  render: (args) => ({
+    components: { FullscreenOverlay },
+    setup() {
+      const photo = ref({ ...MOCK_PHOTOS[0]!, link_visibility: 'auto' as PhotoLinkVisibility, has_known_face: false })
+      function onToggle(_id: number, visibility: PhotoLinkVisibility) {
+        photo.value = { ...photo.value, link_visibility: visibility }
+      }
+      return { args, photo, onToggle }
+    },
+    template: `<FullscreenOverlay v-bind="args" :photo="photo" @toggle-link-visibility="onToggle" />`,
+  }),
 }
 
 export const AusgeblendetesFoto: Story = {

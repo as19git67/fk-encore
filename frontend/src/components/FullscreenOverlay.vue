@@ -25,7 +25,16 @@ import type { GalleryGridGroup } from '../api/gallery'
 import { formatPhotoDateCompact, formatLocationLabel, toLocalIsoDate } from '../utils/dateFormat'
 import { hasActiveTextSelection, isFullscreenInteractiveTarget, isFullscreenToolbarTarget } from '../utils/fullscreenInteractive'
 import { sideLabel } from '../utils/orientationVariants'
-import { shouldArmSlideshow, slideshowReachedEnd, isDayChange, shouldShowCaption, type SlideshowState } from '../utils/slideshow'
+import {
+  shouldArmSlideshow,
+  slideshowReachedEnd,
+  isDayChange,
+  shouldShowCaption,
+  mouseReallyMoved,
+  MOUSE_REST_MS,
+  type SlideshowState,
+} from '../utils/slideshow'
+import { useScreenWakeLock } from '../composables/useScreenWakeLock'
 import {
   SLIDESHOW_INTERVAL_OPTIONS_MS,
   loadSlideshowIntervalMs,
@@ -786,6 +795,36 @@ const intervalLabel = computed(() => formatSlideshowIntervalLabel(intervalMs.val
 const slideshowArmed = ref(false)
 const slideshowCycle = ref(0)
 
+// Moving the mouse holds a running slideshow — whoever reaches for the mouse
+// wants to look or click, not have the photo change under the pointer. Once
+// the mouse rests for `MOUSE_REST_MS` it runs on with a full interval. Only a
+// real mouse counts; touch and pen keep the tap-resets-the-interval rule.
+const heldByMouse = ref(false)
+let mouseRestTimer: ReturnType<typeof setTimeout> | null = null
+let lastMousePos: { x: number; y: number } | null = null
+
+function clearMouseHold() {
+  if (mouseRestTimer !== null) { clearTimeout(mouseRestTimer); mouseRestTimer = null }
+  heldByMouse.value = false
+}
+
+function onMouseMove(e: PointerEvent) {
+  if (e.pointerType !== 'mouse') return
+  const pos = { x: e.screenX, y: e.screenY }
+  const moved = mouseReallyMoved(lastMousePos, pos)
+  lastMousePos = pos
+  if (!moved || !slideshowActive.value) return
+  if (mouseRestTimer !== null) clearTimeout(mouseRestTimer)
+  mouseRestTimer = setTimeout(() => {
+    mouseRestTimer = null
+    heldByMouse.value = false
+  }, MOUSE_REST_MS)
+  if (!heldByMouse.value) heldByMouse.value = true
+}
+
+// The screen must not dim while the slideshow runs on its own.
+useScreenWakeLock(slideshowActive)
+
 function clearIdleTimer() {
   if (idleTimer !== null) {
     clearTimeout(idleTimer)
@@ -801,6 +840,7 @@ function scheduleIdleAdvance() {
     autoAdvanceMs: canSlideshow.value ? intervalMs.value : 0,
     hasNext: props.nextPhoto != null,
     currentLoaded: currentLoaded.value,
+    heldByMouse: heldByMouse.value,
   }
   // No more photos ahead → stop and flip the button back to "play".
   if (slideshowReachedEnd(state)) { playing.value = false; return }
@@ -920,7 +960,11 @@ function bumpIdleTimer(e?: Event) {
 }
 
 watch(intervalMs, () => scheduleIdleAdvance())
-watch(playing, () => scheduleIdleAdvance())
+watch(playing, (on) => {
+  if (!on) clearMouseHold()
+  scheduleIdleAdvance()
+})
+watch(heldByMouse, () => scheduleIdleAdvance())
 watch(() => props.photo.id, () => scheduleIdleAdvance())
 watch(() => props.autoAdvanceMs, () => scheduleIdleAdvance())
 watch(() => props.nextPhoto, () => scheduleIdleAdvance())
@@ -940,10 +984,13 @@ onMounted(() => {
   window.addEventListener('pointerdown', bumpIdleTimer, true)
   window.addEventListener('keydown', bumpIdleTimer, true)
   window.addEventListener('wheel', bumpIdleTimer, true)
+  window.addEventListener('pointermove', onMouseMove, true)
 })
 
 onUnmounted(() => {
   clearIdleTimer()
+  clearMouseHold()
+  window.removeEventListener('pointermove', onMouseMove, true)
   window.removeEventListener('pointerdown', bumpIdleTimer, true)
   window.removeEventListener('keydown', bumpIdleTimer, true)
   window.removeEventListener('wheel', bumpIdleTimer, true)
@@ -1051,17 +1098,32 @@ function getFullscreenElement(): Element | null {
   return d.fullscreenElement || d.webkitFullscreenElement || d.msFullscreenElement || null
 }
 
+// Real fullscreen lifts the whole page, not the overlay element. Only the
+// fullscreen element and what lies inside it is drawn in fullscreen, and
+// PrimeVue puts its tooltips, menus, dropdowns and dialogs at the end of
+// `<body>` — outside the overlay. With the overlay as the fullscreen element
+// every one of them opened invisibly behind it: no tooltips, and the share
+// menu, the interval dropdown and the editor did nothing visible. The overlay
+// is `position: fixed; inset: 0` and covers the page either way.
+function fullscreenTarget(): HTMLElement {
+  return document.documentElement
+}
+
+/** Whether this overlay put the page into real fullscreen (and still is). */
+let enteredFullscreen = false
+
 async function enterRealFullscreen() {
-  const el = overlayRef.value as (HTMLElement & {
+  const el = fullscreenTarget() as (HTMLElement & {
     webkitRequestFullscreen?: () => Promise<void>
     msRequestFullscreen?: () => Promise<void>
-  }) | null
-  if (!el) return
+  })
   try {
+    enteredFullscreen = true
     if (el.requestFullscreen) await el.requestFullscreen()
     else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen()
     else if (el.msRequestFullscreen) await el.msRequestFullscreen()
   } catch (err) {
+    enteredFullscreen = false
     console.warn('[FullscreenOverlay] requestFullscreen failed', err)
   }
 }
@@ -1121,7 +1183,8 @@ let suppressEscUntil = 0
 
 function onFullscreenChange() {
   const wasFullscreen = isRealFullscreen.value
-  isRealFullscreen.value = getFullscreenElement() === overlayRef.value
+  isRealFullscreen.value = getFullscreenElement() === fullscreenTarget()
+  if (!isRealFullscreen.value) enteredFullscreen = false
   if (wasFullscreen && !isRealFullscreen.value) {
     suppressEscUntil = performance.now() + 300
   }
@@ -1137,11 +1200,14 @@ onUnmounted(() => {
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   document.removeEventListener('webkitfullscreenchange', onFullscreenChange)
   document.removeEventListener('msfullscreenchange', onFullscreenChange)
-  // No explicit exit attempt here — the browser auto-exits fullscreen
-  // when the fullscreen element leaves the DOM, and `closeOverlay()`
-  // already awaits the exit on the explicit close paths. Calling
-  // exitFullscreen here would race the auto-exit and trip Chrome's
-  // "Document not active" error.
+  // The page stays in the DOM, so the browser does not leave fullscreen by
+  // itself when the overlay goes (a route change, the host closing it). Leave
+  // it here if this overlay entered it and nothing has left it yet;
+  // `closeOverlay()` already did on the explicit close paths.
+  if (enteredFullscreen && getFullscreenElement() === fullscreenTarget()) {
+    void exitRealFullscreen()
+  }
+  enteredFullscreen = false
 })
 </script>
 
@@ -1150,6 +1216,7 @@ onUnmounted(() => {
   <div
     ref="overlayRef"
     class="fullscreen-overlay"
+    :class="{ 'fullscreen-overlay--real': isRealFullscreen }"
     role="dialog"
     aria-modal="true"
     aria-label="Foto im Vollbild"
@@ -1591,12 +1658,11 @@ onUnmounted(() => {
   justify-content: center;
 }
 
-/* When the browser lifts this element to real fullscreen (Track N / #80),
-   the rgba background lets the page underneath bleed through because the
-   element no longer composites against anything. Force opaque black so
-   the photo sits on a solid background. */
-.fullscreen-overlay:fullscreen,
-.fullscreen-overlay:-webkit-full-screen {
+/* In real fullscreen (Track N / #80) the page underneath would show through
+   the rgba background. Force opaque black so the photo sits on a solid
+   background. The page, not this element, is the fullscreen element (see
+   `fullscreenTarget`), so the state comes in as a class. */
+.fullscreen-overlay.fullscreen-overlay--real {
   background: #000; /* audit-ok: the photo stage is black in both themes */
 }
 

@@ -12,6 +12,7 @@ import Tooltip from 'primevue/tooltip'
 import { deviceSupportsHoverTooltips } from './utils/tooltips'
 import { installAppUpdateMonitor } from './utils/appUpdate'
 import { searchInputPassThrough } from './utils/searchInputAttrs'
+import { PRIMEVUE_Z_INDEX } from './utils/primevueZIndex'
 
 function getFirstDayOfWeek(): number {
   try {
@@ -79,15 +80,7 @@ app.use(PrimeVue, {
       darkModeSelector: 'system',
     },
   },
-  zIndex: {
-    // Must sit above --z-fullscreen (1200) so popups, dialogs and tooltips
-    // triggered from buttons inside FullscreenOverlay are not hidden behind
-    // the overlay.
-    modal: 1250,
-    overlay: 1250,
-    menu: 1250,
-    tooltip: 1300,
-  },
+  zIndex: PRIMEVUE_Z_INDEX,
 })
 app.use(ConfirmationService)
 // On touch / hover-less devices (iOS Safari especially) a hover tooltip makes

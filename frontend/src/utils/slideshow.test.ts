@@ -4,6 +4,7 @@ import {
   slideshowReachedEnd,
   isDayChange,
   shouldShowCaption,
+  mouseReallyMoved,
   type SlideshowState,
 } from './slideshow'
 
@@ -36,6 +37,26 @@ describe('shouldArmSlideshow', () => {
 
   it('waits until the current photo has loaded', () => {
     expect(shouldArmSlideshow(state({ currentLoaded: false }))).toBe(false)
+  })
+
+  it('holds while the mouse is moving', () => {
+    expect(shouldArmSlideshow(state({ heldByMouse: true }))).toBe(false)
+    expect(shouldArmSlideshow(state({ heldByMouse: false }))).toBe(true)
+  })
+})
+
+describe('mouseReallyMoved', () => {
+  it('counts the first movement', () => {
+    expect(mouseReallyMoved(null, { x: 10, y: 10 })).toBe(true)
+  })
+
+  it('ignores a mousemove at the same position (content changed under the pointer)', () => {
+    expect(mouseReallyMoved({ x: 10, y: 10 }, { x: 10, y: 10 })).toBe(false)
+  })
+
+  it('counts a change in either axis', () => {
+    expect(mouseReallyMoved({ x: 10, y: 10 }, { x: 11, y: 10 })).toBe(true)
+    expect(mouseReallyMoved({ x: 10, y: 10 }, { x: 10, y: 9 })).toBe(true)
   })
 })
 

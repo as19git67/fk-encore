@@ -12,6 +12,27 @@ export interface SlideshowState {
   hasNext: boolean
   /** The current photo has finished loading/decoding. */
   currentLoaded: boolean
+  /**
+   * The mouse moved over the page a moment ago. The slideshow holds while the
+   * user is looking around with the mouse and resumes once it rests for
+   * `MOUSE_REST_MS`. Absent means not held.
+   */
+  heldByMouse?: boolean
+}
+
+/** How long the mouse has to rest before a held slideshow runs on. */
+export const MOUSE_REST_MS = 3000
+
+/**
+ * Whether a `mousemove` is a real movement. Browsers send a `mousemove` with
+ * the same screen position when the content under a resting pointer changes
+ * (the next photo slides in), which must not hold the slideshow.
+ */
+export function mouseReallyMoved(
+  last: { x: number; y: number } | null,
+  now: { x: number; y: number },
+): boolean {
+  return last === null || last.x !== now.x || last.y !== now.y
 }
 
 /**
@@ -33,7 +54,7 @@ export function slideshowReachedEnd(s: Pick<SlideshowState, 'playing' | 'hasNext
  * longer pauses playback at all.
  */
 export function shouldArmSlideshow(s: SlideshowState): boolean {
-  return s.playing && s.autoAdvanceMs > 0 && s.hasNext && s.currentLoaded
+  return s.playing && !s.heldByMouse && s.autoAdvanceMs > 0 && s.hasNext && s.currentLoaded
 }
 
 /**
