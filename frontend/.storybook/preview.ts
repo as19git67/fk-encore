@@ -13,6 +13,7 @@ import '../src/style.css'
 import { useAuthStore } from '../src/stores/auth'
 import { MOCK_USER } from '../src/stories/mock-data'
 import { searchInputPassThrough } from '../src/utils/searchInputAttrs'
+import { PRIMEVUE_Z_INDEX } from '../src/utils/primevueZIndex'
 
 // Initialize MSW – unhandled requests pass through to Vite dev server
 initialize({ onUnhandledRequest: 'bypass' })
@@ -132,7 +133,7 @@ setup((app) => {
       },
     },
   })
-  app.use(PrimeVue, { theme: { preset: F4milPreset }, pt: searchInputPassThrough })
+  app.use(PrimeVue, { theme: { preset: F4milPreset }, pt: searchInputPassThrough, zIndex: PRIMEVUE_Z_INDEX })
   app.use(ConfirmationService)
   app.directive('tooltip', Tooltip)
 

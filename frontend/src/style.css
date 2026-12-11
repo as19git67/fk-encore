@@ -26,6 +26,8 @@
      it is fixed to the bottom edge, but below a fullscreen photo. */
   --z-selection-bar: 510;
   --z-fullscreen: 1200;
+  /* Mirrors PRIMEVUE_Z_INDEX.tooltip (utils/primevueZIndex.ts); see `.p-tooltip`. */
+  --z-tooltip: 1300;
 
   /* ── Design Tokens: Grid ────────────────────────────────────────────────── */
   --grid-gap: 1rem;
@@ -361,4 +363,14 @@ a:hover {
    names every region it drops); keep the line breaks the caller wrote. */
 .p-confirmdialog-message {
   white-space: pre-line;
+}
+
+/* PrimeVue's tooltip directive looks its layer up on the component that uses
+   it (`binding.instance.$primevue`). A `<script setup>` component hands the
+   directive its closed public instance, which has no `$primevue`, so every
+   tooltip fell back to z-index 1000 — under the fullscreen photo (1200), where
+   no toolbar button showed its tooltip. The inline z-index PrimeVue writes is
+   overridden here. */
+.p-tooltip {
+  z-index: var(--z-tooltip) !important;
 }
