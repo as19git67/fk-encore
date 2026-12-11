@@ -73,7 +73,7 @@ export function exemptionOrdersText(s: Summary, p: Proposal | null): string {
         b.certificates.length ? `annual tax certificate(s): ${b.certificates.map((c) => `document ${c.document_id}${c.allowance_used_cents !== null ? ` allowance used ${eur(c.allowance_used_cents)}` : ""}`).join(", ")}` : "",
         b.readings_allowance_cents ? `exempted per bank statements ${eur(b.readings_allowance_cents)}` : "",
         b.rate && Math.abs(b.rate - p.withholding_rate) > 1e-6 ? `rate with church tax ${(b.rate * 100).toFixed(2)} %` : "",
-        b.uncovered_cents ? `joint-account income not covered by the single order here ${eur(b.uncovered_cents)}` : "",
+        b.uncovered_cents ? `income of accounts the orders here do not cover (joint account or the other spouse) ${eur(b.uncovered_cents)}` : "",
       ].filter(Boolean);
       out.push(`  ${b.bank_name} (${POOL[b.pool] ?? b.pool}): ${parts.join("; ")}`);
     }

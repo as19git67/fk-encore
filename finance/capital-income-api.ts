@@ -17,7 +17,7 @@ import { api, APIError, Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { and, eq, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
 import { loadUserGroupIds } from "../lib/household";
-import { visibleOrdersWhere } from "./exemption-order-access";
+import { holderFor, visibleOrdersWhere } from "./exemption-order-access";
 
 import db from "../db/database";
 import {
@@ -78,6 +78,10 @@ export interface ForecastAccount {
   rate_reading_id: number | null;
   interest_rate_note: string | null;
   projected_cents: number;
+  /** Interest expected for the year by hand, when the projection comes from it. */
+  expected_interest_cents: number | null;
+  /** Who holds the account, as the caller reads it; null = not said. */
+  holder: "self" | "spouse" | "joint" | null;
   incomplete: boolean;
 }
 
@@ -134,6 +138,10 @@ interface AccountRow {
   bank: string | null;
   interest_rate_bp: number | null;
   interest_rate_note: string | null;
+  bank_name: string | null;
+  expected_interest_cents: number | null;
+  holder: string | null;
+  holder_set_by: number | null;
 }
 
 export const getCapitalIncomeForecast = api(
@@ -186,6 +194,10 @@ export const getCapitalIncomeForecast = api(
             bank: financeBankcontact.name,
             interest_rate_bp: financeAccount.interest_rate_bp,
             interest_rate_note: financeAccount.interest_rate_note,
+            bank_name: financeAccount.bank_name,
+            expected_interest_cents: financeAccount.expected_interest_cents,
+            holder: financeAccount.holder,
+            holder_set_by: financeAccount.holder_set_by,
           })
           .from(financeAccount)
           .innerJoin(financeAccountType, eq(financeAccountType.id, financeAccount.type_id))
@@ -197,7 +209,7 @@ export const getCapitalIncomeForecast = api(
     const loose = new Map<string, Bank>();
     for (const a of accountRows) {
       if (ordered.has(a.id) || a.kind === "kredit" || a.kind === "kreditkarte" || a.kind === "bargeld") continue;
-      const name = a.bank ?? a.label;
+      const name = a.bank ?? a.bank_name ?? a.label;
       const key = `loose:${name.toLowerCase()}`;
       const b = loose.get(key) ?? { bank_name: name, has_order: false, order: 0, accountIds: new Set<number>() };
       b.accountIds.add(a.id);
@@ -317,6 +329,10 @@ export const getCapitalIncomeForecast = api(
 
     // ── per bank ───────────────────────────────────────────────────────
     const labelOf = (id: number) => accountById.get(id)?.label ?? "";
+    const holderOf = (id: number) => {
+      const a = accountById.get(id);
+      return a ? holderFor(a.holder, a.holder_set_by, userId) : null;
+    };
     const out: BankForecastView[] = [];
     for (const b of allBanks) {
       const ids = b.accountIds;
@@ -332,6 +348,7 @@ export const getCapitalIncomeForecast = api(
             balance: bal ? Number(bal.balance) : null,
             balance_as_of: bal ? bal.as_of.slice(0, 10) : null,
             manual_rate_bp: a.interest_rate_bp,
+            estimate: a.expected_interest_cents === null ? null : a.expected_interest_cents / 100,
           };
         });
       const interest = realisedInterest(ids, year, bareBookings, readings);
@@ -385,14 +402,21 @@ export const getCapitalIncomeForecast = api(
         order: b.has_order ? b.order : null,
       });
       if (projections.some((p) => p.incomplete)) {
-        notes.push("Für ein verzinstes Konto fehlt der Zinssatz oder der Kontostand; die Prognose ist unvollständig.");
+        notes.push("Für ein verzinstes Konto fehlt der Zinssatz oder der Kontostand (oder die erwarteten Zinsen von Hand); die Prognose ist unvollständig.");
       }
       if (depot && !depot.complete) notes.push("Nicht jeder Verkauf oder jede Ausschüttung hat einen bekannten Betrag.");
       if (!b.has_order && fc.total <= 0) continue;
 
       const projectionSources: IncomeSource[] = projections
         .filter((p) => p.projected > 0)
-        .map((p) => ({ kind: "projection", id: null, account_id: p.account_id, date: `${year}-12-31`, amount: p.projected, label: null }));
+        .map((p) => ({
+          kind: "projection",
+          id: null,
+          account_id: p.account_id,
+          date: `${year}-12-31`,
+          amount: p.projected,
+          label: p.estimate !== null ? "nach deiner Schätzung" : null,
+        }));
       const sources = [...interest.sources, ...projectionSources, ...depotSources, ...expected].map((s) => ({
         kind: s.kind,
         id: s.id,
@@ -416,6 +440,8 @@ export const getCapitalIncomeForecast = api(
           rate_reading_id: p.rate_reading_id,
           interest_rate_note: accountById.get(p.account_id)?.interest_rate_note ?? null,
           projected_cents: cents(p.projected),
+          expected_interest_cents: p.estimate === null ? null : cents(p.estimate),
+          holder: holderOf(p.account_id),
           incomplete: p.incomplete,
         })),
         ...bankDepots.map((id) => ({
@@ -429,6 +455,8 @@ export const getCapitalIncomeForecast = api(
           rate_reading_id: null,
           interest_rate_note: null,
           projected_cents: 0,
+          expected_interest_cents: null,
+          holder: holderOf(id),
           incomplete: false,
         })),
       ];

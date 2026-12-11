@@ -62,6 +62,7 @@ const SOURCE: Record<ForecastSourceKind, string> = {
 }
 
 function rateText(a: ForecastAccount): string {
+  if (a.expected_interest_cents !== null) return `erwartet ${money(a.expected_interest_cents)} im Jahr (von Hand)`
   if (a.rate_bp === null) return 'Zinssatz fehlt'
   const from = a.rate_source === 'reading' ? 'laut Auszug' : 'von Hand'
   return `${rate(a.rate_bp)} ${from}${a.interest_rate_note ? ` · ${a.interest_rate_note}` : ''}`
@@ -87,7 +88,7 @@ function headroomSeverity(b: BankForecast): 'success' | 'warn' | 'danger' | 'sec
     </p>
 
     <ErrorBanner v-if="error" :message="error" @retry="load" />
-    <Message v-if="forecast && forecast.fx_missing > 0" severity="warn" :closable="false">
+    <Message size="small" v-if="forecast && forecast.fx_missing > 0" severity="warn" :closable="false">
       Für {{ forecast.fx_missing }} Depotbeträge in fremder Währung fehlt ein EZB-Kurs; sie fehlen in der Summe.
     </Message>
 
@@ -138,6 +139,7 @@ function headroomSeverity(b: BankForecast): 'success' | 'warn' | 'danger' | 'sec
             </tr>
             <tr v-if="open.has(b.bank_name)" class="cif-detail">
               <td :colspan="yearIsOver ? 6 : 7">
+                <div class="cif-detail-body">
                 <ul class="cif-parts">
                   <li>Zinsen: {{ money(b.interest_cents) }}<template v-if="!yearIsOver">, bis Jahresende geschätzt {{ money(b.interest_projected_cents) }}</template></li>
                   <li v-if="b.accounts.some((a) => a.kind === 'depot')">
@@ -150,11 +152,11 @@ function headroomSeverity(b: BankForecast): 'success' | 'warn' | 'danger' | 'sec
                 <ul v-if="b.accounts.some((a) => a.kind === 'cash')" class="cif-accounts">
                   <li v-for="a in b.accounts.filter((x) => x.kind === 'cash')" :key="a.account_id">
                     <strong>{{ a.label }}</strong>:
-                    Stand {{ money(a.balance_cents) }}<template v-if="a.balance_as_of"> am {{ formatIsoDate(a.balance_as_of) }}</template>,
+                    <template v-if="a.expected_interest_cents === null">Stand {{ money(a.balance_cents) }}<template v-if="a.balance_as_of"> am {{ formatIsoDate(a.balance_as_of) }}</template>,</template>
                     <span :class="{ 'cif-missing': a.rate_bp === null }">{{ rateText(a) }}</span>
                   </li>
                 </ul>
-                <Message v-for="n in b.notes" :key="n" severity="info" :closable="false" class="cif-note">{{ n }}</Message>
+                <Message size="small" v-for="n in b.notes" :key="n" severity="info" :closable="false" class="cif-note">{{ n }}</Message>
                 <p v-if="b.sources.length === 0" class="cif-muted">Keine Erträge gefunden.</p>
                 <table v-else class="cif-sources">
                   <thead>
@@ -182,6 +184,7 @@ function headroomSeverity(b: BankForecast): 'success' | 'warn' | 'danger' | 'sec
                     </tr>
                   </tbody>
                 </table>
+                </div>
               </td>
             </tr>
           </template>
@@ -266,6 +269,18 @@ function headroomSeverity(b: BankForecast): 'success' | 'warn' | 'danger' | 'sec
 }
 .cif-detail > td {
   background: var(--p-content-hover-background);
+}
+/* The detail row spans a table that may scroll sideways on a phone: its
+   body stays at the left edge and as wide as the visible part, so nothing
+   in it is cut off or needs scrolling to read. */
+.cif-detail-body {
+  position: sticky;
+  left: var(--space-2);
+  max-width: calc(100vw - 2 * var(--page-gutter) - 2 * var(--space-2));
+  font-size: var(--text-sm);
+}
+.cif-detail-body .cif-sources {
+  font-size: var(--text-xs);
 }
 .cif-parts,
 .cif-accounts {

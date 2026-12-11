@@ -194,6 +194,8 @@ export interface CashAccountIn {
   balance: number | null;
   balance_as_of: string | null;
   manual_rate_bp: number | null;
+  /** Interest expected for the year, entered by hand (euros); null when none. */
+  estimate?: number | null;
 }
 
 export interface AccountProjection {
@@ -205,15 +207,21 @@ export interface AccountProjection {
   rate_source: RateOf["source"];
   rate_reading_id: number | null;
   projected: number;
+  /** The interest expected for the year by hand, when the projection comes from it. */
+  estimate: number | null;
   /** Interest was seen on the account, but the rate or the balance is missing. */
   incomplete: boolean;
 }
 
 /**
  * Projection per cash account. Only accounts that earn interest count: one
- * with a rate, or one interest was seen on (realised this year or a
- * reading ever). An account with interest but no rate or balance makes the
- * projection incomplete instead of guessing.
+ * with a rate or an estimate, or one interest was seen on (realised this
+ * year or a reading ever). An account with interest but no rate or balance
+ * makes the projection incomplete instead of guessing.
+ *
+ * An estimate by hand (accounts without FinTS) wins over balance × rate:
+ * what is still expected is the estimate minus the interest already found
+ * on the account this year (statements, bookings), never below zero.
  */
 export function projectAccounts(
   accounts: readonly CashAccountIn[],
@@ -225,13 +233,19 @@ export function projectAccounts(
   const out: AccountProjection[] = [];
   for (const a of accounts) {
     const rate = rateOf(a.id, readings, a.manual_rate_bp);
+    const estimate = a.estimate ?? null;
     const earns =
+      estimate !== null ||
       rate.bp !== null ||
       realised.some((s) => s.account_id === a.id) ||
       readings.some((r) => r.account_id === a.id && r.status !== "rejected");
     if (!earns) continue;
-    const projected = rate.bp !== null && a.balance !== null ? projectedInterest(a.balance, rate.bp, asOf, year) : 0;
     const needsProjection = year >= yearOf(asOf);
+    const found = realised.filter((s) => s.account_id === a.id).reduce((t, s) => t + s.amount, 0);
+    const projected =
+      estimate !== null
+        ? needsProjection ? round2(Math.max(0, estimate - found)) : 0
+        : rate.bp !== null && a.balance !== null ? projectedInterest(a.balance, rate.bp, asOf, year) : 0;
     out.push({
       account_id: a.id,
       label: a.label,
@@ -241,7 +255,8 @@ export function projectAccounts(
       rate_source: rate.source,
       rate_reading_id: rate.reading_id,
       projected,
-      incomplete: needsProjection && (rate.bp === null || a.balance === null),
+      estimate,
+      incomplete: estimate === null && needsProjection && (rate.bp === null || a.balance === null),
     });
   }
   return out;

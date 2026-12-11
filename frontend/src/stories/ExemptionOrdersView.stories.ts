@@ -65,13 +65,14 @@ const FORECAST: CapitalIncomeForecast = {
     {
       bank_name: 'Beispielbank', has_order: true, order_cents: 150000,
       accounts: [
-        { account_id: 1, label: 'Girokonto', kind: 'cash', balance_cents: 250000, balance_as_of: '2025-08-14', rate_bp: 150, rate_source: 'reading', rate_reading_id: 2, interest_rate_note: null, projected_cents: 1400, incomplete: false },
-        { account_id: 3, label: 'Depot', kind: 'depot', balance_cents: null, balance_as_of: null, rate_bp: null, rate_source: null, rate_reading_id: null, interest_rate_note: null, projected_cents: 0, incomplete: false },
+        { account_id: 1, label: 'Girokonto', kind: 'cash', balance_cents: 250000, balance_as_of: '2025-08-14', rate_bp: 150, rate_source: 'reading', rate_reading_id: 2, interest_rate_note: null, projected_cents: 1400, expected_interest_cents: null, holder: null, incomplete: false },
+        { account_id: 3, label: 'Depot', kind: 'depot', balance_cents: null, balance_as_of: null, rate_bp: null, rate_source: null, rate_reading_id: null, interest_rate_note: null, projected_cents: 0, expected_interest_cents: null, holder: null, incomplete: false },
       ],
       interest_cents: 4210, interest_projected_cents: 1400, dividends_cents: 61245, dividends_expected_cents: 38000,
       gains_net_cents: 30000, depot_taxable_cents: 91245, accumulation_tax_cents: 0,
       realised_cents: 95455, expected_cents: 39400, total_cents: 134855, tax_withheld_cents: 1110, headroom_cents: 15145,
-      incomplete: false, notes: [],
+      incomplete: false,
+      notes: ['Auf thesaurierende Fonds wurde Steuer einbehalten; die Vorabpauschale selbst steht nicht in den Belegen und fehlt in der Summe.'],
       sources: [
         { kind: 'dividend', id: 41, account_id: 3, account_label: 'Depot', date: '2025-03-14', amount_cents: 61245, document_id: null, reading_id: null, label: 'Welt-Indexfonds' },
         { kind: 'reading', id: 2, account_id: 1, account_label: 'Girokonto', date: '2025-06-30', amount_cents: 4210, document_id: 22, reading_id: 2, label: null },
@@ -83,7 +84,7 @@ const FORECAST: CapitalIncomeForecast = {
     {
       bank_name: 'Musterbank', has_order: true, order_cents: 50000,
       accounts: [
-        { account_id: 2, label: 'Tagesgeld', kind: 'cash', balance_cents: 1500000, balance_as_of: '2025-08-14', rate_bp: 225, rate_source: 'manual', rate_reading_id: null, interest_rate_note: 'Aktionszins bis 31.12.', projected_cents: 13200, incomplete: false },
+        { account_id: 2, label: 'Tagesgeld', kind: 'cash', balance_cents: 1500000, balance_as_of: '2025-08-14', rate_bp: 225, rate_source: 'manual', rate_reading_id: null, interest_rate_note: 'Aktionszins bis 31.12.', projected_cents: 13200, expected_interest_cents: null, holder: null, incomplete: false },
       ],
       interest_cents: 8500, interest_projected_cents: 13200, dividends_cents: 0, dividends_expected_cents: 0,
       gains_net_cents: 0, depot_taxable_cents: 0, accumulation_tax_cents: 0,

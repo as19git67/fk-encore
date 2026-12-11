@@ -157,7 +157,7 @@ describe("buildProposal", () => {
           expected_cents: 60_000,
           rate: 0.28,
           uncovered_cents: 40_000,
-          joint_accounts: { labels: ["Gemeinschaftskonto"], order_owner: "Max" },
+          uncovered: [{ holder: "joint", holder_name: "euch beiden", labels: ["Gemeinschaftskonto"], cents: 40_000, order_owner: "Max" }],
         }),
         bank({ bank_name: "B", order_id: 2, order_cents: 50_000, expected_cents: 20_000 }),
       ],
@@ -173,5 +173,28 @@ describe("buildProposal", () => {
     expect(w.message).toContain("Gemeinschaftskonto");
     expect(w.message).toContain("Max");
     expect(w.message).toContain("400,00 €");
+  });
+
+  it("warns when an account of the spouse sits at a bank whose only order is for the other spouse", () => {
+    const p = buildProposal({
+      pools: [{ key: "joint", limit_cents: 100_000 }],
+      banks: [
+        bank({
+          bank_name: "A",
+          order_cents: 50_000,
+          expected_cents: 30_000,
+          rate: 0.26375,
+          uncovered_cents: 10_000,
+          uncovered: [{ holder: "spouse", holder_name: "Erika", labels: ["Sparbuch"], cents: 10_000, order_owner: "Max" }],
+        }),
+      ],
+      certificates: [],
+      readings: [],
+    });
+    expect(p.banks[0].tax_expected_cents).toBe(Math.round(10_000 * 0.26375));
+    const w = p.warnings.find((x) => x.code === "holder_not_covered")!;
+    expect(w.message).toContain("Sparbuch gehört Erika");
+    expect(w.message).toContain("nur für Max");
+    expect(w.message).toContain("100,00 €");
   });
 });

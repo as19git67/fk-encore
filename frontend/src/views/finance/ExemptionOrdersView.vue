@@ -446,7 +446,7 @@ async function remove(o: ExemptionOrder) {
         </div>
       </div>
 
-      <Message v-for="w in summary.warnings" :key="w.code + (w.pool ?? '')" severity="warn" :closable="false">{{ w.message }}</Message>
+      <Message size="small" v-for="w in summary.warnings" :key="w.code + (w.pool ?? '')" severity="warn" :closable="false">{{ w.message }}</Message>
 
       <EmptyState
         v-if="summary.banks.length === 0"
@@ -517,14 +517,14 @@ async function remove(o: ExemptionOrder) {
       </details>
 
       <CapitalIncomeForecast ref="forecastRef" :year="year" />
-      <Message v-if="proposalNotice" severity="info" @close="proposalNotice = null">{{ proposalNotice }}</Message>
+      <Message size="small" v-if="proposalNotice" severity="info" @close="proposalNotice = null">{{ proposalNotice }}</Message>
       <ExemptionProposal ref="proposalRef" :year="year" @apply="applyProposal" />
       <InterestReadings :year="year" :accounts="accounts" />
     </div>
 
     <Dialog v-model:visible="dialogVisible" modal :header="dialogHeader" class="dialog-md">
-      <Message v-if="saveError" severity="error" :closable="false">{{ saveError }}</Message>
-      <Message v-if="supersedes" severity="info" :closable="false">
+      <Message size="small" v-if="saveError" severity="error" :closable="false">{{ saveError }}</Message>
+      <Message size="small" v-if="supersedes" severity="info" :closable="false">
         Der bisherige Auftrag ({{ money(supersedes.amount_cents) }}, {{ span(supersedes) }}) endet {{ (form.valid_from_tax_year ?? year) - 1 }}.
       </Message>
       <div class="fsa-form">

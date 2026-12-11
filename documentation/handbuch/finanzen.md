@@ -1940,8 +1940,8 @@ pflegt `finance.admin` als Daten (ab 2023: 1.000 € / 2.000 €).
 - **Schritte:**
   1. Unter dem Pauschbetrag je Person „Kirchensteuer“ auf keine, 8 % oder
      9 % stellen.
-  2. Im Kontodialog „Gemeinschaftskonto (Ehegatten)“ für ein gemeinsames
-     Konto oder Depot einschalten.
+  2. Im Kontodialog unter „Inhaber“ für ein gemeinsames Konto oder Depot
+     „Gemeinsam (Gemeinschaftskonto)“ wählen.
 - **Ergebnis:** Die Steuer im Vergleich rechnet mit Kirchensteuer des
   Inhabers (gemeinsamer Auftrag: halb und halb). Hat eine Bank mit einem
   Gemeinschaftskonto nur einen Auftrag für einen von beiden, steht ein
@@ -1949,6 +1949,33 @@ pflegt `finance.admin` als Daten (ab 2023: 1.000 € / 2.000 €).
   Erträge gelten als nicht freigestellt.
 - **Fehler und Grenzfälle:** Fehlt die Person unter Bezugspersonen, lehnt
   die Seite die Kirchensteuer mit diesem Hinweis ab.
+- **Test:** –
+
+### FIN-FSA-10 Konten ohne Bankzugang einrechnen
+
+- **Wo:** Finanzen › Konten, „Neues Konto“ oder Dialog eines Kontos;
+  Ergebnis unter Finanzen › Steuer › Freistellungsaufträge
+- **Recht:** `finance.accounts.manage` für den Kontodialog, `finance.view`
+  für die Seite
+- **Vorbedingung:** –
+- **Schritte:**
+  1. Ein Konto ohne Bankzugang anlegen, zum Beispiel das Sparbuch des
+     Ehegatten, mit IBAN, falls bekannt.
+  2. „Bank“, „Erwartete Zinsen im Jahr“ und „Inhaber“ (Ich, Ehegatte,
+     Gemeinsam) eintragen.
+  3. Optional das Konto dem Freistellungsauftrag der Bank zuordnen
+     (FIN-FSA-02).
+- **Ergebnis:** Die erwarteten Kapitalerträge (FIN-FSA-05) rechnen mit
+  dem eingetragenen Jahresbetrag statt mit Kontostand und Zinssatz.
+  Zinsen aus Kontoauszügen unter Dokumente zählen weiter (Zuordnung über
+  die IBAN oder die Konten des Auftrags der Bank); erwartet bleibt nur
+  der Rest bis zum eingetragenen Betrag. Ohne Auftrag erscheint das Konto
+  unter seiner Bank. Liegt das Konto des Ehegatten bei einer Bank, deren
+  Aufträge nur für dich gelten (oder umgekehrt), warnt der Vergleich: ein
+  Auftrag deckt nur die Konten dessen, für den er erteilt ist, ein
+  gemeinsamer Auftrag beide.
+- **Fehler und Grenzfälle:** Für vergangene Jahre zählt nur, was in
+  Auszügen gefunden wurde. Ein Konto ohne Inhaber gilt als gedeckt.
 - **Test:** –
 
 ---
@@ -2157,6 +2184,7 @@ fertig, fehlgeschlagen).
 | FIN-FSA-07 | Den Assistenten fragen | view | – |
 | FIN-FSA-08 | Aufträge mit dem Haushalt teilen | view | – |
 | FIN-FSA-09 | Kirchensteuer und Gemeinschaftskonten | view | – |
+| FIN-FSA-10 | Konten ohne Bankzugang einrechnen | accounts.manage | – |
 | FIN-BAB-01 | Vorschlag übernehmen, bearbeiten, verwerfen | write | – |
 | FIN-ZUG-01 | Zugriff vergeben, ändern, entziehen | finance.admin | – |
 | FIN-KIT-01 | Warteschlange steuern | data.manage | – |

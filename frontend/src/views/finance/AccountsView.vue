@@ -21,6 +21,7 @@ import { useListSearch, useListToolbar } from '../../composables/useListToolbar'
 import { useAccountsStore } from '../../stores/finance/accounts'
 import { useBankcontactsStore } from '../../stores/finance/bankcontacts'
 import { useAuthStore } from '../../stores/auth'
+import type { AccountHolder } from '../../api/finance'
 
 const store = useAccountsStore()
 const bankcontactsStore = useBankcontactsStore()
@@ -98,9 +99,35 @@ const editForm = ref({
   /** Percent, e.g. 2.25 — sent as basis points. */
   interest_rate: null as number | null,
   interest_rate_note: '',
-  /** Gemeinschaftskonto of spouses: only a joint exemption order covers it. */
-  joint_account: false,
+  /** Who holds the account; only the matching exemption order covers it. */
+  holder: null as AccountHolder | null,
+  /** Bank of a manual account (no bank connection). */
+  bank_name: '',
+  /** Interest expected for a year in euros, by hand (accounts without FinTS). */
+  expected_interest: null as number | null,
 })
+
+const HOLDER_OPTIONS: { value: AccountHolder; label: string }[] = [
+  { value: 'self', label: 'Ich' },
+  { value: 'spouse', label: 'Ehegatte' },
+  { value: 'joint', label: 'Gemeinsam (Gemeinschaftskonto)' },
+]
+
+/** The fields that feed the exemption-order forecast, as PATCH fields. */
+function incomeFields() {
+  const f = editForm.value
+  return {
+    ...(earnsCapitalIncome.value ? { holder: f.holder } : {}),
+    ...(f.bankcontact_id === null ? { bank_name: f.bank_name.trim() || null } : {}),
+    ...(earnsInterest.value
+      ? {
+          interest_rate_bp: f.interest_rate === null ? null : Math.round(f.interest_rate * 100),
+          interest_rate_note: f.interest_rate_note.trim() || null,
+          expected_interest_cents: f.expected_interest === null ? null : Math.round(f.expected_interest * 100),
+        }
+      : {}),
+  }
+}
 
 /** Accounts that can earn interest; the rate feeds the forecast in Freistellungsaufträge. */
 const earnsInterest = computed(() => !['kredit', 'kreditkarte', 'bargeld', 'depot'].includes(editForm.value.type_kind))
@@ -135,7 +162,9 @@ function openEdit(acc?: any) {
       bankcontact_id: acc.bankcontact_id ?? null,
       interest_rate: acc.interest_rate_bp != null ? acc.interest_rate_bp / 100 : null,
       interest_rate_note: acc.interest_rate_note ?? '',
-      joint_account: !!acc.joint_account,
+      holder: acc.holder ?? null,
+      bank_name: acc.bank_name ?? '',
+      expected_interest: acc.expected_interest_cents != null ? acc.expected_interest_cents / 100 : null,
     }
   } else {
     editId.value = null
@@ -150,7 +179,9 @@ function openEdit(acc?: any) {
       bankcontact_id: null,
       interest_rate: null,
       interest_rate_note: '',
-      joint_account: false,
+      holder: null,
+      bank_name: '',
+      expected_interest: null,
     }
   }
   editErrorMsg.value = null
@@ -174,14 +205,7 @@ async function saveAccount() {
         account_number: editForm.value.account_number.trim(),
         iban: editForm.value.iban.trim() || null,
         closed_at: closedAtIso,
-        ...(earnsCapitalIncome.value ? { joint_account: editForm.value.joint_account } : {}),
-        ...(earnsInterest.value
-          ? {
-              interest_rate_bp:
-                editForm.value.interest_rate === null ? null : Math.round(editForm.value.interest_rate * 100),
-              interest_rate_note: editForm.value.interest_rate_note.trim() || null,
-            }
-          : {}),
+        ...incomeFields(),
       })
       // Link/Unlink bankcontact if changed
       const current = store.byId(editId.value)
@@ -203,6 +227,8 @@ async function saveAccount() {
         account_number: editForm.value.account_number.trim(),
         iban: editForm.value.iban.trim() || undefined,
       })
+      const extra = incomeFields()
+      if (Object.values(extra).some((v) => v !== null)) await store.update(created.id, extra)
       if (editForm.value.bankcontact_id !== null) {
         await store.link(created.id, {
           bankcontact_id: editForm.value.bankcontact_id,
@@ -346,7 +372,12 @@ function goToManualBooking() {
         <InputText v-model="editForm.account_number" />
       </div>
       <div class="field"><label>IBAN</label><InputText v-model="editForm.iban" /></div>
-      <template v-if="editId && earnsInterest">
+      <div v-if="editForm.bankcontact_id === null" class="field">
+        <label for="acc-bank">Bank</label>
+        <InputText id="acc-bank" v-model="editForm.bank_name" placeholder="z. B. Musterbank" />
+        <small class="hint">Für Konten ohne Bankzugang: unter diesem Namen erscheint das Konto bei den Freistellungsaufträgen.</small>
+      </div>
+      <template v-if="earnsInterest">
         <div class="field">
           <label for="acc-rate">Zinssatz (% p. a.)</label>
           <InputNumber
@@ -366,13 +397,33 @@ function goToManualBooking() {
           <label for="acc-rate-note">Notiz zum Zinssatz</label>
           <InputText id="acc-rate-note" v-model="editForm.interest_rate_note" placeholder="z. B. Aktionszins bis 30.6." />
         </div>
-      </template>
-      <div v-if="editId && earnsCapitalIncome" class="field">
-        <div class="joint-row">
-          <ToggleSwitch v-model="editForm.joint_account" input-id="acc-joint" />
-          <label for="acc-joint">Gemeinschaftskonto (Ehegatten)</label>
+        <div class="field">
+          <label for="acc-expected">Erwartete Zinsen im Jahr</label>
+          <InputNumber
+            id="acc-expected"
+            v-model="editForm.expected_interest"
+            mode="currency"
+            currency="EUR"
+            locale="de-DE"
+            :min="0"
+            :max="100000"
+            placeholder="z. B. 120,00 €"
+          />
+          <small class="hint">Für Konten ohne Bankzugang: geht bei den Freistellungsaufträgen vor Kontostand und Zinssatz. Zinsen aus Kontoauszügen unter Dokumente zählen trotzdem, erwartet bleibt nur der Rest.</small>
         </div>
-        <small class="hint">Ein Gemeinschaftskonto deckt nur ein gemeinsamer Freistellungsauftrag. Die Freistellungsaufträge warnen, wenn die Bank nur einen Auftrag für einen von euch hat.</small>
+      </template>
+      <div v-if="earnsCapitalIncome" class="field">
+        <label for="acc-holder">Inhaber</label>
+        <Select
+          v-model="editForm.holder"
+          input-id="acc-holder"
+          :options="HOLDER_OPTIONS"
+          option-label="label"
+          option-value="value"
+          placeholder="Keine Angabe"
+          show-clear
+        />
+        <small class="hint">Ein Freistellungsauftrag deckt nur die Konten dessen, für den er erteilt ist, ein gemeinsamer alle; ein Gemeinschaftskonto nur ein gemeinsamer. Die Freistellungsaufträge warnen, wenn das nicht passt.</small>
       </div>
 
       <div class="field">
@@ -481,10 +532,5 @@ function goToManualBooking() {
 }
 .footer-leading-btn {
   margin-right: auto;
-}
-.joint-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 </style>
