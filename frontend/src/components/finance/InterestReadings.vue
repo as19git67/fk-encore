@@ -220,7 +220,7 @@ async function saveCorrection() {
       da, zählt die Buchung und der Auszug liefert nur Zinssatz und Zeitraum.
     </p>
     <ErrorBanner v-if="error" :message="error" closable @retry="load" @close="error = null" />
-    <Message v-if="scanNote" severity="secondary" :closable="false">{{ scanNote }}</Message>
+    <Message size="small" v-if="scanNote" severity="secondary" :closable="false">{{ scanNote }}</Message>
 
     <p v-if="loaded && readings.length === 0" class="izr-muted">Für {{ year }} sind noch keine Zinsen aus Kontoauszügen gelesen.</p>
 
@@ -301,7 +301,7 @@ async function saveCorrection() {
     </ScrollX>
 
     <Dialog v-model:visible="dialogVisible" modal header="Zinsen korrigieren" class="dialog-md">
-      <Message v-if="saveError" severity="error" :closable="false">{{ saveError }}</Message>
+      <Message size="small" v-if="saveError" severity="error" :closable="false">{{ saveError }}</Message>
       <div class="izr-form">
         <p v-if="editing?.quote" class="izr-muted">Auf dem Auszug: „{{ editing.quote }}“</p>
         <div class="field">

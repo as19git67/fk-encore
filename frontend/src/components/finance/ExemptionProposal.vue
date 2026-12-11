@@ -69,7 +69,7 @@ function applyTitle(b: ProposalBank): string {
       <template v-else>
         <ul v-if="proposal.warnings.length" class="exp-warnings">
           <li v-for="(w, i) in proposal.warnings" :key="i">
-            <Message :severity="w.code === 'tax_expected' || w.code === 'joint_account_single_order' || w.code.endsWith('over_order') ? 'warn' : 'info'" :closable="false">
+            <Message size="small" :severity="w.code === 'tax_expected' || w.code === 'joint_account_single_order' || w.code.endsWith('over_order') ? 'warn' : 'info'" :closable="false">
               {{ w.message }}
             </Message>
           </li>

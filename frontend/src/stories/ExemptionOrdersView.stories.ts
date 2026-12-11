@@ -71,7 +71,8 @@ const FORECAST: CapitalIncomeForecast = {
       interest_cents: 4210, interest_projected_cents: 1400, dividends_cents: 61245, dividends_expected_cents: 38000,
       gains_net_cents: 30000, depot_taxable_cents: 91245, accumulation_tax_cents: 0,
       realised_cents: 95455, expected_cents: 39400, total_cents: 134855, tax_withheld_cents: 1110, headroom_cents: 15145,
-      incomplete: false, notes: [],
+      incomplete: false,
+      notes: ['Auf thesaurierende Fonds wurde Steuer einbehalten; die Vorabpauschale selbst steht nicht in den Belegen und fehlt in der Summe.'],
       sources: [
         { kind: 'dividend', id: 41, account_id: 3, account_label: 'Depot', date: '2025-03-14', amount_cents: 61245, document_id: null, reading_id: null, label: 'Welt-Indexfonds' },
         { kind: 'reading', id: 2, account_id: 1, account_label: 'Girokonto', date: '2025-06-30', amount_cents: 4210, document_id: 22, reading_id: 2, label: null },
