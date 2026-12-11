@@ -145,6 +145,24 @@ describe("projectAccounts", () => {
     expect(out[0].incomplete).toBe(false);
     expect(out[1].incomplete).toBe(true);
   });
+
+  it("takes an estimate by hand over balance and rate, minus the interest already found", () => {
+    const accounts = [
+      { id: 20, label: "Sparbuch", balance: null, balance_as_of: null, manual_rate_bp: null, estimate: 300 },
+      { id: 21, label: "Festgeld", balance: 10_000, balance_as_of: "2026-06-30", manual_rate_bp: 300, estimate: 50 },
+    ];
+    const found = [
+      { kind: "reading" as const, id: 1, account_id: 20, date: "2026-03-31", amount: 120 },
+      { kind: "reading" as const, id: 2, account_id: 21, date: "2026-03-31", amount: 80 },
+    ];
+    const out = projectAccounts(accounts, [], found, "2026-06-30", 2026);
+    expect(out.map((a) => [a.account_id, a.projected, a.estimate, a.incomplete])).toEqual([
+      [20, 180, 300, false],
+      [21, 0, 50, false],
+    ]);
+    // A past year expects nothing more, whatever the estimate.
+    expect(projectAccounts(accounts, [], found, "2027-01-10", 2026).map((a) => a.projected)).toEqual([0, 0]);
+  });
 });
 
 describe("bankForecast", () => {
@@ -162,6 +180,7 @@ describe("bankForecast", () => {
           rate_source: "manual",
           rate_reading_id: null,
           projected: 50,
+          estimate: null,
           incomplete: false,
         },
       ],

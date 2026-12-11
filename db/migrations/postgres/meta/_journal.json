@@ -2346,6 +2346,13 @@
       "when": 1792900000000,
       "tag": "0335_church_tax_and_joint_account",
       "breakpoints": true
+    },
+    {
+      "idx": 336,
+      "version": "7",
+      "when": 1793000000000,
+      "tag": "0336_account_holder_and_interest_estimate",
+      "breakpoints": true
     }
   ]
 }

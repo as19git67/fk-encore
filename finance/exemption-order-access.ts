@@ -22,3 +22,14 @@ export function ownerFor(owner: ExemptionOrderOwner, creatorId: number, viewerId
   if (creatorId === viewerId || owner === "joint") return owner;
   return owner === "self" ? "spouse" : "self";
 }
+
+/**
+ * The holder of an account as `viewerId` reads it. Stored as the user who
+ * set it saw it (`holder_set_by`), like the owner of an order; null when
+ * nobody said, and as stored when the setter is gone.
+ */
+export function holderFor(holder: string | null, setBy: number | null, viewerId: number): ExemptionOrderOwner | null {
+  if (holder !== "self" && holder !== "spouse" && holder !== "joint") return null;
+  if (setBy === null) return holder;
+  return ownerFor(holder, setBy, viewerId);
+}

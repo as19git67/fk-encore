@@ -152,7 +152,7 @@ describe("exemption proposal", () => {
     ]);
     await putChurchTax({ role: "self", church_tax_pct: 9 });
     const giro = await account("Gemeinschaftskonto", ME);
-    await db.update(financeAccount).set({ joint_account: true }).where(eq(financeAccount.id, giro));
+    await db.update(financeAccount).set({ holder: "joint", holder_set_by: ME }).where(eq(financeAccount.id, giro));
     await interest(giro, "2025-06-30", "500.00");
     await createExemptionOrder({ bank_name: "Beispielbank", owner: "self", amount_cents: 100_000, valid_from_tax_year: 2025, account_ids: [giro] });
 
@@ -172,7 +172,7 @@ describe("exemption proposal", () => {
 
   it("covers a joint account with a joint order and refuses church tax without the person", async () => {
     const giro = await account("Gemeinschaftskonto", ME);
-    await db.update(financeAccount).set({ joint_account: true }).where(eq(financeAccount.id, giro));
+    await db.update(financeAccount).set({ holder: "joint", holder_set_by: ME }).where(eq(financeAccount.id, giro));
     await interest(giro, "2025-06-30", "500.00");
     await createExemptionOrder({ bank_name: "Beispielbank", owner: "joint", amount_cents: 100_000, valid_from_tax_year: 2025, account_ids: [giro] });
     const res = await getExemptionProposal({ year: 2025 });
@@ -180,5 +180,29 @@ describe("exemption proposal", () => {
     expect(res.warnings.map((w) => w.code)).not.toContain("joint_account_single_order");
     await expect(putChurchTax({ role: "spouse", church_tax_pct: 8 })).rejects.toThrow(/Bezugspersonen/);
     await expect(putChurchTax({ role: "self", church_tax_pct: 7 })).rejects.toThrow(/8, 9 or null/);
+  });
+
+  it("counts accounts without FinTS by their estimate and flags the spouse's account under one's own order", async () => {
+    const year = new Date().getFullYear();
+    const savings = await account("Sparbuch Ehegatte", ME);
+    await db
+      .update(financeAccount)
+      .set({ holder: "spouse", holder_set_by: ME, bank_name: "Musterbank", expected_interest_cents: 20_000 })
+      .where(eq(financeAccount.id, savings));
+    await interest(savings, `${year}-01-15`, "50.00");
+    await createExemptionOrder({ bank_name: "Musterbank", owner: "self", amount_cents: 50_000, valid_from_tax_year: year, account_ids: [savings] });
+    const loose = await account("Tagesgeld Ehegatte", ME);
+    await db
+      .update(financeAccount)
+      .set({ holder: "spouse", holder_set_by: ME, bank_name: "Altbank", expected_interest_cents: 5_000 })
+      .where(eq(financeAccount.id, loose));
+
+    const res = await getExemptionProposal({ year });
+    const byName = new Map(res.banks.map((x) => [x.bank_name, x]));
+    // 50 € found, 150 € still expected by the estimate of 200 €.
+    expect(byName.get("Musterbank")).toMatchObject({ expected_cents: 20_000, uncovered_cents: 20_000 });
+    expect(byName.get("Altbank")).toMatchObject({ has_order: false, expected_cents: 5_000, uncovered_cents: 0 });
+    const w = res.warnings.find((x) => x.code === "holder_not_covered")!;
+    expect(w.message).toContain("Sparbuch Ehegatte gehört deinem Ehepartner");
   });
 });

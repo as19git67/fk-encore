@@ -30,6 +30,8 @@ import {
   financeTransaction,
 } from "../db/schema";
 
+import { holderFor } from "./exemption-order-access";
+
 console.log("[boot] finance/accounts.ts: all imports resolved");
 
 // -----------------------------------------------------------------------
@@ -57,8 +59,14 @@ interface AccountView {
   /** Interest rate entered by hand in basis points (225 = 2.25 %); null when none. */
   interest_rate_bp: number | null;
   interest_rate_note: string | null;
-  /** A joint account of spouses: only a joint exemption order covers it. */
-  joint_account: boolean;
+  /** Who holds the account, as the caller reads it: `self`, `spouse` or
+   *  `joint` (Gemeinschaftskonto); null = not said. A single exemption
+   *  order covers only its holder's accounts, a joint one all of them. */
+  holder: "self" | "spouse" | "joint" | null;
+  /** Bank of a manual account (no bank connection); null when not given. */
+  bank_name: string | null;
+  /** Interest expected for a year, in cents, entered by hand. */
+  expected_interest_cents: number | null;
   /** Non-null when the account was closed. Closed accounts reject new
    *  bookings (manual + sync) but stay visible for historical access. */
   closed_at: string | null;
@@ -89,6 +97,7 @@ function toView(
   type: TypeRow,
   currency: CurrencyRow,
   accessCount: number,
+  viewerId: number,
 ): AccountView {
   return {
     id: row.id,
@@ -104,7 +113,9 @@ function toView(
     label: row.label,
     interest_rate_bp: row.interest_rate_bp,
     interest_rate_note: row.interest_rate_note,
-    joint_account: row.joint_account,
+    holder: holderFor(row.holder, row.holder_set_by, viewerId),
+    bank_name: row.bank_name,
+    expected_interest_cents: row.expected_interest_cents,
     closed_at: row.closed_at,
     created_at: row.created_at,
     access_count: accessCount,
@@ -148,7 +159,10 @@ export const listAccounts = api(
           label: financeAccount.label,
           interest_rate_bp: financeAccount.interest_rate_bp,
           interest_rate_note: financeAccount.interest_rate_note,
-          joint_account: financeAccount.joint_account,
+          holder: financeAccount.holder,
+          holder_set_by: financeAccount.holder_set_by,
+          bank_name: financeAccount.bank_name,
+          expected_interest_cents: financeAccount.expected_interest_cents,
           closed_at: financeAccount.closed_at,
           watch_from: financeAccount.watch_from,
           created_at: financeAccount.created_at,
@@ -204,6 +218,7 @@ export const listAccounts = api(
           typeById.get(r.type_id)!,
           currByCode.get(r.currency_code)!,
           countByAccount.get(r.id) ?? 0,
+          userId,
         ),
       ),
     };
@@ -241,7 +256,7 @@ export const getAccount = api(
       loadCurrency(row.currency_code),
       countAccessForAccount(row.id),
     ]);
-    return toView(row, bc, type, curr, accessCount);
+    return toView(row, bc, type, curr, accessCount, Number(auth.userID));
   },
 );
 
@@ -353,7 +368,7 @@ export const createAccount = api(
       ? await loadBankcontact(row.bankcontact_id)
       : null;
     // Newly created — no ACL entries yet by definition.
-    return toView(row, bc, type, currency, 0);
+    return toView(row, bc, type, currency, 0, Number(auth.userID));
   },
 );
 
@@ -377,8 +392,12 @@ interface PatchParams {
   /** Interest rate in basis points (1–2000); null removes it. */
   interest_rate_bp?: number | null;
   interest_rate_note?: string | null;
-  /** A joint account of spouses (Gemeinschaftskonto). */
-  joint_account?: boolean;
+  /** Who holds the account (as the caller sees it); null clears it. */
+  holder?: "self" | "spouse" | "joint" | null;
+  /** Bank of a manual account; null or empty clears it. */
+  bank_name?: string | null;
+  /** Interest expected for a year in cents (0–10 000 000); null removes it. */
+  expected_interest_cents?: number | null;
 }
 
 export const updateAccount = api(
@@ -465,7 +484,23 @@ export const updateAccount = api(
     if (p.interest_rate_note !== undefined) {
       patch.interest_rate_note = p.interest_rate_note === null ? null : p.interest_rate_note.trim() || null;
     }
-    if (p.joint_account !== undefined) patch.joint_account = p.joint_account;
+    if (p.holder !== undefined) {
+      if (p.holder !== null && !["self", "spouse", "joint"].includes(p.holder)) {
+        throw APIError.invalidArgument("holder must be self, spouse, joint or null");
+      }
+      patch.holder = p.holder;
+      patch.holder_set_by = p.holder === null ? null : Number(auth.userID);
+    }
+    if (p.bank_name !== undefined) {
+      patch.bank_name = p.bank_name === null ? null : p.bank_name.trim() || null;
+    }
+    if (p.expected_interest_cents !== undefined) {
+      const v = p.expected_interest_cents;
+      if (v !== null && (!Number.isInteger(v) || v < 0 || v > 10_000_000)) {
+        throw APIError.invalidArgument("expected_interest_cents must be a whole number between 0 and 10000000");
+      }
+      patch.expected_interest_cents = v;
+    }
 
     if (Object.keys(patch).length === 0) {
       throw APIError.invalidArgument("no fields to update");
@@ -486,7 +521,7 @@ export const updateAccount = api(
       countAccessForAccount(row.id),
     ]);
     void existing;
-    return toView(row, bc, type, curr, accessCount);
+    return toView(row, bc, type, curr, accessCount, Number(auth.userID));
   },
 );
 
@@ -560,7 +595,7 @@ export const linkAccount = api(
       loadCurrency(row.currency_code),
       countAccessForAccount(row.id),
     ]);
-    return toView(row, bc, type, curr, accessCount);
+    return toView(row, bc, type, curr, accessCount, Number(auth.userID));
   },
 );
 
@@ -591,7 +626,7 @@ export const unlinkAccount = api(
       loadCurrency(row.currency_code),
       countAccessForAccount(row.id),
     ]);
-    return toView(row, null, type, curr, accessCount);
+    return toView(row, null, type, curr, accessCount, Number(auth.userID));
   },
 );
 

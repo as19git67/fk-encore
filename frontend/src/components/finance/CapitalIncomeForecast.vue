@@ -62,6 +62,7 @@ const SOURCE: Record<ForecastSourceKind, string> = {
 }
 
 function rateText(a: ForecastAccount): string {
+  if (a.expected_interest_cents !== null) return `erwartet ${money(a.expected_interest_cents)} im Jahr (von Hand)`
   if (a.rate_bp === null) return 'Zinssatz fehlt'
   const from = a.rate_source === 'reading' ? 'laut Auszug' : 'von Hand'
   return `${rate(a.rate_bp)} ${from}${a.interest_rate_note ? ` · ${a.interest_rate_note}` : ''}`
@@ -151,7 +152,7 @@ function headroomSeverity(b: BankForecast): 'success' | 'warn' | 'danger' | 'sec
                 <ul v-if="b.accounts.some((a) => a.kind === 'cash')" class="cif-accounts">
                   <li v-for="a in b.accounts.filter((x) => x.kind === 'cash')" :key="a.account_id">
                     <strong>{{ a.label }}</strong>:
-                    Stand {{ money(a.balance_cents) }}<template v-if="a.balance_as_of"> am {{ formatIsoDate(a.balance_as_of) }}</template>,
+                    <template v-if="a.expected_interest_cents === null">Stand {{ money(a.balance_cents) }}<template v-if="a.balance_as_of"> am {{ formatIsoDate(a.balance_as_of) }}</template>,</template>
                     <span :class="{ 'cif-missing': a.rate_bp === null }">{{ rateText(a) }}</span>
                   </li>
                 </ul>

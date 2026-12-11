@@ -2412,9 +2412,17 @@ export const financeAccount = pgTable(
     // fallback when no statement reading states one (migration 0333).
     interest_rate_bp: integer("interest_rate_bp"),
     interest_rate_note: text("interest_rate_note"),
-    // A joint account of spouses: only a joint exemption order covers it
-    // (migration 0335).
-    joint_account: boolean("joint_account").notNull().default(false),
+    // Who holds the account, seen from the user in `holder_set_by`:
+    // 'self', 'spouse' or 'joint'; null = not said. A single exemption
+    // order covers only its holder's accounts, a joint account only a
+    // joint order (migration 0336, replaces `joint_account` of 0335).
+    holder: text("holder"),
+    holder_set_by: integer("holder_set_by").references(() => users.id, { onDelete: "set null" }),
+    // Bank of an account without a bank connection (manual account).
+    bank_name: text("bank_name"),
+    // Interest expected for a year, entered by hand instead of balance and
+    // rate (accounts without FinTS); statements found still count.
+    expected_interest_cents: integer("expected_interest_cents"),
     // Non-null marks the account as closed: sync ignores it and the
     // manual booking endpoint refuses inserts. Stored as a timestamp
     // (rather than a boolean) so the UI can show *when* it happened

@@ -177,12 +177,31 @@ number names the statements, settlements and bookings it comes from.
    / (4 + k) — 26.375 % without, 27.82 % at 8 %, 28.00 % at 9 %. A joint
    order's income is half each spouse's, so `poolRate` takes the mean of
    the two rates; each bank's rate follows the owner of its order. A
-   joint account of spouses is `finance_account.joint_account`, set in
-   the account dialog. Only a joint order covers it: at a bank whose
-   orders are all for one spouse, the income of its joint accounts (the
-   forecast's sources on those accounts) is `uncovered_cents`, taxed in
-   full, left out of the proposal's weights, and the bank gets the
-   warning `joint_account_single_order`. Handbook FIN-FSA-09.
+   joint account of spouses is `finance_account.holder = 'joint'` (stage
+   8). Only a joint order covers it: at a bank whose orders are all for
+   one spouse, the income of its joint accounts (the forecast's sources on
+   those accounts) is `uncovered_cents`, taxed in full, left out of the
+   proposal's weights, and the bank gets the warning
+   `joint_account_single_order`. Handbook FIN-FSA-09.
+8. **Accounts without FinTS** — done. Migration 0336. A spouse's accounts
+   (or any account) that no bank connection updates still earn interest.
+   They are manual accounts with three fields in the account dialog:
+   `bank_name` (the bank of an account without a bank connection; groups
+   it in the forecast when no order lists it), `expected_interest_cents`
+   (the interest expected for a year, by hand; nobody keeps balances or
+   bookings of such an account) and `holder` (`self` / `spouse` / `joint`
+   as the user in `holder_set_by` sees it, read through `holderFor` like
+   an order's owner; replaces `joint_account`). The forecast takes the
+   estimate over balance × rate: still expected is the estimate minus the
+   interest already found on the account in the year — statements under
+   Dokumente are read as before and matched by IBAN or by the accounts of
+   the bank's order — never below zero; past years count only what was
+   found. Coverage: a single order covers only its holder's accounts, a
+   joint order every account, a joint account only a joint order; income
+   of an account the bank's orders do not cover is `uncovered_cents`, and
+   the bank gets `joint_account_single_order` (joint account) or
+   `holder_not_covered` (the other spouse's account). An account without
+   a holder counts as covered. Handbook FIN-FSA-10.
 
 ## Open questions
 

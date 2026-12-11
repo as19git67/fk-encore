@@ -12,10 +12,12 @@
 // tax at the household's rate for the order's owner — `rate` per bank,
 // from `poolRate` in tax-household.ts).
 //
-// A joint account of spouses is covered only by a joint order: at a bank
-// whose orders are all for one spouse, the income of its joint accounts
+// A single order covers only the accounts of the spouse it is for, a joint
+// order every account of both, and a joint account of spouses only a joint
+// order. Income of accounts the bank's orders do not cover
 // (`uncovered_cents`) is taxed in full and left out of the proposal's
-// weights; the bank gets the warning `joint_account_single_order`.
+// weights; the bank gets the warning `joint_account_single_order` (joint
+// account) or `holder_not_covered` (the other spouse's account).
 //
 // The proposal hands out each pool's allowance in proportion to the
 // expected income of the banks in that pool, in steps of 10 €, the steps
@@ -48,10 +50,23 @@ export interface ProposalBankIn {
   incomplete: boolean;
   /** Share withheld above the order (with church tax); WITHHOLDING_RATE when absent. */
   rate?: number;
-  /** Income of joint accounts no order of this bank covers (only single orders here). */
+  /** Income of accounts no order of this bank covers (see `uncovered`). */
   uncovered_cents?: number;
-  /** The joint accounts behind `uncovered_cents` and whose order it is, for the warning. */
-  joint_accounts?: { labels: string[]; order_owner: string };
+  /** The accounts behind `uncovered_cents`, one entry per holder, for the warnings. */
+  uncovered?: UncoveredAccounts[];
+}
+
+/**
+ * Accounts at a bank whose orders do not cover their holder: a single
+ * order covers only its holder's accounts, a joint account only a joint
+ * order. `order_owner` names whom the bank's orders are for.
+ */
+export interface UncoveredAccounts {
+  holder: "self" | "spouse" | "joint";
+  holder_name: string;
+  labels: string[];
+  cents: number;
+  order_owner: string;
 }
 
 export interface PoolIn {
@@ -106,7 +121,8 @@ export type ProposalWarningCode =
   | "reading_over_order"
   | "projection_incomplete"
   | "several_orders"
-  | "joint_account_single_order";
+  | "joint_account_single_order"
+  | "holder_not_covered";
 
 export interface ProposalWarning {
   code: ProposalWarningCode;
@@ -129,8 +145,8 @@ export function euro(cents: number): string {
 }
 
 /**
- * Tax withheld on income above the order; `uncoveredCents` (joint-account
- * income at a bank with single orders only) is taxed whatever the order.
+ * Tax withheld on income above the order; `uncoveredCents` (income of
+ * accounts the bank's orders do not cover) is taxed whatever the order.
  */
 export function taxOn(expectedCents: number, orderCents: number, rate = WITHHOLDING_RATE, uncoveredCents = 0): number {
   const uncovered = Math.max(0, Math.min(uncoveredCents, expectedCents));
@@ -226,17 +242,29 @@ export function buildProposal(input: {
 
   input.banks.forEach((inB, i) => {
     const b = banks[i];
-    if (!inB.joint_accounts || b.uncovered_cents <= 0) return;
-    const names = inB.joint_accounts.labels.join(", ");
-    const several = inB.joint_accounts.labels.length > 1;
-    warnings.push({
-      code: "joint_account_single_order",
-      bank_name: b.bank_name,
-      message:
-        `${b.bank_name}: ${names} ${several ? "sind Gemeinschaftskonten" : "ist ein Gemeinschaftskonto"}, der Auftrag hier gilt nur für ${inB.joint_accounts.order_owner}. ` +
-        `Gemeinschaftskonten von Ehegatten deckt nur ein gemeinsamer Auftrag: ${euro(b.uncovered_cents)} Erträge bleiben voraussichtlich ohne Freistellung, ` +
-        `darauf gehen etwa ${euro(Math.round(b.uncovered_cents * b.rate))} Steuern ab.`,
-    });
+    for (const u of inB.uncovered ?? []) {
+      if (u.cents <= 0) continue;
+      const names = u.labels.join(", ");
+      const several = u.labels.length > 1;
+      const rest = `${euro(u.cents)} Erträge bleiben voraussichtlich ohne Freistellung, darauf gehen etwa ${euro(Math.round(u.cents * b.rate))} Steuern ab.`;
+      warnings.push(
+        u.holder === "joint"
+          ? {
+              code: "joint_account_single_order",
+              bank_name: b.bank_name,
+              message:
+                `${b.bank_name}: ${names} ${several ? "sind Gemeinschaftskonten" : "ist ein Gemeinschaftskonto"}, der Auftrag hier gilt nur für ${u.order_owner}. ` +
+                `Gemeinschaftskonten von Ehegatten deckt nur ein gemeinsamer Auftrag: ${rest}`,
+            }
+          : {
+              code: "holder_not_covered",
+              bank_name: b.bank_name,
+              message:
+                `${b.bank_name}: ${names} ${several ? "gehören" : "gehört"} ${u.holder_name}, der Auftrag hier gilt nur für ${u.order_owner}. ` +
+                `Ein Auftrag deckt nur die Konten dessen, für den er erteilt ist (oder ein gemeinsamer beide): ${rest}`,
+            },
+      );
+    }
   });
 
   for (const b of banks) {

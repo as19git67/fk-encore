@@ -257,8 +257,15 @@ export interface Account {
    *  forecast prefers the rate of the newest statement. */
   interest_rate_bp?: number | null
   interest_rate_note?: string | null
-  /** A joint account of spouses (Gemeinschaftskonto): only a joint exemption order covers it. */
-  joint_account?: boolean
+  /** Who holds the account, as the caller reads it: a single exemption
+   *  order covers only its holder's accounts, a joint account (`joint`)
+   *  only a joint order. null = not said. */
+  holder?: AccountHolder | null
+  /** Bank of a manual account (no bank connection). */
+  bank_name?: string | null
+  /** Interest expected for a year in cents, entered by hand for accounts
+   *  without FinTS; the forecast takes it over balance × rate. */
+  expected_interest_cents?: number | null
   /** Non-null timestamp when the account is closed. Closed accounts are
    *  read-only — sync skips them and the manual booking endpoint refuses
    *  inserts. Patch with `closed_at: null` to reopen. */
@@ -299,8 +306,12 @@ export interface UpdateAccountInput {
   account_number?: string
   interest_rate_bp?: number | null
   interest_rate_note?: string | null
-  joint_account?: boolean
+  holder?: AccountHolder | null
+  bank_name?: string | null
+  expected_interest_cents?: number | null
 }
+
+export type AccountHolder = 'self' | 'spouse' | 'joint'
 
 export async function listAccounts(): Promise<{ items: Account[] }> {
   return apiFetch('/finance/accounts')
@@ -3509,6 +3520,9 @@ export interface ForecastAccount {
   rate_reading_id: number | null
   interest_rate_note: string | null
   projected_cents: number
+  /** Interest expected for the year by hand, when the projection comes from it. */
+  expected_interest_cents: number | null
+  holder: AccountHolder | null
   incomplete: boolean
 }
 
@@ -3559,6 +3573,7 @@ export type ProposalWarningCode =
   | 'projection_incomplete'
   | 'several_orders'
   | 'joint_account_single_order'
+  | 'holder_not_covered'
 
 export interface ProposalCertificate {
   document_id: number
