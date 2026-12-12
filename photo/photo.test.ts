@@ -924,6 +924,23 @@ describe("Photo Module", () => {
       fs.unlinkSync(path.join(UPLOAD_DIR, result.filename));
     });
 
+    it("names the file after the X-Captured-At wall-clock and keeps it on re-read", async () => {
+      const result = await service.uploadPhotoLogic(
+        user1.id,
+        { data: Buffer.from("ios-asset-wall-clock"), name: "ios-wall.jpg", mimeType: "image/jpeg" },
+        "2024-03-15T15:04:05+01:00",
+      );
+      expect(String(result.taken_at).replace("T", " ").slice(0, 19)).toBe("2024-03-15 15:04:05");
+      expect(path.basename(result.filename).startsWith("2024-03-15_at_15.04.05")).toBe(true);
+
+      // The file carries no capture date; re-reading must not wipe the one
+      // that came from the device.
+      const refreshed = await service.refreshPhotoMetadataLogic(user1.id, result.id);
+      expect(String(refreshed.taken_at).replace("T", " ").slice(0, 19)).toBe("2024-03-15 15:04:05");
+
+      fs.unlinkSync(path.join(UPLOAD_DIR, result.filename));
+    });
+
     it("should ignore an invalid clientCapturedAt", async () => {
       const fileData = Buffer.from("ios-bad-date");
       const result = await service.uploadPhotoLogic(

@@ -405,16 +405,36 @@ export function normalizeImageExt(originalName: string, mimeType?: string): stri
   }
 }
 
+const pad2Num = (n: number) => String(n).padStart(2, "0");
+
+/** The wall-clock digits of a Date from `pickStorageTimestamp` (its UTC fields). */
+function wallClockParts(d: Date): ReturnType<typeof localDateParts> {
+  return {
+    year: String(d.getUTCFullYear()).padStart(4, "0"),
+    month: pad2Num(d.getUTCMonth() + 1),
+    day: pad2Num(d.getUTCDate()),
+    hour: pad2Num(d.getUTCHours()),
+    minute: pad2Num(d.getUTCMinutes()),
+    second: pad2Num(d.getUTCSeconds()),
+  };
+}
+
 /**
- * Pick the timestamp used for the storage path. Prefers EXIF `takenAt`, falls
- * back to upload time.
+ * Pick the timestamp used for the storage path: the photo's wall-clock,
+ * carried as a Date whose UTC fields are the wall-clock digits (read back with
+ * the UTC getters in `reserveStoragePath`).
+ *
+ * `taken_at` is a wall-clock ("…Z" from the upload paths, "YYYY-MM-DD
+ * HH:MM:SS" from the database), so its digits are taken literally — never
+ * converted through the server's TZ, which put a photo into a path an hour
+ * (two in summer) off its `taken_at`. Without a capture date the upload time
+ * is used, as the wall-clock of the server's TZ.
  */
 export function pickStorageTimestamp(takenAtIso: string | null | undefined): Date {
-  if (takenAtIso) {
-    const d = new Date(takenAtIso);
-    if (!isNaN(d.getTime())) return d;
-  }
-  return new Date();
+  const literal = takenAtIso ? exifWallClock(takenAtIso) : null;
+  if (literal) return new Date(literal);
+  const p = localDateParts(new Date());
+  return new Date(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}.000Z`);
 }
 
 /**
@@ -433,7 +453,7 @@ export async function reserveStoragePath(
   timestamp: Date,
   ext: string
 ): Promise<{ absPath: string; relPath: string }> {
-  const p = localDateParts(timestamp);
+  const p = wallClockParts(timestamp);
   const subdir = path.join(`${p.year}`, `${p.year}-${p.month}`);
   const absDir = path.join(UPLOAD_DIR, subdir);
   await fs.promises.mkdir(absDir, { recursive: true });
@@ -1177,6 +1197,35 @@ export function fixMacRomanMojibake(s: string): string {
 }
 
 /**
+ * Reduce an EXIF/XMP date to the photo's wall-clock as a "Z"-suffixed ISO
+ * string — the form `taken_at` is stored in. Independent of the server's TZ:
+ *
+ *  - exifr revives "YYYY:MM:DD HH:MM:SS" into a Date built with the *local*
+ *    setters, so the local getters give the EXIF digits back unchanged.
+ *  - A string (XMP "2026-12-10T15:00:00+01:00", or an EXIF value exifr could
+ *    not revive) keeps its literal digits; a trailing offset is dropped, as
+ *    for X-Captured-At.
+ *
+ * Exported for unit tests.
+ */
+export function exifWallClock(value: unknown): string | null {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    const iso =
+      `${String(value.getFullYear()).padStart(4, "0")}-${pad2Num(value.getMonth() + 1)}-${pad2Num(value.getDate())}` +
+      `T${pad2Num(value.getHours())}:${pad2Num(value.getMinutes())}:${pad2Num(value.getSeconds())}.000Z`;
+    return Number.isNaN(new Date(iso).getTime()) ? null : iso;
+  }
+  if (typeof value !== "string") return null;
+  const m = value.trim().match(/^(\d{4})[:-](\d{2})[:-](\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  if (!m) return null;
+  const [, y, mo, d, h, mi, s] = m;
+  if (y === "0000" || mo === "00" || d === "00") return null;
+  const iso = `${y}-${mo}-${d}T${h ?? "00"}:${mi ?? "00"}:${s ?? "00"}.000Z`;
+  return Number.isNaN(new Date(iso).getTime()) ? null : iso;
+}
+
+/**
  * Parse an IPTC DateCreated (YYYYMMDD or YYYY-MM-DD) + optional TimeCreated
  * (HHMMSS[±HHMM] or HH:MM:SS) into an ISO-8601 string. Returns null when the
  * fields are missing or unparseable.
@@ -1193,20 +1242,18 @@ export function parseIptcDate(date: unknown, time: unknown): string | null {
   let hh = "00";
   let mi = "00";
   let ss = "00";
-  let tz = "Z";
   if (time) {
     const timeStr = typeof time === "string" ? time : String(time);
-    const timeMatch = timeStr.match(/^(\d{2}):?(\d{2}):?(\d{2})([+-]\d{2}:?\d{2})?/);
+    // A trailing offset (HHMMSS+0200) is dropped: `taken_at` is the photo's
+    // wall-clock, like the EXIF and X-Captured-At paths.
+    const timeMatch = timeStr.match(/^(\d{2}):?(\d{2}):?(\d{2})/);
     if (timeMatch) {
       hh = timeMatch[1];
       mi = timeMatch[2];
       ss = timeMatch[3];
-      if (timeMatch[4]) {
-        tz = timeMatch[4].includes(":") ? timeMatch[4] : `${timeMatch[4].slice(0, 3)}:${timeMatch[4].slice(3)}`;
-      }
     }
   }
-  const iso = `${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}${tz}`;
+  const iso = `${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}Z`;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
   return d.toISOString();
@@ -1600,12 +1647,13 @@ export async function getExifMetadata(filePath: string, originalFilename?: strin
       ...(embedded ?? {}),
       ...(sidecar ?? {}),
     };
-    let takenAt: string | null = null;
-    if (data?.DateTimeOriginal) {
-      takenAt = new Date(data.DateTimeOriginal).toISOString();
-    } else if (data?.CreateDate) {
-      takenAt = new Date(data.CreateDate).toISOString();
-    } else {
+    // `taken_at` is the photo's wall-clock (see normalizeClientCapturedAt),
+    // so the EXIF digits are kept as they are. `toISOString()` on exifr's
+    // Date shifted every photo by the server's UTC offset whenever the
+    // container ran with a TZ other than UTC — one hour in winter, two in
+    // summer — while the storage path (read back in that TZ) stayed right.
+    let takenAt: string | null = exifWallClock(data?.DateTimeOriginal) ?? exifWallClock(data?.CreateDate);
+    if (!takenAt) {
       // Fall back to IPTC DateCreated/TimeCreated when EXIF timestamps are missing.
       takenAt = parseIptcDate(data?.DateCreated, data?.TimeCreated);
     }
@@ -4043,18 +4091,19 @@ export async function refreshPhotoMetadataLogic(userId: number, photoId: number)
 
   const exifMeta = await getExifMetadata(filePath, photo.original_name);
 
-  // Always update, even if takenAt is null (to sync with current logic if it was different before).
-  // Description falls back to the IPTC Headline when no caption was written.
-  // Keywords sync is one-way: we trust what's on disk.
+  // A file without a capture date keeps the one it has: iOS uploads whose
+  // EXIF was stripped got theirs from X-Captured-At, and re-reading must not
+  // wipe it. Description falls back to the IPTC Headline when no caption was
+  // written. Keywords sync is one-way: we trust what's on disk.
   const iptcLoc = iptcLocationUpdate(exifMeta);
   await dbExec(db.update(photos).set({
-    taken_at: exifMeta.takenAt,
+    taken_at: exifMeta.takenAt ?? photo.taken_at,
     description: combineDescription(exifMeta) ?? photo.description,
     keywords: exifMeta.keywords,
     ...(iptcLoc ?? {}),
   }).where(eq(photos.id, photoId)));
 
-  return { success: true, taken_at: exifMeta.takenAt ?? undefined };
+  return { success: true, taken_at: exifMeta.takenAt ?? photo.taken_at ?? undefined };
 }
 
 export async function updatePhotoDateLogic(
@@ -4097,12 +4146,11 @@ export async function updatePhotoDateLogic(
       return { success: true, taken_at: takenAt };
     }
 
-    const year = parsedDate.getFullYear();
-    const month = String(parsedDate.getMonth() + 1).padStart(2, '0');
-    const day = String(parsedDate.getDate()).padStart(2, '0');
-    const hours = String(parsedDate.getHours()).padStart(2, '0');
-    const minutes = String(parsedDate.getMinutes()).padStart(2, '0');
-    const seconds = String(parsedDate.getSeconds()).padStart(2, '0');
+    // The literal wall-clock digits, as stored in `taken_at` — the local
+    // getters of `parsedDate` moved a "…Z" value by the server's UTC offset.
+    const wall = exifWallClock(takenAt) ?? parsedDate.toISOString();
+    const [year, month, day] = wall.slice(0, 10).split("-");
+    const [hours, minutes, seconds] = wall.slice(11, 19).split(":");
     const formattedDate = `${year}:${month}:${day} ${hours}:${minutes}:${seconds}`;
     const iptcDate = `${year}:${month}:${day}`;
     const iptcTime = `${hours}:${minutes}:${seconds}`;
