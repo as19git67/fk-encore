@@ -2,11 +2,12 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import crypto from "crypto";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import sharp from "sharp";
 import { exiftool } from "exiftool-vendored";
 import {
   combineDescription,
+  exifWallClock,
   extractDateFromFilename,
   fixMacRomanMojibake,
   getExifMetadata,
@@ -14,6 +15,7 @@ import {
   mergeRatingKeyword,
   parseIptcDate,
   parseXmpRating,
+  pickStorageTimestamp,
   ratingKeyword,
   type ExifMetadata,
 } from "./photo.service";
@@ -66,9 +68,10 @@ describe("parseIptcDate", () => {
     expect(iso).toBe(new Date("2024-06-15T08:30:00Z").toISOString());
   });
 
-  it("respects explicit timezone offsets", () => {
+  it("keeps the wall-clock and drops an explicit offset", () => {
+    // taken_at is the photo's wall-clock, like the EXIF and X-Captured-At paths.
     const iso = parseIptcDate("20240615", "083000+0200");
-    expect(iso).toBe(new Date("2024-06-15T08:30:00+02:00").toISOString());
+    expect(iso).toBe("2024-06-15T08:30:00.000Z");
   });
 
   it("defaults to midnight UTC when the time field is missing", () => {
@@ -646,5 +649,60 @@ describe("fixMacRomanMojibake", () => {
 
   it("returns empty string unchanged", () => {
     expect(fixMacRomanMojibake("")).toBe("");
+  });
+});
+
+// taken_at is the photo's wall-clock. The server's TZ must not move it: with
+// TZ=Europe/Berlin an iPhone photo taken at 15:00 in winter was stored as
+// 14:00 while its storage path still said 15:00.
+describe("capture time is independent of the server's TZ", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  for (const tz of ["UTC", "Europe/Berlin", "America/Los_Angeles", "Asia/Tokyo"]) {
+    it(`reads EXIF DateTimeOriginal as written with TZ=${tz}`, async () => {
+      vi.stubEnv("TZ", tz);
+      const file = await makeTempJpeg();
+      await exiftool.write(
+        file,
+        { DateTimeOriginal: "2026:12:10 15:04:05", OffsetTimeOriginal: "+01:00" },
+        ["-overwrite_original"],
+      );
+      const meta = await getExifMetadata(file);
+      expect(meta.takenAt).toBe("2026-12-10T15:04:05.000Z");
+    });
+
+    it(`names the storage path after the same wall-clock with TZ=${tz}`, () => {
+      vi.stubEnv("TZ", tz);
+      for (const takenAt of ["2026-07-10T15:04:05.000Z", "2026-07-10 15:04:05", "2026-07-10T15:04:05+02:00"]) {
+        const d = pickStorageTimestamp(takenAt);
+        expect(d.toISOString()).toBe("2026-07-10T15:04:05.000Z");
+      }
+    });
+  }
+});
+
+describe("exifWallClock", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("returns the local fields of an exifr Date", () => {
+    vi.stubEnv("TZ", "Europe/Berlin");
+    expect(exifWallClock(new Date(2026, 6, 10, 15, 4, 5))).toBe("2026-07-10T15:04:05.000Z");
+  });
+
+  it("keeps the digits of a string and drops its offset", () => {
+    expect(exifWallClock("2026-12-10T15:04:05+01:00")).toBe("2026-12-10T15:04:05.000Z");
+    expect(exifWallClock("2026:12:10 15:04:05")).toBe("2026-12-10T15:04:05.000Z");
+    expect(exifWallClock("2026-12-10")).toBe("2026-12-10T00:00:00.000Z");
+  });
+
+  it("rejects empty and zeroed values", () => {
+    expect(exifWallClock(undefined)).toBeNull();
+    expect(exifWallClock("0000:00:00 00:00:00")).toBeNull();
+    expect(exifWallClock("garbage")).toBeNull();
+    expect(exifWallClock(new Date(NaN))).toBeNull();
   });
 });
