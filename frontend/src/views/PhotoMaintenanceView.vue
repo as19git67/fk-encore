@@ -6,6 +6,7 @@ import GpsRescanPanel from '../components/admin/GpsRescanPanel.vue'
 import AutoCropPanel from '../components/admin/AutoCropPanel.vue'
 import TransformSuggestionsPanel from '../components/admin/TransformSuggestionsPanel.vue'
 import MetadataRefreshPanel from '../components/admin/MetadataRefreshPanel.vue'
+import CaptureTimeRepairPanel from '../components/admin/CaptureTimeRepairPanel.vue'
 import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
@@ -21,5 +22,6 @@ const canRefreshMetadata = computed(() => auth.hasPermission('photos.refresh_met
     <AutoCropPanel />
     <TransformSuggestionsPanel />
     <MetadataRefreshPanel v-if="canRefreshMetadata" />
+    <CaptureTimeRepairPanel v-if="canRefreshMetadata" />
   </AdminPage>
 </template>

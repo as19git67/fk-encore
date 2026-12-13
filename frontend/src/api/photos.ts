@@ -393,6 +393,13 @@ export function refreshPhotoMetadata(id: number) {
   })
 }
 
+export function repairShiftedCaptureTimes(dryRun: boolean) {
+  return apiFetch<{ found: number; repaired: number; failed: number }>('/photos/capture-time-repair', {
+    method: 'POST',
+    body: JSON.stringify({ dryRun })
+  })
+}
+
 export function updatePhotoDate(id: number, taken_at: string) {
   return apiFetch<{ success: boolean; taken_at: string }>(`/photos/${id}/date`, {
     method: 'PATCH',

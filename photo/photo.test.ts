@@ -418,6 +418,29 @@ describe("Photo Module", () => {
         expect(res).toBeNull();
       });
 
+      it("tryMetadataOnlySync leaves an unchanged capture date alone", async () => {
+        const photo = await uploadWithSync("meta-same.jpg", "meta-same-pixels", { imageDataHash: imgHash });
+        await service.tryMetadataOnlySync(user1.id, { imageDataHash: imgHash, capturedAt: "2026-03-10T14:30:00+02:00" });
+
+        // The column reads back as "YYYY-MM-DD HH:MM:SS"; the same wall-clock
+        // in "…Z" form must not count as a change (it rewrote the file's EXIF).
+        // With the file gone a date update would fail and log — so silence
+        // shows it was not attempted.
+        fs.unlinkSync(path.join(UPLOAD_DIR, photo.filename));
+        const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+        await service.tryMetadataOnlySync(user1.id, { imageDataHash: imgHash, capturedAt: "2026-03-10T14:30:00+01:00" });
+        const dateErrors = spy.mock.calls.filter((c) => String(c[0]).includes("date update failed"));
+        spy.mockRestore();
+        expect(dateErrors).toEqual([]);
+
+        // A different time still goes through (and fails here for the missing file).
+        const spy2 = vi.spyOn(console, "error").mockImplementation(() => {});
+        await service.tryMetadataOnlySync(user1.id, { imageDataHash: imgHash, capturedAt: "2026-03-10T15:30:00+01:00" });
+        const dateErrors2 = spy2.mock.calls.filter((c) => String(c[0]).includes("date update failed"));
+        spy2.mockRestore();
+        expect(dateErrors2.length).toBe(1);
+      });
+
       it("tryMetadataOnlySync updates metadata in place and refreshes the hashes", async () => {
         const photo = await uploadWithSync("meta.jpg", "meta-pixels", { imageDataHash: imgHash });
 
@@ -939,6 +962,31 @@ describe("Photo Module", () => {
       expect(String(refreshed.taken_at).replace("T", " ").slice(0, 19)).toBe("2024-03-15 15:04:05");
 
       fs.unlinkSync(path.join(UPLOAD_DIR, result.filename));
+    });
+
+    it("repairs a capture time shifted by a time-zone step back to the storage path time", async () => {
+      // First upload names the path after the device's wall-clock (11:22:33).
+      const photo = await service.uploadPhotoLogic(
+        user1.id,
+        { data: Buffer.from("zone-shift-pixels"), name: "zone.jpg", mimeType: "image/jpeg" },
+        "2025-03-14T11:22:33+01:00",
+      );
+      await db.update(photos).set({ image_data_hash: "ab".repeat(32) }).where(eq(photos.id, photo.id));
+      // A later sync from another zone moved it an hour back.
+      await db.update(photos).set({ taken_at: "2025-03-14T10:22:33" }).where(eq(photos.id, photo.id));
+
+      const dry = await service.repairShiftedCaptureTimesLogic(user1.id, true);
+      expect(dry.found).toBeGreaterThanOrEqual(1);
+      const listed = await service.findShiftedCaptureTimesLogic(user1.id);
+      expect(listed.map((r) => r.id)).toContain(photo.id);
+
+      const res = await service.repairShiftedCaptureTimesLogic(user1.id, false);
+      expect(res.repaired).toBeGreaterThanOrEqual(1);
+      const row = await dbFirst<typeof photos.$inferSelect>(db.select().from(photos).where(eq(photos.id, photo.id)));
+      expect(String(row?.taken_at).replace("T", " ").slice(0, 19)).toBe("2025-03-14 11:22:33");
+      expect((await service.findShiftedCaptureTimesLogic(user1.id)).map((r) => r.id)).not.toContain(photo.id);
+
+      fs.unlinkSync(path.join(UPLOAD_DIR, photo.filename));
     });
 
     it("should ignore an invalid clientCapturedAt", async () => {

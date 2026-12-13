@@ -128,7 +128,11 @@ struct PhotoSyncPreferences {
     // Hash cache: [localIdentifier: HashCacheEntry] stored as JSON Data.
     // Replaces the old uploadedIds / syncedFavoriteIds / syncedTakenAt / syncedModDate / syncedUploadHash fields.
     // v2: switched capturedAtString from EXIF timezone to TimeZone.current (fixes UTC drift for downloaded photos)
-    private static let hashCacheKey        = "sync.hashCache.v2"
+    // v3: capturedAtString in the zone of the file's EXIF offset instead of
+    // TimeZone.current (travel photos synced elsewhere were shifted); the new
+    // key recomputes every entry once, and each changed string re-syncs the
+    // photo's date to the server.
+    private static let hashCacheKey        = "sync.hashCache.v3"
     // Synced state: [localIdentifier: SyncedStateEntry] in App Group (shared with Share Extension).
     // Records the last imageDataHash + fullHash successfully synced to the server per asset,
     // so the client can detect pixel-only vs metadata-only changes.
@@ -441,6 +445,8 @@ struct PhotoSyncPreferences {
     }
 
     static func loadHashCache() -> [String: HashCacheEntry] {
+        // Drop the superseded cache so it does not sit in UserDefaults forever.
+        UserDefaults.standard.removeObject(forKey: "sync.hashCache.v2")
         guard let data = UserDefaults.standard.data(forKey: hashCacheKey),
               let cache = try? JSONDecoder().decode([String: HashCacheEntry].self, from: data) else {
             return [:]
