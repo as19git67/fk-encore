@@ -219,6 +219,9 @@ export const defaultHandlers = [
   http.get('/api/photos/refresh-metadata', () =>
     HttpResponse.json({ ids: [] }),
   ),
+  http.post('/api/photos/capture-time-repair', () =>
+    HttpResponse.json({ found: 0, repaired: 0, failed: 0 }),
+  ),
   http.get('/api/photos/albums', () =>
     HttpResponse.json({ results: [] }),
   ),

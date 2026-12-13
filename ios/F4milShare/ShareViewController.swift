@@ -738,13 +738,35 @@ enum ShareHasher {
         return caption
     }
 
-    /// ISO-8601 capture date with device timezone offset (TimeZone.current).
+    /// ISO-8601 capture date in the zone the photo was taken in (its EXIF
+    /// offset), else the device's current zone. Must match
+    /// `PhotoHasher.hashes(for:)` in the app: both feed the full hash.
     static func capturedAtString(for asset: PHAsset, from data: Data) -> String {
-        formatDate(asset.creationDate, timezone: TimeZone.current)
+        formatDate(asset.creationDate, timezone: captureTimeZone(from: data) ?? TimeZone.current)
     }
 
     static func capturedAtStringFromData(capturedAt: Date?, imageData: Data) -> String {
-        formatDate(capturedAt, timezone: TimeZone.current)
+        formatDate(capturedAt, timezone: captureTimeZone(from: imageData) ?? TimeZone.current)
+    }
+
+    /// The zone of the file's EXIF offset tags ("+01:00"), or nil. MUST stay
+    /// identical to `PhotoHasher.captureTimeZone` in the app.
+    static func captureTimeZone(from data: Data) -> TimeZone? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        else { return nil }
+        let raw = (exif[kCGImagePropertyExifOffsetTimeOriginal] as? String)
+            ?? (exif[kCGImagePropertyExifOffsetTimeDigitized] as? String)
+            ?? (exif[kCGImagePropertyExifOffsetTime] as? String)
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        guard let sign = trimmed.first, sign == "+" || sign == "-" else { return nil }
+        let digits = trimmed.dropFirst().filter { $0 != ":" }
+        guard digits.count == 4, let hours = Int(digits.prefix(2)), let minutes = Int(digits.suffix(2)),
+              hours <= 14, minutes < 60 else { return nil }
+        let seconds = (hours * 3600 + minutes * 60) * (sign == "-" ? -1 : 1)
+        return TimeZone(secondsFromGMT: seconds)
     }
 
     static func formatDate(_ date: Date?, timezone: TimeZone) -> String {

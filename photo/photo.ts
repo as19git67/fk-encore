@@ -798,6 +798,23 @@ export const refreshPhotoMetadata = api(
 );
 
 /**
+ * Put the storage-path time back as capture time for iOS uploads whose
+ * capture time drifted a whole time-zone step (see
+ * `repairShiftedCaptureTimesLogic`). `dryRun` only counts.
+ */
+export const repairShiftedCaptureTimes = api(
+  { expose: true, method: "POST", path: "/photos/capture-time-repair", auth: true },
+  async ({ dryRun }: { dryRun: boolean }): Promise<{ found: number; repaired: number; failed: number }> => {
+    checkModule();
+    const userId = getUserId();
+    const authData = getAuthData()!;
+    requirePermission(authData, "photos.refresh_metadata");
+
+    return await service.repairShiftedCaptureTimesLogic(userId, dryRun);
+  }
+);
+
+/**
  * Update the "taken at" date of a photo.
  */
 export const updatePhotoDate = api(

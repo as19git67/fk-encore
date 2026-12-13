@@ -46,13 +46,16 @@ actor PhotoHasher {
             return cached.result
         }
 
-        guard let imageDataHash = await computeImageDataHash(for: asset) else { return nil }
+        guard let computed = await computeImageDataHash(for: asset) else { return nil }
+        let (imageDataHash, captureZone) = computed
 
-        // Always use the device's current timezone so that the capturedAtString is
-        // consistent regardless of EXIF data. Downloaded photos from older uploads
-        // can have "+00:00" baked into their EXIF (because the original upload used UTC),
-        // which caused the server to display the wrong time for CEST users.
-        let capturedAtString = Self.formatCapturedAt(asset.creationDate, timezone: TimeZone.current)
+        // The server keeps the wall-clock of this string, so it must be the
+        // time *where the photo was taken*: the zone of the file's EXIF offset
+        // (OffsetTimeOriginal), and only without one the device's current zone.
+        // Formatting every photo in TimeZone.current moved travel photos by the
+        // zone difference whenever they were synced from somewhere else
+        // (by the difference between the two zones).
+        let capturedAtString = Self.formatCapturedAt(asset.creationDate, timezone: captureZone ?? TimeZone.current)
         let caption = captionFromAsset(asset) ?? ""
         let isFavorite = asset.isFavorite
 
@@ -110,7 +113,7 @@ actor PhotoHasher {
     /// uploaded via the share extension and later re-sent by the library
     /// auto-sync only deduplicates server-side when both paths derive the same
     /// `image_data_hash`.
-    private func computeImageDataHash(for asset: PHAsset) async -> String? {
+    private func computeImageDataHash(for asset: PHAsset) async -> (String, TimeZone?)? {
         // Prefer the *edited* render (.fullSizePhoto) so crops/adjustments move
         // the pixel hash and get re-uploaded; fall back to the original (.photo)
         // for never-edited assets. Shared with the upload-bytes selection so the
@@ -132,7 +135,7 @@ actor PhotoHasher {
                 // back to the raw bytes only when the image cannot be decoded.
                 let hashInput = Self.decodedPixelData(combined) ?? combined
                 let hash = SHA256.hash(data: hashInput).map { String(format: "%02x", $0) }.joined()
-                continuation.resume(returning: hash)
+                continuation.resume(returning: (hash, Self.captureTimeZone(from: combined)))
             }
         }
     }
@@ -182,7 +185,34 @@ actor PhotoHasher {
         return SHA256.hash(data: input).map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func formatCapturedAt(_ date: Date?, timezone: TimeZone) -> String {
+    /// The zone the photo was taken in, from its EXIF offset tags
+    /// ("+01:00"), or nil when the file carries none. This MUST stay identical
+    /// to `ShareHasher.captureTimeZone` in the share extension: both paths
+    /// feed `capturedAtString` into the full hash.
+    nonisolated static func captureTimeZone(from data: Data) -> TimeZone? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        else { return nil }
+        let raw = (exif[kCGImagePropertyExifOffsetTimeOriginal] as? String)
+            ?? (exif[kCGImagePropertyExifOffsetTimeDigitized] as? String)
+            ?? (exif[kCGImagePropertyExifOffsetTime] as? String)
+        guard let raw else { return nil }
+        return timeZone(fromExifOffset: raw)
+    }
+
+    /// Parses an EXIF offset such as "+02:00" or "-0500" into a fixed-offset zone.
+    nonisolated static func timeZone(fromExifOffset offset: String) -> TimeZone? {
+        let trimmed = offset.trimmingCharacters(in: .whitespaces)
+        guard let sign = trimmed.first, sign == "+" || sign == "-" else { return nil }
+        let digits = trimmed.dropFirst().filter { $0 != ":" }
+        guard digits.count == 4, let hours = Int(digits.prefix(2)), let minutes = Int(digits.suffix(2)),
+              hours <= 14, minutes < 60 else { return nil }
+        let seconds = (hours * 3600 + minutes * 60) * (sign == "-" ? -1 : 1)
+        return TimeZone(secondsFromGMT: seconds)
+    }
+
+    nonisolated static func formatCapturedAt(_ date: Date?, timezone: TimeZone) -> String {
         guard let date else { return "" }
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

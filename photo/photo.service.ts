@@ -2296,8 +2296,11 @@ export async function tryMetadataOnlySync(
   // best-effort: a write-back hiccup on one field must not abort the others or
   // fail the whole sync (the client would otherwise retry the full upload).
   if (input.capturedAt != null) {
+    // Compare wall-clock with wall-clock: the column reads back as
+    // "YYYY-MM-DD HH:MM:SS", so comparing it with the "…Z" form was never
+    // equal and every sync rewrote the date — and the file's EXIF.
     const normalized = normalizeClientCapturedAt(input.capturedAt);
-    if (normalized && normalized !== existing.taken_at) {
+    if (normalized && normalized !== exifWallClock(existing.taken_at)) {
       try {
         await updatePhotoDateLogic(userId, existing.id, normalized);
       } catch (err) {
@@ -4073,6 +4076,91 @@ export async function getPhotosToRefreshMetadataLogic(userId: number): Promise<{
     db.select({ id: photos.id }).from(photos).where(eq(photos.user_id, userId))
   );
   return { ids: rows.map((r) => r.id) };
+}
+
+/**
+ * The wall-clock in a storage path ("2025/2025-03/2025-03-14_at_11.22.33_00.heic")
+ * as a "…Z" ISO string, or null when the name does not follow the layout.
+ * Exported for unit tests.
+ */
+export function wallClockFromStoragePath(filename: string): string | null {
+  const m = path.basename(filename).match(/^(\d{4})-(\d{2})-(\d{2})_at_(\d{2})\.(\d{2})\.(\d{2})_\d+\./);
+  if (!m) return null;
+  const [, y, mo, d, h, mi, se] = m;
+  return exifWallClock(`${y}-${mo}-${d}T${h}:${mi}:${se}`);
+}
+
+/**
+ * True when `taken_at` sits a whole time-zone step (a multiple of 15 minutes,
+ * at most 14 hours, not zero) away from the storage path. Exported for tests.
+ */
+export function isZoneShift(pathWallClock: string, takenAt: string): boolean {
+  const a = Date.parse(pathWallClock);
+  const b = Date.parse(exifWallClock(takenAt) ?? "");
+  if (Number.isNaN(a) || Number.isNaN(b)) return false;
+  const diff = Math.abs(a - b);
+  return diff > 0 && diff <= 14 * 3600_000 && diff % (15 * 60_000) === 0;
+}
+
+export interface ShiftedCaptureTime {
+  id: number;
+  filename: string;
+  taken_at: string;
+  path_time: string;
+}
+
+/**
+ * iOS uploads whose capture time drifted a whole time-zone step away from the
+ * time in their storage path. The path is named once, at the first upload,
+ * from the photo's own wall-clock; the drift came later from metadata syncs
+ * that formatted the capture date in the zone the iPhone happened to be in
+ * (off by the difference between the two zones). Only
+ * photos sent by the app (`image_data_hash`) count: a library scan names its
+ * path the same way but was never synced.
+ */
+export async function findShiftedCaptureTimesLogic(userId: number): Promise<ShiftedCaptureTime[]> {
+  const rows = await dbAll<{ id: number; filename: string; taken_at: string }>(
+    db.select({ id: photos.id, filename: photos.filename, taken_at: photos.taken_at })
+      .from(photos)
+      .where(and(
+        eq(photos.user_id, userId),
+        isNotNull(photos.taken_at),
+        isNotNull(photos.image_data_hash),
+      )),
+  );
+  const out: ShiftedCaptureTime[] = [];
+  for (const r of rows) {
+    const pathTime = wallClockFromStoragePath(r.filename);
+    if (pathTime && isZoneShift(pathTime, r.taken_at)) {
+      out.push({ id: r.id, filename: r.filename, taken_at: r.taken_at, path_time: pathTime });
+    }
+  }
+  return out;
+}
+
+/**
+ * Puts the storage-path time back as capture time (database and the file's
+ * EXIF) for every photo `findShiftedCaptureTimesLogic` lists. With `dryRun`
+ * only counts.
+ */
+export async function repairShiftedCaptureTimesLogic(
+  userId: number,
+  dryRun: boolean,
+): Promise<{ found: number; repaired: number; failed: number }> {
+  const shifted = await findShiftedCaptureTimesLogic(userId);
+  if (dryRun) return { found: shifted.length, repaired: 0, failed: 0 };
+  let repaired = 0;
+  let failed = 0;
+  for (const s of shifted) {
+    try {
+      await updatePhotoDateLogic(userId, s.id, s.path_time);
+      repaired++;
+    } catch (err) {
+      failed++;
+      console.error(`Capture-time repair failed for photo ${s.id}:`, err);
+    }
+  }
+  return { found: shifted.length, repaired, failed };
 }
 
 export async function refreshPhotoMetadataLogic(userId: number, photoId: number): Promise<{ success: boolean; taken_at?: string }> {

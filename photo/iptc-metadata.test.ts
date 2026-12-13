@@ -9,6 +9,8 @@ import {
   combineDescription,
   exifWallClock,
   extractDateFromFilename,
+  isZoneShift,
+  wallClockFromStoragePath,
   fixMacRomanMojibake,
   getExifMetadata,
   iptcLocationUpdate,
@@ -704,5 +706,22 @@ describe("exifWallClock", () => {
     expect(exifWallClock("0000:00:00 00:00:00")).toBeNull();
     expect(exifWallClock("garbage")).toBeNull();
     expect(exifWallClock(new Date(NaN))).toBeNull();
+  });
+});
+
+describe("zone-shift detection against the storage path", () => {
+  it("reads the wall-clock of a storage path", () => {
+    expect(wallClockFromStoragePath("2025/2025-03/2025-03-14_at_11.22.33_00.heic")).toBe("2025-03-14T11:22:33.000Z");
+    expect(wallClockFromStoragePath("IMG_2004.HEIC")).toBeNull();
+  });
+
+  it("counts whole time-zone steps up to 14 h, nothing else", () => {
+    const p = "2025-03-14T11:22:33.000Z";
+    expect(isZoneShift(p, "2025-03-14 10:22:33")).toBe(true);
+    expect(isZoneShift(p, "2025-03-14 17:22:33")).toBe(true); // -6 h
+    expect(isZoneShift(p, "2025-03-14 05:52:33")).toBe(true); // +5:30
+    expect(isZoneShift(p, "2025-03-14 11:22:33")).toBe(false);
+    expect(isZoneShift(p, "2025-03-14 10:22:34")).toBe(false);
+    expect(isZoneShift(p, "2025-03-13 11:22:33")).toBe(false); // a whole day is not a zone
   });
 });
