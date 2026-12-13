@@ -712,7 +712,7 @@ describe("exifWallClock", () => {
 describe("zone-shift detection against the storage path", () => {
   it("reads the wall-clock of a storage path", () => {
     expect(wallClockFromStoragePath("2025/2025-03/2025-03-14_at_11.22.33_00.heic")).toBe("2025-03-14T11:22:33.000Z");
-    expect(wallClockFromStoragePath("IMG_2004.HEIC")).toBeNull();
+    expect(wallClockFromStoragePath("IMG_0001.HEIC")).toBeNull();
   });
 
   it("counts whole time-zone steps up to 14 h, nothing else", () => {
