@@ -45,6 +45,7 @@ const TOOL_LABELS: Record<string, string> = {
   list_accounts: 'Konten ansehen',
   list_transactions: 'Buchungen durchsuchen',
   transaction_totals: 'Summen berechnen',
+  calculate: 'Rechnen',
   upcoming_payments: 'Erwartete Zahlungen vorausberechnen',
   list_categories: 'Kategorien ansehen',
   search_documents: 'Dokumente durchsuchen',
