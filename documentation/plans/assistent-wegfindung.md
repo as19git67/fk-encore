@@ -376,9 +376,16 @@ these parameters as given.
   services keep — goes once more to the model, bound to the tool
   `check_answer` (`grounded`, `missing`, `wrong_area`), with its own short
   prompt: the question, the tool results of this turn with the call behind
-  each (meta tools left out, a result cut at 6,000 characters), the answer,
-  and the areas with their tools and which were used. No history, no
-  system prompt of the loop: a few hundred tokens, and the same bound-call
+  each (meta tools left out, a result cut at 6,000 characters), what
+  earlier turns read and the model still sees (their tool results and the
+  summaries of older turns, newest first, at most 12,000 characters;
+  earlier answers are left out, since an answer cannot ground the next
+  one), the working set's briefs, the answer, and the areas with their
+  tools and which were used. Without the earlier results a follow-up
+  answered from the list one question before — the album count from the
+  `list_albums` table just shown, which `GROUNDING_NUDGE` explicitly
+  allows — failed the check twice and went out with the „nicht belegen“
+  note. No system prompt of the loop: a few thousand tokens at most, and the same bound-call
   mechanism as `choose_areas`, `write_plan` and `summarize_turn`, so it
   runs on both llm-service backends. The check is not a round of the loop;
   its time is measured apart (`check_ms`).

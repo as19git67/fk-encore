@@ -1035,6 +1035,31 @@ describe("the checker (stage 5 of assistent-wegfindung.md)", () => {
     expect(requests[2]!.messages).toHaveLength(2);
   });
 
+  it("hands the check what earlier turns read and the working set, so a follow-up answered from them is not flagged", async () => {
+    const history: ChatMessage[] = [
+      { role: "user", content: "Zeig mir die Buchungen im Oktober." },
+      { role: "assistant", content: null, tool_calls: [{ id: "h1", type: "function", function: { name: "list_transactions", arguments: '{"month":"2026-10"}' } }] },
+      { role: "tool", tool_call_id: "h1", content: "date | amount | counterparty\n2026-10-14 | -45,00 € | Beispiel Baumarkt\n(1 row)" },
+      { role: "assistant", content: "Im Oktober gab es eine Buchung." },
+    ];
+    // The grounding nudge allows an answer from an earlier result: the model repeats it unchanged.
+    const ANSWER = "45,00 € bei Beispiel Baumarkt am 14.10.2026.";
+    const { fn, requests } = scripted([answer(ANSWER), answer(ANSWER), GROUNDED]);
+    const res = await run(fn, {
+      history,
+      context: { refs: [{ type: "transaction", id: 41 }], briefs: ["booking 41: 2026-10-14, -45,00 €, Beispiel Baumarkt"] },
+    });
+    expect(res.checks).toEqual({ calls: 1, failed: 0 });
+    const body = (requests.at(-1)!.messages[1] as { content: string }).content;
+    expect(isCheckRequest(requests.at(-1)!)).toBe(true);
+    expect(body).toContain("(no tool was called this turn)");
+    expect(body).toContain('Earlier result, list_transactions({"month":"2026-10"}):\n');
+    expect(body).toContain("2026-10-14 | -45,00 € | Beispiel Baumarkt");
+    // An earlier answer grounds nothing.
+    expect(body).not.toContain("Im Oktober gab es eine Buchung");
+    expect(body).toContain("Working set:\nbooking 41: 2026-10-14, -45,00 €, Beispiel Baumarkt");
+  });
+
   it("is off unless asked for, and asks nothing about small talk", async () => {
     clients.finance.listTransactions.mockResolvedValue(ROWS);
     const off = scripted([calls(["list_transactions", { q: "baumarkt" }]), answer("45,00 €.")]);

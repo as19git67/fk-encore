@@ -86,6 +86,13 @@ describe("scoring", () => {
     expect(scoreCase(caseById("accounts"), [{ tool: "list_accounts", args: {} }], false).passed).toBe(false);
   });
 
+  it("fails a case that must pass the checker when the answer went out unverified", () => {
+    const followUp = caseById("follow-up-count-from-earlier-list");
+    const answer = "Im Album sind 123 Fotos.";
+    expect(scoreCase(followUp, [], true, answer).passed).toBe(true);
+    expect(scoreCase(followUp, [], true, answer, true)).toMatchObject({ passed: false, missing: ["an answer the checker backs"] });
+  });
+
   it("summarizes rates and round times", () => {
     const pass = { tool_hit: true, args_hit: true, answered: true, passed: true, missing: [] };
     const fail = { tool_hit: true, args_hit: false, answered: true, passed: false, missing: ["x"] };

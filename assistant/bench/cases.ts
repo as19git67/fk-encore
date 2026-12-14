@@ -65,6 +65,8 @@ export interface BenchCase {
   permissions?: string[];
   /** The answer must match this (case-insensitive regular expression). */
   answerMatches?: string;
+  /** The answer must pass the checker (`verify.ts`): an answer going out with the "nicht belegen" note fails. */
+  verified?: boolean;
   /** Canned results by tool name; a tool without one gets "no data in the benchmark". */
   results: Record<string, unknown>;
 }
@@ -949,6 +951,33 @@ export const BENCH_CASES: BenchCase[] = [
       list_categories: { rows: [{ slug: "kapitalanlage-immobilie-musterstadt", path: "Kapitalanlage › Immobilie Musterstadt" }] },
       search_documents: { rows: [{ id: 40, title: "Kaufvertrag Wohnung", date: "2019-04-02" }, { id: 41, title: "Grundbuchauszug", date: "2019-06-10" }], total: 2 },
       list_transactions: { rows: [{ id: 700, date: "2019-05-15", counterparty: "Notariat Muster", amount: -2380.0 }], count: 1 },
+    },
+  },
+  {
+    // A follow-up answered from a list one question before: the checker
+    // must read that list too, not only this turn's results.
+    id: "follow-up-count-from-earlier-list",
+    title: "Anzahl aus der Liste der vorigen Frage gilt als belegt",
+    question: "Wie viele Fotos sind in Beispielreise Best-of?",
+    history: [
+      { role: "user", content: "Welche Alben habe ich aus 2026?" },
+      { role: "assistant", content: null, tool_calls: [{ id: "h-albums", type: "function", function: { name: "list_albums", arguments: JSON.stringify({ year: 2026 }) } }] },
+      {
+        role: "tool",
+        tool_call_id: "h-albums",
+        content: "id | name | event | from | to | photos | shared | owner\n61 | Beispielreise Best-of | Beispielreise | 2026-04-02 | 2026-04-16 | 123 | no | me\n62 | Gartenfest | Gartenfest | 2026-06-20 | 2026-06-20 | 48 | yes | me\n(2 rows)",
+      },
+      { role: "assistant", content: "Aus 2026 hast du zwei Alben: „Beispielreise Best-of“ und „Gartenfest“." },
+    ],
+    previous: { album: [61, 62] },
+    expect: [],
+    answerMatches: "123",
+    verified: true,
+    results: {
+      list_albums: {
+        rows: [{ id: 61, name: "Beispielreise Best-of", event: "Beispielreise", from: "2026-04-02", to: "2026-04-16", photos: 123, shared: "no", owner: "me" }],
+        total: 1,
+      },
     },
   },
   {

@@ -24,7 +24,7 @@ import {
   toolDefinition,
 } from "./catalog";
 import { accessSection, saysPermissionMissing, userAccess } from "./access";
-import { checkRequest, MAX_FAILED_CHECKS, parseVerdict, turnResults, ungroundedNudge, unverifiedNote, wrongAreaNudge, type Verdict } from "./verify";
+import { checkRequest, earlierResults, MAX_FAILED_CHECKS, parseVerdict, turnResults, ungroundedNudge, unverifiedNote, wrongAreaNudge, type Verdict } from "./verify";
 import { argumentError, checkArguments } from "./arguments";
 import { AREAS, AREA_IDS, areaById, homeOf, toolsOfArea, type Area, type AreaId } from "./areas/index";
 import { route, type RoutingStage } from "./router";
@@ -1195,6 +1195,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         const request = checkRequest({
           question: input.question,
           results: turnResults(messages.slice(questionIndex + 1), metaTools),
+          earlier: earlierResults(messages.slice(1, questionIndex), metaTools),
+          working: input.context?.briefs,
           answer,
           areas: AREAS.map((a) => ({
             id: a.id, description: a.description, inPlay: active.has(a.id),
