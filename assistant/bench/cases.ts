@@ -118,6 +118,14 @@ const BOOKINGS_HISTORY = earlierTurn(
   "Im September gab es drei Buchungen beim Baumarkt.",
 );
 
+/** A sum the previous answer named, for a follow-up that computes with it. */
+const SPENT_HISTORY = earlierTurn(
+  "Wie viel habe ich im September beim Baumarkt ausgegeben?",
+  "transaction_totals", { q: "Baumarkt", from: "2026-09-01", to: "2026-09-30", direction: "out" },
+  "[earlier result of transaction_totals: total -1234.56 EUR over 3 bookings]",
+  "Im September hast du beim Baumarkt 1.234,56 € ausgegeben (3 Buchungen).",
+);
+
 /** The same rows, but the answer asked in words whether to tag them — no card was made. */
 const ASKED_IN_WORDS_HISTORY = [
   ...BOOKINGS_HISTORY,
@@ -1471,5 +1479,17 @@ export const BENCH_CASES: BenchCase[] = [
       list_photos: { ids: [1301, 1302, 1303], total: 27, note: "27 photos; ids truncated" },
       create_album: PROPOSAL("Album „Musterstadt 2025“ anlegen und 27 Fotos hinzufügen"),
     },
+  },
+  {
+    // From a thumbs-down: a percentage of the amount in the previous answer
+    // had no tool behind it, since the model may not compute in its head.
+    id: "followup-percent",
+    title: "Folgefrage „5 % davon“ rechnet mit calculate auf dem Betrag der vorigen Antwort",
+    question: "Und wie viel sind 5 % davon?",
+    history: SPENT_HISTORY,
+    firstTools: ["calculate"],
+    expect: [{ tool: "calculate", args: { expression: { $all: [{ $contains: "234" }, { $contains: "5" }] } } }],
+    answerMatches: "61[,.]7",
+    results: {},
   },
 ];

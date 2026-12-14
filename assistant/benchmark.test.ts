@@ -5,6 +5,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { calculateDefinition, CALCULATE_NAME } from "./calculate";
 import { getAuthData } from "~encore/auth";
 import { sql } from "drizzle-orm";
 
@@ -210,7 +211,8 @@ describe("the cases", () => {
     expect(new Set(BENCH_CASES.map((c) => c.id)).size).toBe(BENCH_CASES.length);
     for (const c of BENCH_CASES) {
       for (const e of c.expect) {
-        const tool = tools.get(e.tool);
+        // calculate is the loop's own tool, offered beside every catalog.
+        const tool = tools.get(e.tool) ?? (e.tool === CALCULATE_NAME ? calculateDefinition.function : undefined);
         expect(tool, `${c.id}: ${e.tool}`).toBeDefined();
         for (const key of Object.keys(e.args ?? {})) {
           expect(Object.keys(tool!.parameters.properties), `${c.id}: ${e.tool}.${key}`).toContain(key.split(".")[0]);

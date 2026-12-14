@@ -182,7 +182,7 @@ describe("the loop", () => {
     expect(system.content).toContain("Today is Thursday, 2026-10-15.");
     expect(system.content).toContain('"last year" = 2025-01-01..2025-12-31');
     expect(system.content).toContain("- upcoming_payments:");
-    expect(requests[0].tools).toHaveLength(catalogFor(USER).length);
+    expect(requests[0].tools).toHaveLength(catalogFor(USER).length + 1); // + calculate
     expect(timeGrounding(NOW)).toContain('"last month" = 2026-09-01..2026-09-30');
   });
 
@@ -230,9 +230,9 @@ describe("the loop", () => {
     ]);
     await runTurn({ user: USER, history: [], question: "Zähler?", tools: catalogFor(USER), chat: fn, now: NOW, schemaBudgetTokens: 1 });
     const offered = requests.map((r) => (r.tools ?? []).map((t) => (t as { function: { name: string } }).function.name));
-    expect(offered[0]).toEqual(["describe_tools", "switch_area"]);
+    expect(offered[0]).toEqual(["describe_tools", "switch_area", "calculate"]);
     expect((requests[1].messages.at(-1) as { content: string }).content).toBe("error: call describe_tools for list_meters first");
-    expect(offered[2]).toEqual(["describe_tools", "switch_area", "list_meters"]);
+    expect(offered[2]).toEqual(["describe_tools", "switch_area", "calculate", "list_meters"]);
     expect(clients.meter.listMeters).toHaveBeenCalledTimes(1);
     expect((requests[0].messages[0] as { content: string }).content).toContain("fetch a tool's argument schema with describe_tools");
   });
@@ -688,7 +688,7 @@ describe("the router and the area packages (stage 1 of assistent-wegfindung.md)"
     clients.meter.listMeters.mockResolvedValue({ meters: [] });
     const { fn, requests } = scripted([calls(["list_meters", {}]), answer("Keine Zähler.")]);
     const res = await runTurn({ user: USER, history: [], question: "Welche Zähler haben wir?", tools: catalogFor(USER), chat: fn, now: NOW });
-    expect(names(requests[0]!)).toEqual(["describe_tools", "switch_area", "list_meters", "latest_readings", "consumption_report"]);
+    expect(names(requests[0]!)).toEqual(["describe_tools", "switch_area", "calculate", "list_meters", "latest_readings", "consumption_report"]);
     const system = (requests[0]!.messages[0] as { content: string }).content;
     expect(system).toContain("- list_meters:");
     expect(system).not.toContain("- list_photos:");
@@ -715,7 +715,7 @@ describe("the router and the area packages (stage 1 of assistent-wegfindung.md)"
   it("with no area recognised, every area is in play, as before the router", async () => {
     const { fn, requests } = scripted([answer("Hallo!")]);
     const res = await runTurn({ user: USER, history: [], question: "Hallo", tools: catalogFor(USER), chat: fn, now: NOW });
-    expect(names(requests[0]!)).toEqual(catalogFor(USER).map((t) => t.name));
+    expect(names(requests[0]!)).toEqual(["calculate", ...catalogFor(USER).map((t) => t.name)]);
     expect((requests[0]!.messages[0] as { content: string }).content).not.toContain("Other areas");
     expect(res.routing).toBe("all");
   });
@@ -781,7 +781,7 @@ describe("the router and the area packages (stage 1 of assistent-wegfindung.md)"
     const res = await runTurn({ user: USER, history: [], question: "Was haben wir so alles installiert?", tools: catalogFor(USER), chat: fn, now: NOW, routeModel: true });
     expect(requests[0]!.tool_choice).toBe("required");
     expect(names(requests[0]!)).toEqual(["choose_areas"]);
-    expect(names(requests[1]!)).toEqual(["describe_tools", "switch_area", "list_meters", "latest_readings", "consumption_report"]);
+    expect(names(requests[1]!)).toEqual(["describe_tools", "switch_area", "calculate", "list_meters", "latest_readings", "consumption_report"]);
     expect(res).toMatchObject({ areas: ["meters"], routing: "model", rounds: 2 });
 
     const quiet = scripted([calls(["list_meters", {}]), answer("Keine Zähler.")]);

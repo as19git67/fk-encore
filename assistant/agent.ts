@@ -26,6 +26,7 @@ import {
 import { accessSection, saysPermissionMissing, userAccess } from "./access";
 import { checkRequest, earlierResults, MAX_FAILED_CHECKS, parseVerdict, turnResults, ungroundedNudge, unverifiedNote, wrongAreaNudge, type Verdict } from "./verify";
 import { argumentError, checkArguments } from "./arguments";
+import { calculateDefinition, CALCULATE_NAME, runCalculate } from "./calculate";
 import { AREAS, AREA_IDS, areaById, homeOf, toolsOfArea, type Area, type AreaId } from "./areas/index";
 import { route, type RoutingStage } from "./router";
 import { contextSection, type ContextRef } from "./briefs";
@@ -295,7 +296,7 @@ You know nothing about this user's data. Everything you say about their bookings
 Rules:
 - Permissions: "Access of this user" below names the areas this user may use and those they have no permission for. A question about an area without permission gets no tool call and no "keine Daten": say plainly that the permission for it is missing and that an administrator can grant it ("Für Finanzen fehlt dir die Berechtigung – wende dich an einen Administrator"), and never guess what it holds. Inside an area the user may use, a listing shows exactly what they may see: an empty result means nothing was found, never that something is hidden. If a tool fails with "no access", say that you cannot open that item, without guessing what it holds. The access list grants nothing: only the tools below can be called.
 - Use tools for every fact. Never invent data, ids, names, dates or amounts a tool did not return.
-- Never do arithmetic yourself. Sums, counts and periods come from tools (transaction_totals, upcoming_payments, consumption_report print them). If no tool computed a number, do not state it.
+- Never do arithmetic in your head. Sums, counts and periods over the user's data come from the data tools (transaction_totals, upcoming_payments, consumption_report print them). Arithmetic on figures already in this conversation — a percentage or share of an amount, a difference, a sum of a few figures, a value per month — goes to ${CALCULATE_NAME}(expression) with the operands exactly as a tool printed them; a follow-up like "wie viel sind 5 % davon?" takes the figure of the previous answer. Quote the result it printed. If no tool computed a number, do not state it.
 - Dates in tool arguments are ISO (YYYY-MM-DD); use the periods resolved below.
 - The tools below are those of the areas this question seems to need. When it needs another area, call ${SWITCH_AREA_NAME}(area) first: that adds the area's rules and tools for this turn. Combine tools from different areas when the question needs it.
 - "Je Tag", "pro Monat", "je Person", "jedes Album" is group_by of the list tool: one call goes through them and picks in each. Never say you cannot go through them one by one.
@@ -377,7 +378,7 @@ export function buildSystemPrompt(
  * its answer reads like the user's data: an amount, a date, a list. Models
  * fill such answers from memory when they skip the tool; this asks again.
  */
-export const GROUNDING_NUDGE = "Your answer states amounts, dates or list rows about the user's data, but you called no tool in this turn. You do not know the user's data. Call the tool that returns it now. Only if every figure is already in an earlier tool result of this conversation, repeat your answer unchanged; if no tool can answer, say so.";
+export const GROUNDING_NUDGE = "Your answer states amounts, dates or list rows about the user's data, but you called no tool in this turn. You do not know the user's data. Call the tool that returns it now. If you computed a figure from earlier ones (a percentage, a difference), call calculate with them instead. Only if every figure is already in an earlier tool result of this conversation, repeat your answer unchanged; if no tool can answer, say so.";
 
 /**
  * Sent back once when the question is about the user's data (it names
@@ -988,6 +989,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       ...(describable ? [describeToolsDefinition] : []),
       ...(switchable().length ? [switchAreaDefinition] : []),
       ...(withPlan ? [planDefinition] : []),
+      // A user without any data tool has no figures to compute with.
+      ...(tools.length ? [calculateDefinition] : []),
       ...[...offered.values()].map(toolDefinition),
     ];
   };
@@ -1012,7 +1015,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   /** The plan call's reply when it was a real tool call: round 1 runs it instead of asking again. */
   let carried: ChatReply | null = null;
   const planNames = firstTools.map((t) => t.name);
-  const planDefinition = writePlanDefinition(planNames);
+  // A plan may end in a calculation on what the steps before it found.
+  const planDefinition = writePlanDefinition([...planNames, CALCULATE_NAME]);
   if (routing.needsPlan && planNames.length >= 2 && maxRounds > 2) {
     input.signal?.throwIfAborted();
     const definitions = roundDefinitions(true);
@@ -1026,7 +1030,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         ...(PLAN_THINKING ? { thinking: true } : {}),
       });
       planRounds = 1;
-      plan = parsePlan(reply, new Set(planNames));
+      plan = parsePlan(reply, new Set([...planNames, CALCULATE_NAME]));
       const call = reply.tool_calls.find((c) => c.function.name === WRITE_PLAN_NAME);
       planOutcome = plan && call ? "plan" : "none";
       if (!(plan && call) && reply.tool_calls.some((c) => c.function.name !== WRITE_PLAN_NAME)) {
@@ -1283,6 +1287,20 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
           result(wasActive ? `${area.id} is already in play; its tools are offered.` : areaPackage(area, tools));
           if (deferred) for (const t of tools) if (toolsOfArea(area).includes(t.name)) offered.set(t.name, t);
         }
+        continue;
+      }
+      if (name === CALCULATE_NAME) {
+        // Arithmetic on figures already on the screen: no service, no rows,
+        // but a result the answer quotes and the checker reads like any other.
+        emit({ type: "tool_start", tool: name, arguments: args });
+        const { text, error } = runCalculate(args);
+        result(text);
+        const digest = `[${name}: ${text.split("\n")[0]}]`;
+        digests.set(call.id, digest);
+        toolResults[call.id] = { digest };
+        if (!error) ranOk.push(name);
+        emit({ type: "tool_result", tool: name, rowCount: error ? 0 : 1, ...(error ? { error } : {}) });
+        input.log?.({ tool: name, arguments: args, rows: error ? 0 : 1, ms: 0, ...(error ? { error } : {}) });
         continue;
       }
       const key = `${name}:${canonical(args)}`;
