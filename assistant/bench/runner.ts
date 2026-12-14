@@ -263,7 +263,7 @@ export async function runBenchCase(c: BenchCase, deps: RunnerDeps): Promise<Case
     calls,
     answer,
     error,
-    score: scoreCase(c, calls, answer !== null, answer),
+    score: scoreCase(c, calls, answer !== null, answer, unverified),
     rounds: rounds_ms.length,
     first_tool: calls.find((x) => x.tool !== "describe_tools" && x.tool !== "switch_area")?.tool ?? null,
     nudges,

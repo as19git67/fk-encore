@@ -26,6 +26,12 @@ export const CHECK_TOKENS = 160;
 export const MAX_FAILED_CHECKS = 2;
 /** Longer tool results are cut for the check; the figures of an answer are rarely past this. */
 export const MAX_RESULT_CHARS = 6_000;
+/**
+ * What the check reads of earlier turns, newest first: a follow-up answered
+ * from a list the assistant showed one question before ("wie viele Fotos sind
+ * in Album X?" after list_albums) is grounded by that list.
+ */
+export const MAX_EARLIER_CHARS = 12_000;
 const MAX_MISSING_CHARS = 300;
 const NO_AREA = "none";
 
@@ -69,7 +75,7 @@ export const checkAnswerDefinition = toolDefinition({
 
 const CHECK_PROMPT = `You check one answer of an assistant that reads a user's data through tools. Below are the user's question, the tool results of this turn (none when no tool was called) and the answer.
 
-Call ${CHECK_ANSWER_NAME}. The answer is grounded when every amount, count, date, name and list row it states is in a tool result, or comes from the question itself; an answer that says nothing was found, that asks the user something, or that names a missing permission is grounded. It is not grounded when it states a figure, a name or a row that no result holds, or contradicts a result. Then name in "missing", in the user's language, what the answer states that the results do not hold — one sentence, nothing else. An answer that says nothing was found while a result holds matching rows is also not grounded. A result of calculate is a computed figure: it is grounded, and so are the operands of its expression (they come from earlier turns of the conversation). A write tool's call (render_letter, create_text_document, create_collection …) is the proposal the user gets: when the answer says the letter or document names or contains something — a number, a deadline, an amount — that must stand in the arguments of that call (shown in the result's header), not only in another result; otherwise the answer is not grounded and "missing" names it.
+Call ${CHECK_ANSWER_NAME}. The answer is grounded when every amount, count, date, name and list row it states is in a tool result of this turn, in a result or summary of an earlier turn of the conversation, in the working set the user handed over, or comes from the question itself; an answer that says nothing was found, that asks the user something, or that names a missing permission is grounded. It is not grounded when it states a figure, a name or a row that no result holds, or contradicts a result. Then name in "missing", in the user's language, what the answer states that the results do not hold — one sentence, nothing else. An answer that says nothing was found while a result holds matching rows is also not grounded. A result of calculate is a computed figure: it is grounded, and so are the operands of its expression (they come from earlier turns of the conversation). A write tool's call (render_letter, create_text_document, create_collection …) is the proposal the user gets: when the answer says the letter or document names or contains something — a number, a deadline, an amount — that must stand in the arguments of that call (shown in the result's header), not only in another result; otherwise the answer is not grounded and "missing" names it.
 
 The areas of the system and their tools are listed below. When the question asks about an area whose tools were not used this turn and the answer was given anyway, put that area's id into "wrong_area"; otherwise "none".
 
@@ -79,6 +85,14 @@ export interface CheckInput {
   question: string;
   /** The tool results of this turn, with the tool that produced each. */
   results: Array<{ tool: string; arguments: string; content: string }>;
+  /**
+   * What earlier turns of the conversation read and the model still sees:
+   * their tool results and the summaries of older turns. A follow-up may
+   * answer from them without a new call.
+   */
+  earlier?: Array<{ tool: string; arguments: string; content: string }>;
+  /** The briefs of the working set the user handed over (#1534), as the model got them. */
+  working?: string[];
   answer: string;
   /** The areas whose tools were in play, and the others with their descriptions. */
   areas: Array<{ id: AreaId; description: string; tools: string[]; inPlay: boolean }>;
@@ -88,13 +102,29 @@ function cut(text: string): string {
   return text.length > MAX_RESULT_CHARS ? `${text.slice(0, MAX_RESULT_CHARS)}\n… (cut for the check)` : text;
 }
 
+/** Earlier results, newest first, until the budget is spent; nothing when there are none. */
+function earlierSection(earlier: NonNullable<CheckInput["earlier"]>): string {
+  const parts: string[] = [];
+  let left = MAX_EARLIER_CHARS;
+  for (const r of [...earlier].reverse()) {
+    if (left <= 0) break;
+    const head = r.tool === SUMMARY ? "Summary of an earlier turn" : `Earlier result, ${r.tool}(${r.arguments})`;
+    const text = cut(r.content).slice(0, left);
+    left -= text.length;
+    parts.push(`${head}:\n${text}`);
+  }
+  return parts.length ? `\n\nEarlier in this conversation (newest first):\n${parts.join("\n\n")}` : "";
+}
+
 /** The request of the check: a prompt of its own, no history, the bound tool. */
 export function checkRequest(input: CheckInput): ChatRequest {
   const results = input.results.length
     ? input.results.map((r, i) => `Result ${i + 1}, ${r.tool}(${r.arguments}):\n${cut(r.content)}`).join("\n\n")
     : "(no tool was called this turn)";
+  const earlier = earlierSection(input.earlier ?? []);
+  const working = input.working?.length ? `\n\nWorking set:\n${input.working.join("\n")}` : "";
   const areas = input.areas.map((a) => `- ${a.id}${a.inPlay ? " (used this turn)" : ""}: ${a.description} Tools: ${a.tools.join(", ") || "none for this user"}`).join("\n");
-  const body = `Question:\n${input.question}\n\nTool results:\n${results}\n\nAnswer:\n${input.answer}\n\nAreas:\n${areas}`;
+  const body = `Question:\n${input.question}\n\nTool results:\n${results}${earlier}${working}\n\nAnswer:\n${input.answer}\n\nAreas:\n${areas}`;
   return {
     messages: [{ role: "system", content: CHECK_PROMPT }, { role: "user", content: body }],
     tools: [checkAnswerDefinition],
@@ -143,6 +173,30 @@ export function turnResults(turn: ChatMessage[], skip: Set<string>): CheckInput[
     results.push({ ...call, content: typeof m.content === "string" ? m.content : "" });
   }
   return results;
+}
+
+/** The pseudo tool under which `earlierResults` hands over an older turn's summary. */
+const SUMMARY = "(summary)";
+const SUMMARY_MARK = "[summary of an earlier turn";
+
+/**
+ * What the model saw of earlier turns: their tool results, as `turnResults`
+ * pairs them, and the summary that stands in for an older turn. Earlier
+ * answers themselves are left out — an answer cannot ground the next one.
+ */
+export function earlierResults(history: ChatMessage[], skip: Set<string>): NonNullable<CheckInput["earlier"]> {
+  const calls = new Map<string, { tool: string; arguments: string }>();
+  const out: NonNullable<CheckInput["earlier"]> = [];
+  for (const m of history) {
+    if (m.role === "assistant") {
+      for (const c of m.tool_calls ?? []) calls.set(c.id, { tool: c.function.name, arguments: c.function.arguments });
+      if (typeof m.content === "string" && m.content.includes(SUMMARY_MARK)) out.push({ tool: SUMMARY, arguments: "", content: m.content });
+    } else if (m.role === "tool") {
+      const call = calls.get(m.tool_call_id);
+      if (call && !skip.has(call.tool)) out.push({ ...call, content: typeof m.content === "string" ? m.content : "" });
+    }
+  }
+  return out;
 }
 
 /** Sent back once when the check found a claim the results do not hold. */

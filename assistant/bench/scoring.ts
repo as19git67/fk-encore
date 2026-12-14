@@ -71,8 +71,11 @@ export function callMatches(expect: ExpectedCall, call: BenchCall): boolean {
  * that lists the categories first and one that searches straight away both
  * reach the right documents, so extra read calls are not penalised.
  */
-export function scoreCase(c: BenchCase, calls: BenchCall[], answered: boolean, answer: string | null = null): CaseScore {
+export function scoreCase(c: BenchCase, calls: BenchCall[], answered: boolean, answer: string | null = null, unverified = false): CaseScore {
   const first_tool_hit = firstToolHit(c, calls);
+  if (c.verified && unverified) {
+    return { tool_hit: true, args_hit: true, answered, passed: false, missing: ["an answer the checker backs"], first_tool_hit };
+  }
   if (c.forbidTools && calls.length) {
     return { tool_hit: false, args_hit: false, answered, passed: false, missing: ["no tool call expected"], first_tool_hit };
   }

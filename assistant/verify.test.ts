@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { CHECK_ANSWER_NAME, checkRequest, isCheckRequest, MAX_RESULT_CHARS, parseVerdict, turnResults, ungroundedNudge, unverifiedNote, verifyByDefault, wrongAreaNudge } from "./verify";
+import { CHECK_ANSWER_NAME, checkRequest, earlierResults, MAX_EARLIER_CHARS, isCheckRequest, MAX_RESULT_CHARS, parseVerdict, turnResults, ungroundedNudge, unverifiedNote, verifyByDefault, wrongAreaNudge } from "./verify";
 import type { ChatMessage } from "./types";
 
 function verdict(args: Record<string, unknown>) {
@@ -44,6 +44,36 @@ describe("the checker's request (stage 5 of assistent-wegfindung.md)", () => {
   it("is told apart from a loop round and from the other bound calls", () => {
     expect(isCheckRequest({ messages: [], tools: [{}], tool_choice: "auto" })).toBe(false);
     expect(isCheckRequest({ messages: [], tools: [{}], tool_choice: { type: "function", function: { name: "write_plan" } } })).toBe(false);
+  });
+});
+
+describe("what earlier turns hand the check", () => {
+  it("pairs earlier results with their calls, keeps older turns' summaries and leaves answers and meta tools out", () => {
+    const history: ChatMessage[] = [
+      { role: "user", content: "alt" },
+      { role: "assistant", content: "Zusammenfassung: 3 Alben.\n\n[summary of an earlier turn; tools then: list_albums (3 rows). Follow-ups on those rows use from_previous_result.]" },
+      { role: "user", content: "neu" },
+      { role: "assistant", content: null, tool_calls: [
+        { id: "s", type: "function", function: { name: "switch_area", arguments: "{}" } },
+        { id: "a", type: "function", function: { name: "list_albums", arguments: '{"q":"x"}' } },
+      ] },
+      { role: "tool", tool_call_id: "s", content: "Tools of photos" },
+      { role: "tool", tool_call_id: "a", content: "1 row" },
+      { role: "assistant", content: "Ein Album." },
+    ];
+    const out = earlierResults(history, new Set(["switch_area"]));
+    expect(out.map((r) => r.tool)).toEqual(["(summary)", "list_albums"]);
+    expect(out[1]).toEqual({ tool: "list_albums", arguments: '{"q":"x"}', content: "1 row" });
+  });
+
+  it("reads them newest first within a budget, and says nothing when there are none", () => {
+    const old = { tool: "list_albums", arguments: "{}", content: "o".repeat(MAX_EARLIER_CHARS) };
+    const recent = { tool: "list_photos", arguments: "{}", content: "recent rows" };
+    const body = (checkRequest({ question: "q", results: [], earlier: [old, recent], answer: "a", areas: AREAS }).messages[1] as { content: string }).content;
+    expect(body.indexOf("recent rows")).toBeLessThan(body.indexOf("ooo"));
+    expect(body.length).toBeLessThan(MAX_EARLIER_CHARS + 1_000);
+    const none = (checkRequest({ question: "q", results: [], answer: "a", areas: AREAS }).messages[1] as { content: string }).content;
+    expect(none).not.toContain("Earlier in this conversation");
   });
 });
 
