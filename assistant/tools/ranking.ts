@@ -29,6 +29,23 @@ export interface Grouping<G extends string> {
   /** A second key inside each group ('je Person und Jahr'). */
   thenBy?: G;
   perGroup: number;
+  /**
+   * A share of each group instead of a count: "die 5 % besten je Album" —
+   * each group keeps this percent of its own rows, at least one. Groups
+   * differ in size, so a count cannot say it.
+   */
+  percent?: number;
+}
+
+/** How many rows a group of this size keeps under the grouping. */
+export function keepOf(grouping: Grouping<string>, size: number): number {
+  if (grouping.percent === undefined) return grouping.perGroup;
+  return Math.max(1, Math.ceil((size * grouping.percent) / 100));
+}
+
+/** The rows a grouped list shows in its table: every pick up to a screenful; the result set keeps them all. */
+export function groupRowCap(grouping: Grouping<string>, limit: number, rows: number): number {
+  return Math.min(rows, grouping.percent === undefined ? limit * grouping.perGroup : limit * PER_GROUP_MAX);
 }
 
 /** The key of a row under a grouping: one key, or both joined. */
@@ -78,7 +95,7 @@ export function rankRequires(orderKey = ORDER_KEY): Record<string, string[]> {
 /** How a list tool's summary names its groups: from the same table as group_by, so a new unit shows in both. */
 export function groupSummary<G extends string>(groups: Record<G, string>): string {
   const names = Object.keys(groups);
-  return `optionally the first per_group of every ${names.slice(0, -1).join(", ")} or ${names[names.length - 1]} (group_by)`;
+  return `optionally the first per_group (or per_group_percent, a share) of every ${names.slice(0, -1).join(", ")} or ${names[names.length - 1]} (group_by)`;
 }
 
 export function groupProperties<G extends string>(groups: Record<G, string>): Record<string, unknown> {
@@ -95,6 +112,7 @@ export function groupProperties<G extends string>(groups: Record<G, string>): Re
       description: "a second group inside each group_by ('je Person und Jahr' = group_by person, then_by year); never the same as group_by",
     },
     per_group: { type: "integer", description: `rows per group, 1 (default) to ${PER_GROUP_MAX}` },
+    per_group_percent: { type: "integer", description: "instead of per_group: this percent of each group's own rows, at least 1 per group ('die 5 % besten je Album' = per_group_percent 5); 1 to 100" },
   };
 }
 
@@ -119,30 +137,40 @@ export function parseGrouping<G extends string>(args: Record<string, unknown>, g
   if (!s || !Object.prototype.hasOwnProperty.call(groups, s)) return undefined;
   const t = str(args.then_by);
   const thenBy = t && t !== s && Object.prototype.hasOwnProperty.call(groups, t) ? (t as G) : undefined;
-  return { by: s as G, ...(thenBy ? { thenBy } : {}), perGroup: int(args.per_group, { min: 1, max: PER_GROUP_MAX }) ?? 1 };
+  const percent = int(args.per_group_percent, { min: 1, max: 100 });
+  return {
+    by: s as G,
+    ...(thenBy ? { thenBy } : {}),
+    perGroup: int(args.per_group, { min: 1, max: PER_GROUP_MAX }) ?? 1,
+    ...(percent !== undefined ? { percent } : {}),
+  };
 }
 
 export interface Group<T> {
   key: string;
   rows: T[];
+  /** How many rows had this key before the group kept its first ones. */
+  size: number;
 }
 
 /**
- * The first `perGroup` rows of every key, in the order the rows came; a row
- * without a key (no date, no sender) lands under `(none)`.
+ * The first rows of every key, in the order the rows came; a row without a
+ * key (no date, no sender) lands under `(none)`. `keep` is a count, or how
+ * many a group of a given size keeps (a share: `keepOf`).
  */
-export function groupRows<T>(rows: T[], keyOf: (row: T) => string | undefined, perGroup: number): Group<T>[] {
+export function groupRows<T>(rows: T[], keyOf: (row: T) => string | undefined, keep: number | ((size: number) => number)): Group<T>[] {
   const groups = new Map<string, T[]>();
   for (const row of rows) {
     const key = keyOf(row) ?? "(none)";
     const bucket = groups.get(key);
-    if (bucket) {
-      if (bucket.length < perGroup) bucket.push(row);
-    } else {
-      groups.set(key, [row]);
-    }
+    if (bucket) bucket.push(row);
+    else groups.set(key, [row]);
   }
-  return [...groups.entries()].map(([key, rows]) => ({ key, rows }));
+  return [...groups.entries()].map(([key, all]) => ({
+    key,
+    rows: all.slice(0, Math.max(1, typeof keep === "number" ? keep : keep(all.length))),
+    size: all.length,
+  }));
 }
 
 /** The date units every list tool can group by. */
@@ -178,5 +206,8 @@ export function rankNote(ranking: Ranking<string>, grouping: Grouping<string> | 
   const order = `${ranking.field} ${ranking.direction === "asc" ? "ascending (lowest or oldest first)" : "descending (highest or newest first)"}`;
   if (!grouping) return `ordered by ${order}`;
   const of = grouping.thenBy ? `${grouping.by} and ${grouping.thenBy}` : grouping.by;
-  return `ordered by ${order}, ${grouping.perGroup === 1 ? "the first row" : `the first ${grouping.perGroup} rows`} of each ${of} (${groupCount} groups); the group column says which`;
+  const first = grouping.percent !== undefined
+    ? `the first ${grouping.percent} % of the rows (at least one)`
+    : grouping.perGroup === 1 ? "the first row" : `the first ${grouping.perGroup} rows`;
+  return `ordered by ${order}, ${first} of each ${of} (${groupCount} groups); the group column says which`;
 }

@@ -30,6 +30,7 @@ import {
 } from "./assistant";
 import { HAND_TOOLS } from "./catalog";
 import { CONSENT_NUDGE, REVISION_NUDGE } from "./agent";
+import { continuedCard, setContinuation } from "./proposals";
 import type { ToolContext } from "./types";
 
 const PERMS = [
@@ -628,6 +629,34 @@ describe("a card the rest of the question waits for", () => {
     const earlier = request.messages.find((m) => m.role === "tool")!;
     expect(earlier.content).toMatch(/^Proposal #\d+ \(Album „Sommer“ anlegen und 2 Fotos hinzufügen\) was EXECUTED by the user: Album „Sommer“ mit 2 Fotos angelegt \(\{"album_id":31\}\)\. It is done/);
     expect(request.messages.some((m) => m.role === "tool" && String(m.content).includes("NOT executed"))).toBe(false);
+  });
+
+  it("a question that goes on from an executed card follows the steps the card carries", async () => {
+    const conversation = await createConversation({});
+    const steps = [
+      { tool: "add_photos_to_album", goal: "die besten aus A dazu" },
+      { tool: "add_photos_to_album", goal: "die besten aus B dazu" },
+    ];
+    const [card] = await db.insert(assistantProposal).values({
+      conversation_id: conversation.id, user_id: 711, tool: "create_album", arguments: { name: "Beste" },
+      summary: "Album „Beste“ anlegen", status: "executed",
+    }).returning({ id: assistantProposal.id });
+    // The model's own words stay; the plan's steps go along.
+    await setContinuation(card.id, "die besten aus A dazu, dann die besten aus B dazu", steps);
+    await setContinuation(card.id, "anders", steps);
+    const [stored] = await db.select().from(assistantProposal);
+    expect(stored).toMatchObject({ continuation: "die besten aus A dazu, dann die besten aus B dazu", continuation_steps: steps });
+
+    expect(await continuedCard(conversation.id, "Und jetzt die Fotos?")).toBeNull();
+    const question = "Die Karte ist ausgeführt: Album „Beste“ angelegt. Mach jetzt weiter: die besten aus A dazu, dann die besten aus B dazu";
+    expect(await continuedCard(conversation.id, question)).toEqual({ id: card.id, continuation: stored.continuation, steps });
+
+    vi.mocked(chat).mockReset();
+    vi.mocked(chat).mockResolvedValueOnce(noAreas()).mockResolvedValue(text("Gut."));
+    await ask({ id: conversation.id, message: question });
+    await __settleSummariesForTests();
+    const requests = vi.mocked(chat).mock.calls.map((c) => c[0]);
+    expect(requests.some((r) => r.messages.some((m) => m.role === "tool" && String(m.content).includes("The plan goes on from the card the user executed")))).toBe(true);
   });
 
   it("after Ausführen, the same card is not proposed again: the model reads that it ran", async () => {

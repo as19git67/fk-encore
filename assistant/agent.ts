@@ -270,6 +270,15 @@ export function planWaitStatus(steps: PlanStep[]): string {
   return `A proposal card was made. The steps still open (${open.map((s) => `${s.tool}${s.goal ? ` — ${s.goal}` : ""}`).join("; ")}) wait until the user pressed "Ausführen" on it: do not call them now and do not say you cannot do them. Answer now: say what you proposed and that you go on with ${open.length === 1 ? "that step" : "those steps"} as soon as the card is executed.`;
 }
 
+/**
+ * Several steps in the words of a continuation ("X, dann Y", as
+ * `planContinuation` joins them, and as a model's `after_execute` often
+ * reads): a turn that goes on from a card plans them even though ", dann"
+ * is no chain word the router knows — "wenn …, dann …" would make it a
+ * poor one in an ordinary question.
+ */
+const CONTINUED_STEPS_RE = /,\s*dann(?!\p{L})/iu;
+
 /** What the turn goes on with once its card ran: the open steps of the plan, in words. */
 export function planContinuation(steps: PlanStep[]): string | null {
   const open = steps.filter((s) => !s.done);
@@ -590,6 +599,15 @@ export interface TurnInput {
    * `ask` and the benchmark switch it on unless `ASSISTANT_VERIFY=0`.
    */
   verify?: boolean;
+  /**
+   * This question goes on from an executed card (the app asks with the
+   * card's continuation after "Ausführen"). `steps` are the plan steps the
+   * earlier turn left open behind it: the turn follows them as its plan
+   * instead of planning again, so a chain of cards goes on card by card.
+   * Without steps (the model wrote the continuation in words) the turn
+   * plans anew — the words "X, dann Y" carry no chain word the router knows.
+   */
+  continues?: { steps: Array<{ tool: string; goal: string }> };
 }
 
 export interface TurnResult {
@@ -612,7 +630,7 @@ export interface TurnResult {
    * tool call (then used as round 1 instead of being thrown away), or nothing
    * usable.
    */
-  planOutcome?: "plan" | "tool_call" | "none";
+  planOutcome?: "plan" | "tool_call" | "none" | "carried";
   /** The checker's work (stage 5); absent when no answer was checked. */
   checks?: TurnChecks;
   /**
@@ -620,7 +638,7 @@ export interface TurnResult {
    * steps still waiting for it: stored with the card (when the model gave no
    * `after_execute`), so the app goes on with them after "Ausführen".
    */
-  continuation?: { proposalId: number; text: string };
+  continuation?: { proposalId: number; text: string; steps: Array<{ tool: string; goal: string }> };
   /** Replies llama-server could not parse and the loop asked for once more (llama.cpp issue #25072); absent when none. */
   malformedReplies?: number;
 }
@@ -804,8 +822,36 @@ export function groupGuard(question: string, tool: Pick<ToolSpec, "name" | "para
   const missing = asked.slice(0, 2).filter((u) => !given.includes(u));
   if (!missing.length) return null;
   const [first, second] = asked;
-  const call = `group_by = "${first}"${second ? `, then_by = "${second}"` : ""}, per_group = how many per ${first} the question asks for`;
+  const share = "per_group_percent" in ((tool.parameters as { properties?: Record<string, unknown> }).properties ?? {}) ? shareAsked(question) : null;
+  const keep = share !== null ? `per_group_percent = ${share}` : `per_group = how many per ${first} the question asks for`;
+  const call = `group_by = "${first}"${second ? `, then_by = "${second}"` : ""}, ${keep}`;
   return `error: the question asks for each ${missing.join(" and each ")}, and this call does not group by it. Call ${tool.name} again with the same filters plus ${call}: that one call goes through every ${first} and picks in each.`;
+}
+
+/** A share the question names: "5 %", "5%", "5 Prozent", "5 percent". */
+const SHARE_RE = /(?<![\d,.])(\d{1,3}(?:[.,]\d+)?)\s*(?:%|prozent(?!\p{L})|percent(?!\p{L}))/iu;
+
+/** The percent a question names, rounded to a whole one (1–100); null when it names none. */
+export function shareAsked(question: string): number | null {
+  const m = SHARE_RE.exec(question);
+  if (!m) return null;
+  const value = Math.round(Number(m[1]!.replace(",", ".")));
+  return value >= 1 && value <= 100 ? value : null;
+}
+
+/**
+ * The guard behind "die 5 % besten je Album": a grouped call of a tool that
+ * can keep a share of each group, made with a count instead, is refused once
+ * with the argument to use. A count cannot say it: albums differ in size.
+ * Null when the call may run.
+ */
+export function shareGuard(question: string, tool: Pick<ToolSpec, "name" | "parameters">, args: Record<string, unknown>): string | null {
+  const properties = (tool.parameters as { properties?: Record<string, unknown> }).properties ?? {};
+  if (!("per_group_percent" in properties)) return null;
+  if (typeof args.group_by !== "string" || args.per_group_percent !== undefined) return null;
+  const share = shareAsked(question);
+  if (share === null) return null;
+  return `error: the question asks for ${share} % of each group, and this call keeps a fixed count per group. Call ${tool.name} again with the same arguments, per_group_percent = ${share} instead of per_group: each ${args.group_by} then keeps ${share} % of its own rows.`;
 }
 
 export function withHint(outcome: ToolOutcome, args: Record<string, unknown>): string {
@@ -838,6 +884,14 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     signal: input.signal,
     withSlot: input.withSlot,
   });
+  /** The steps an executed card left open, as far as this user may still call their tools. */
+  const carriedSteps = (input.continues?.steps ?? [])
+    .filter((s) => tools.some((t) => t.name === s.tool))
+    .slice(0, PLAN_STEPS_MAX);
+  for (const step of carriedSteps) {
+    const home = homeOf(step.tool);
+    if (home && !routing.areas.includes(home)) routing.areas = AREA_IDS.filter((id) => id === home || routing.areas.includes(id));
+  }
   const active = new Set<AreaId>(routing.areas);
   /** The tools of the areas in play that the user may use. */
   const inPlay = (): ToolSpec[] => {
@@ -901,6 +955,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   /** Per tool, the advice of its last empty result, until the tool runs again. */
   const loosenMemory = new Map<string, LoosenMemory>();
   const groupNudged = new Set<string>();
+  const shareNudged = new Set<string>();
   const groupedUnits = new Set<string>();
   /** The ungrounded answer and the nudge, sent along until the model calls a tool or answers again. */
   let nudge: ChatMessage[] | null = null;
@@ -1013,7 +1068,19 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   let carried: ChatReply | null = null;
   const planNames = firstTools.map((t) => t.name);
   const planDefinition = writePlanDefinition(planNames);
-  if (routing.needsPlan && planNames.length >= 2 && maxRounds > 2) {
+  if (carriedSteps.length) {
+    // The plan the earlier turn wrote and left open behind its card: the
+    // same plan goes on, entered as if this turn had written it.
+    plan = carriedSteps.map((s) => ({ tool: s.tool, goal: s.goal, done: false }));
+    planOutcome = "carried";
+    const call = { id: "plan-carried", type: "function" as const, function: { name: WRITE_PLAN_NAME, arguments: JSON.stringify({ steps: carriedSteps }) } };
+    lastRoundStart = messages.length;
+    messages.push({ role: "assistant", content: null, tool_calls: [call] });
+    messages.push({ role: "tool", tool_call_id: call.id, content: `The plan goes on from the card the user executed.\n${planText(plan)}` });
+    const digest = `[plan of this turn: ${plan.map((s) => s.tool).join(" → ")}]`;
+    digests.set(call.id, digest);
+    toolResults[call.id] = { digest };
+  } else if ((routing.needsPlan || (input.continues && CONTINUED_STEPS_RE.test(input.question))) && planNames.length >= 2 && maxRounds > 2) {
     input.signal?.throwIfAborted();
     const definitions = roundDefinitions(true);
     fit(definitions);
@@ -1332,6 +1399,15 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         input.log?.({ tool: name, arguments: args, rows: 0, ms: 0, error: ungrouped });
         continue;
       }
+      // "Die 5 % besten je Album" with a count per group, refused once per tool and turn.
+      const counted = shareNudged.has(name) ? null : shareGuard(input.question, tool, args);
+      if (counted) {
+        shareNudged.add(name);
+        result(counted);
+        emit({ type: "tool_result", tool: name, rowCount: 0, error: counted });
+        input.log?.({ tool: name, arguments: args, rows: 0, ms: 0, error: counted });
+        continue;
+      }
       for (const k of ["group_by", "then_by"]) if (typeof args[k] === "string") groupedUnits.add(args[k] as string);
       // Only a call that runs counts; a refused one may come again.
       seenCalls.add(key);
@@ -1415,9 +1491,16 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const waiting = plan ? planContinuation(plan) : null;
   const card = [...blocks].reverse().find((b) => b.kind === "proposal");
   const cardRow = card?.rows.at(-1);
-  if (waiting && cardRow && cardRow.status === "pending" && !cardRow.continuation) {
-    cardRow.continuation = waiting;
-    continuation = { proposalId: Number(cardRow.proposal_id), text: waiting };
+  if (waiting && plan && cardRow && cardRow.status === "pending") {
+    // The model's own `after_execute` keeps its words; the steps go along
+    // either way, so the next turn follows this plan.
+    const text = typeof cardRow.continuation === "string" && cardRow.continuation ? cardRow.continuation : waiting;
+    cardRow.continuation = text;
+    continuation = {
+      proposalId: Number(cardRow.proposal_id),
+      text,
+      steps: plan.filter((s) => !s.done).map(({ tool, goal }) => ({ tool, goal })),
+    };
   }
   emit({ type: "done", answer: final, blocks });
   return {

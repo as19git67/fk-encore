@@ -16,7 +16,7 @@
  * runs the tool's `undo`.
  */
 
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import db from "../db/database";
 import { assistantProposal } from "../db/schema";
 import { AFTER_EXECUTE, type JsonSchema, type ResultBlock, type ToolContext, type ToolOutcome, type ToolSpec } from "./types";
@@ -217,12 +217,53 @@ export function cleanContinuation(value: unknown): string | null {
   return text.length > MAX_CONTINUATION_CHARS ? `${text.slice(0, MAX_CONTINUATION_CHARS - 1).trimEnd()}…` : text;
 }
 
-/** Sets what the assistant goes on with once the card ran, for a proposal of this turn that has none yet. */
-export async function setContinuation(id: number, continuation: string): Promise<void> {
+/** One step of a plan a card's continuation stands for. */
+export interface ContinuationStep {
+  tool: string;
+  goal: string;
+}
+
+/**
+ * Sets what the assistant goes on with once the card ran, for a proposal of
+ * this turn: the words when it has none yet (the model's own `after_execute`
+ * wins), and the plan steps behind them whenever the turn had a plan.
+ */
+export async function setContinuation(id: number, continuation: string, steps: ContinuationStep[] = []): Promise<void> {
   await db
     .update(assistantProposal)
-    .set({ continuation })
-    .where(and(eq(assistantProposal.id, id), sql`${assistantProposal.continuation} IS NULL`));
+    .set({
+      continuation: sql`COALESCE(${assistantProposal.continuation}, ${continuation})`,
+      ...(steps.length ? { continuation_steps: steps } : {}),
+    })
+    .where(eq(assistantProposal.id, id));
+}
+
+/**
+ * The card this question goes on from: an executed card of the conversation
+ * whose continuation the question carries — the app asks with the card's
+ * words after "Ausführen" (`continuationQuestion` in the web app, the same
+ * sentence in the iOS app). Found by the words, so every client that asks
+ * them is understood without sending anything else; the newest card wins.
+ */
+export async function continuedCard(
+  conversationId: number,
+  question: string,
+): Promise<{ id: number; continuation: string; steps: ContinuationStep[] } | null> {
+  const rows = await db
+    .select({ id: assistantProposal.id, continuation: assistantProposal.continuation, steps: assistantProposal.continuation_steps })
+    .from(assistantProposal)
+    .where(and(
+      eq(assistantProposal.conversation_id, conversationId),
+      eq(assistantProposal.status, "executed"),
+      sql`${assistantProposal.continuation} IS NOT NULL`,
+    ))
+    .orderBy(desc(assistantProposal.id))
+    .limit(20);
+  const hit = rows.find((r) => r.continuation && question.includes(r.continuation));
+  if (!hit) return null;
+  const steps = (Array.isArray(hit.steps) ? hit.steps : [])
+    .filter((s): s is ContinuationStep => typeof s?.tool === "string" && typeof s?.goal === "string");
+  return { id: hit.id, continuation: hit.continuation!, steps };
 }
 
 function proposalBlock(row: ProposalRow): ResultBlock {

@@ -460,6 +460,22 @@ describe("list_photos", () => {
     expect(out.text).toContain("albums_from_previous_result now takes the 1 albums with matches");
   });
 
+  it("keeps a share of each album ('die 5 % besten je Album'), at least one, and reads every album of ten years in one call", async () => {
+    clients.photo.listAlbums.mockResolvedValue({ albums: [{ id: 51, name: "Sommerurlaub" }, { id: 52, name: "Gartenfest" }] });
+    clients.photo.listPhotos.mockImplementation(async (req: { albumIds?: string }) => ({
+      photos: req.albumIds === "51"
+        ? Array.from({ length: 40 }, (_, i) => ({ id: 1000 + i, taken_at: "2025-07-12T10:00:00Z" }))
+        : req.albumIds === "52" ? [{ id: 2000, taken_at: "2025-06-21T10:00:00Z" }, { id: 2001, taken_at: "2025-06-21T11:00:00Z" }] : [],
+    }));
+    const out = await tool("list_photos").run({ album_ids: [51, 52], group_by: "album", per_group_percent: 5 }, ctx());
+    // 5 % of 40 is 2; 5 % of 2 rounds up to the one a group always keeps.
+    expect(out.ref).toMatchObject({ type: "photo", ids: [1000, 1001, 2000], picked: true });
+    expect(out.text).toContain("the first 5 % of the rows (at least one) of each album");
+
+    const many = Array.from({ length: 300 }, (_, i) => 100 + i);
+    await expect(tool("list_photos").run({ album_ids: many, group_by: "album", per_group_percent: 5 }, ctx())).resolves.toBeDefined();
+  });
+
   it("lists albums of a period and of a given list of names, and says which names it did not find", async () => {
     clients.photo.listAlbums.mockResolvedValue({ albums: [
       { id: 51, user_id: 711, name: "Sommerurlaub", event_name: null, oldest_photo_at: "2025-07-01", newest_photo_at: "2025-07-20", photo_count: 80, is_shared: false },

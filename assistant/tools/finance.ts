@@ -6,7 +6,7 @@
 import { finance } from "~encore/clients";
 import { bool, digestOf, int, isoDate, money, query, str, table } from "../format";
 import type { ToolSpec } from "../types";
-import { compositeKey, dateKey, groupProperties, groupSummary, groupRows, parseGrouping, parseRanking, rankNote, rankProperties, rankRequires, type RankField } from "./ranking";
+import { compositeKey, dateKey, groupProperties, groupRowCap, keepOf, groupSummary, groupRows, parseGrouping, parseRanking, rankNote, rankProperties, rankRequires, type RankField } from "./ranking";
 import { loosenAdvice, periodLabel, type LoosenAdvice, type Probe } from "./hints";
 import { knownTagNames, resolveTagNames } from "./tags";
 import { parseAmountBound, parseDirection, type TransactionCriteria } from "../../finance/transaction-conditions";
@@ -197,9 +197,9 @@ export const listTransactions: ToolSpec = {
     const res = await (finance.listTransactions(params)) as unknown as { items: TransactionView[]; total: number };
     const advice = res.items.length ? undefined : await emptyBookingsHint(params);
     const hint = advice?.hint;
-    const groups = grouping ? groupRows(res.items, (t) => compositeKey(grouping, (by) => groupKey(t, by)), grouping.perGroup) : undefined;
+    const groups = grouping ? groupRows(res.items, (t) => compositeKey(grouping, (by) => groupKey(t, by)), (size) => keepOf(grouping, size)) : undefined;
     const rows = groups ? groups.flatMap((g) => g.rows.map((t) => ({ ...t, group: g.key }))) : res.items.map((t) => ({ ...t, group: undefined as string | undefined }));
-    const rowCap = groups ? Math.min(rows.length, limit * grouping!.perGroup) : limit;
+    const rowCap = groups ? groupRowCap(grouping!, limit, rows.length) : limit;
     const total = groups ? rows.length : res.total;
     const groupedCapNote = groups && res.total > res.items.length
       ? ` Only the first ${res.items.length} of ${res.total} bookings in this order were grouped; a group outside them is missing.`

@@ -35,6 +35,7 @@ import {
   currentProposalText,
   proposalStates,
   setContinuation,
+  continuedCard,
   type ProposalEdits,
   type ProposalRow,
 } from "./proposals";
@@ -481,6 +482,8 @@ async function answerQuestion(
     const refs = cleanContext(conversation.context);
     const entries = refs.length ? await describeContext(refs, user) : [];
     const earlierRefs = await previousRefs(conversation.id);
+    // A question that goes on from an executed card follows that card's plan.
+    const continued = await continuedCard(conversation.id, question);
     const result = await withAiPriority(SLOT_PRIORITY, async () => runTurn({
       user,
       history: earlier.messages,
@@ -499,6 +502,7 @@ async function answerQuestion(
       signal,
       routeModel: true,
       verify: verifyByDefault(),
+      ...(continued ? { continues: { steps: continued.steps } } : {}),
       withSlot: (fn) => withAiSlot("llm", SLOT_PRIORITY, "assistant", fn, undefined, signal),
       log: (entry) => log.info("assistant tool call", {
         conversation_id: conversation.id,
@@ -512,7 +516,9 @@ async function answerQuestion(
     }));
 
     // The plan's steps that wait for this turn's card go with the card.
-    if (result.continuation) await setContinuation(result.continuation.proposalId, result.continuation.text);
+    if (result.continuation) {
+      await setContinuation(result.continuation.proposalId, result.continuation.text, result.continuation.steps);
+    }
     const contextUsage: ContextUsage = { ...result.context, earlierTurns, summarizedTurns: earlier.summarized };
     const messageId = await persist(conversation.id, result.transcript, result.blocks, result.toolResults, contextUsage);
     summarizeLater(conversation.id, messageId, result.transcript);

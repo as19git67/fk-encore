@@ -57,7 +57,7 @@ export interface CaseRun {
   /** The router asked for a plan (two areas, or chain words). */
   plan_asked?: boolean;
   /** What the plan call came back with: the plan, a real tool call (used as round 1), or nothing usable. */
-  plan_reply?: "plan" | "tool_call" | "none";
+  plan_reply?: "plan" | "tool_call" | "none" | "carried";
   /** The steps the model planned, by tool; absent when it wrote no usable plan. */
   plan?: string[];
   /** How many of them got done. */
@@ -234,6 +234,7 @@ export async function runBenchCase(c: BenchCase, deps: RunnerDeps): Promise<Case
       },
       routeModel: true,
       verify: verifyByDefault(),
+      ...(c.continues ? { continues: c.continues } : {}),
     });
     areas = result.areas;
     if (result.checks) {
