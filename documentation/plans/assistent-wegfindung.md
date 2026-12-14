@@ -321,6 +321,30 @@ these parameters as given.
   took it to about 11,000, so the budget rose again to 11500. The note
   tools (`append_to_text_document`, `rewrite_text_document`) took it to
   about 12,000 (52 tools), and the budget to 12500.
+- **A plan goes on across cards.** A step that needs a card's result waits
+  for "Ausführen"; the open steps go with the card and the app asks the
+  assistant to go on with them. That continuation used to be words only
+  ("X, dann Y, dann Z"), and ", dann" is no chain word, so the turn after
+  "Ausführen" had no plan, made the next card and stopped: a chain of four
+  albums ended after the first. Now the card also stores the open steps
+  (`assistant_proposal.continuation_steps`, `setContinuation`), the turn
+  that asks with the card's words finds it (`continuedCard` in
+  `assistant/proposals.ts`, matched by the words, so the web and the iOS
+  app need nothing new) and follows those steps as its plan without a plan
+  call (`continues` on `runTurn`, `planOutcome: "carried"`); its own card
+  takes the rest along, card by card. A card whose continuation the model
+  wrote in words (`after_execute`) has no steps; a question going on from
+  it with ", dann" in it plans anew. Benchmark case
+  `continue-chain-after-card`.
+- **A share of each group.** "Die 5 % besten je Album" is
+  `per_group_percent` next to `per_group` in every list tool
+  (`keepOf`/`groupRowCap` in `assistant/tools/ranking.ts`): each group keeps
+  that share of its own rows, at least one. A question that names a percent
+  and groups with a count is refused once (`shareGuard` in `agent.ts`), and
+  the group guard names the share instead of a count. `group_by album` reads
+  up to 500 albums in one call (was 60: "every album of the last ten years"
+  failed, and the model does not split an earlier album list itself).
+  Benchmark case `albums-with-person-share-per-album`.
 
 ### Stage 4 (implemented)
 

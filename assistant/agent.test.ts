@@ -5,7 +5,7 @@ vi.mock("../trip-planner/plan-store", () => ({ listPlans: vi.fn() }));
 
 import { calledEndpoints, clients, resetClients } from "./clients.test-helper";
 import { listPlans } from "../trip-planner/plan-store";
-import { __resetCalibrationForTests, budgetForWindow, calibrateEstimate, buildSystemPrompt, cleanAnswer, NO_ROWS_MARKER, wantsNoRows, DATA_QUESTION_NUDGE, EMPTY_REPLY_NUDGE, EMPTY_RESULT_HINT, FAKE_CALL_NUDGE, FINAL_ANSWER_NUDGE, fitContext, givesUp, GROUNDING_NUDGE, groupGuard, groupsAsked, isBareYes, isDataQuestion, looksLikeFakeToolCall, looksLikeUserData, loosenGuard, openQuestion, NO_ANSWER, OUT_OF_ROUNDS, parsePlan, planNudge, planStatus, planText, runTurn, timeGrounding, unbound, withHint, WRITE_PLAN_NAME, writePlanDefinition } from "./agent";
+import { __resetCalibrationForTests, budgetForWindow, calibrateEstimate, buildSystemPrompt, cleanAnswer, NO_ROWS_MARKER, wantsNoRows, DATA_QUESTION_NUDGE, EMPTY_REPLY_NUDGE, EMPTY_RESULT_HINT, FAKE_CALL_NUDGE, FINAL_ANSWER_NUDGE, fitContext, givesUp, GROUNDING_NUDGE, groupGuard, groupsAsked, shareAsked, shareGuard, isBareYes, isDataQuestion, looksLikeFakeToolCall, looksLikeUserData, loosenGuard, openQuestion, NO_ANSWER, OUT_OF_ROUNDS, parsePlan, planNudge, planStatus, planText, runTurn, timeGrounding, unbound, withHint, WRITE_PLAN_NAME, writePlanDefinition } from "./agent";
 import { catalogFor, HAND_TOOLS } from "./catalog";
 import { checkArguments } from "./arguments";
 import { MalformedReplyError, type ChatRequest, type ChatReply } from "./llm-client";
@@ -1408,6 +1408,76 @@ describe("a plan whose next step waits for a card", () => {
     expect(row.continuation).toBe("die Fotos vom Juli dazu");
   });
 
+  it("hands the open steps to the card as steps too, so the next turn can follow them", async () => {
+    const { default: db } = await import("../db/database");
+    const { sql } = await import("drizzle-orm");
+    await db.execute(sql`INSERT INTO users (id, email, name, password_hash) VALUES (7, 'u7@test.local', 'User7', 'x') ON CONFLICT (id) DO NOTHING`);
+    const albumUser = { userID: "7", permissions: [...EVERYTHING, "albums.manage"] };
+    clients.photo.listPhotos.mockResolvedValue({ photos: [{ id: 5 }] });
+    clients.photo.listAlbums.mockResolvedValue({ albums: [] });
+    const { fn } = scripted([
+      planReply([["create_album", "das Album anlegen"], ["add_photos_to_album", "die besten aus A dazu"], ["add_photos_to_album", "die besten aus B dazu"]]),
+      calls(["create_album", { name: "Beste", photos: { favorite: true } }]),
+      answer("Vorgeschlagen; danach geht es weiter."),
+    ]);
+    const res = await runTurn({
+      user: albumUser, history: [], question: "Leg ein Album an und dann füg die besten aus A und aus B dazu.",
+      tools: catalogFor(albumUser), chat: fn, now: NOW,
+    });
+    expect(res.continuation).toMatchObject({
+      text: "die besten aus A dazu, dann die besten aus B dazu",
+      steps: [{ tool: "add_photos_to_album", goal: "die besten aus A dazu" }, { tool: "add_photos_to_album", goal: "die besten aus B dazu" }],
+    });
+  });
+
+  it("a turn that goes on from a card follows the steps it left open, card by card, without planning again", async () => {
+    // A chain of cards: the turn after "Ausführen" makes the next card, and
+    // the steps after that one go with it. Before, the question "X, dann Y"
+    // had no chain word, so the turn had no plan and nothing went on.
+    const { default: db } = await import("../db/database");
+    const { sql } = await import("drizzle-orm");
+    await db.execute(sql`INSERT INTO users (id, email, name, password_hash) VALUES (7, 'u7@test.local', 'User7', 'x') ON CONFLICT (id) DO NOTHING`);
+    const albumUser = { userID: "7", permissions: [...EVERYTHING, "albums.manage"] };
+    clients.photo.listPhotos.mockResolvedValue({ photos: [{ id: 5 }, { id: 6 }] });
+    clients.photo.listAlbums.mockResolvedValue({ albums: [{ id: 70, name: "Beste" }] });
+    const steps = [
+      { tool: "add_photos_to_album", goal: "die besten aus A dazu" },
+      { tool: "add_photos_to_album", goal: "die besten aus B dazu" },
+      { tool: "add_photos_to_album", goal: "die besten aus C dazu" },
+    ];
+    const { fn, requests } = scripted([
+      calls(["list_photos", { album_ids: [51], rank_by: "quality", direction: "desc", distinct: true }]),
+      calls(["add_photos_to_album", { album_id: 70, from_previous_result: true }]),
+      answer("Die besten aus A sind vorgeschlagen; nach dem Ausführen geht es mit B weiter."),
+    ]);
+    const res = await runTurn({
+      user: albumUser, history: [],
+      question: "Die Karte ist ausgeführt: Album „Beste“ angelegt. Mach jetzt weiter: die besten aus A dazu, dann die besten aus B dazu, dann die besten aus C dazu",
+      tools: catalogFor(albumUser), chat: fn, now: NOW, continues: { steps },
+    });
+    // No plan call: the first request is round 1, with the carried plan in it.
+    expect(requests[0]!.tool_choice).not.toEqual({ type: "function", function: { name: WRITE_PLAN_NAME } });
+    expect(requests[0]!.messages.some((m) => m.role === "tool" && String(m.content).includes("1. add_photos_to_album — die besten aus A dazu"))).toBe(true);
+    expect(res.planOutcome).toBe("carried");
+    expect(res.plan?.map((s) => s.done)).toEqual([true, false, false]);
+    expect(String(requests[2]!.messages.at(-1)!.content)).toContain("A proposal card was made");
+    expect(res.continuation).toMatchObject({
+      text: "die besten aus B dazu, dann die besten aus C dazu",
+      steps: steps.slice(1),
+    });
+  });
+
+  it("a turn that goes on from a card's words with several steps plans them, though ', dann' is no chain word", async () => {
+    clients.photo.listPhotos.mockResolvedValue({ photos: [] });
+    const { fn, requests } = scripted([
+      planReply([["list_photos", "die besten aus A"], ["add_photos_to_album", "dazu"]]),
+      ...Array.from({ length: 6 }, () => answer("Nichts gefunden.")),
+    ]);
+    const question = "Die Karte ist ausgeführt: Album angelegt. Mach jetzt weiter: die besten aus A dazu, dann die besten aus B dazu";
+    await runTurn({ user: USER, history: [], question, tools: catalogFor(USER), chat: fn, now: NOW, continues: { steps: [] } });
+    expect(requests[0]!.tool_choice).toEqual({ type: "function", function: { name: WRITE_PLAN_NAME } });
+  });
+
   it("every write tool takes after_execute, without it in each schema", () => {
     const writes = HAND_TOOLS.filter((x) => x.kind === "write");
     expect(writes.length).toBeGreaterThan(5);
@@ -1417,6 +1487,28 @@ describe("a plan whose next step waits for a card", () => {
     }
     const read = HAND_TOOLS.find((x) => x.name === "list_photos")!;
     expect(checkArguments(read, { after_execute: "x" }).join(" ")).toContain("unknown argument after_execute");
+  });
+});
+
+describe("a share of each group the question asks for", () => {
+  const listPhotos = {
+    name: "list_photos",
+    parameters: { type: "object" as const, properties: { group_by: { type: "string", enum: ["album", "year"] }, per_group: { type: "integer" }, per_group_percent: { type: "integer" } } },
+  };
+  it("reads the percent a question names", () => {
+    expect(shareAsked("je Album die 5 % besten")).toBe(5);
+    expect(shareAsked("die besten 10% je Jahr")).toBe(10);
+    expect(shareAsked("12,5 Prozent davon")).toBe(13);
+    expect(shareAsked("die 10 besten je Album")).toBeNull();
+  });
+  it("refuses a count per group once a share is asked, and names the argument", () => {
+    const q = "Für jedes Album, in dem Lena vorkommt, die 5 % besten, nicht zu ähnlichen Fotos ins Album Best of";
+    expect(shareGuard(q, listPhotos, { group_by: "album", per_group: 10 })).toContain("per_group_percent = 5");
+    expect(shareGuard(q, listPhotos, { group_by: "album", per_group_percent: 5 })).toBeNull();
+    expect(shareGuard(q, listPhotos, {})).toBeNull();
+    expect(shareGuard("die 10 besten je Album", listPhotos, { group_by: "album", per_group: 10 })).toBeNull();
+    // The group guard names the share too, not a count.
+    expect(groupGuard("Für jedes Album die 5 % besten Fotos", listPhotos, {})).toContain("per_group_percent = 5");
   });
 });
 

@@ -69,6 +69,8 @@ export interface BenchCase {
   verified?: boolean;
   /** Canned results by tool name; a tool without one gets "no data in the benchmark". */
   results: Record<string, unknown>;
+  /** The question goes on from an executed card, with the plan steps it left open. */
+  continues?: { steps: Array<{ tool: string; goal: string }> };
 }
 
 const METERS = { rows: [{ id: 3, name: "Strom Haus" }, { id: 4, name: "Wasser Haus" }] };
@@ -1112,6 +1114,32 @@ export const BENCH_CASES: BenchCase[] = [
     },
   },
   {
+    id: "albums-with-person-share-per-album",
+    title: "Kette: Alben über zehn Jahre, nur mit Person, je Album ein Anteil der besten, neues Album",
+    question: "Nimm jedes Album der letzten 10 Jahre, in dem Lena auf mindestens einem Foto ist, such aus jedem davon die 5 % besten, nicht zu ähnlichen Fotos und leg damit das neue Album \"Best of Lena\" an.",
+    expect: [
+      { tool: "list_persons" },
+      { tool: "list_albums", args: { date_from: { $present: true } } },
+      { tool: "list_photos", args: { person_ids: { $contains: "42" }, group_by: "album" } },
+      { tool: "list_photos", args: { group_by: "album", per_group_percent: 5, distinct: true, rank_by: "quality", person_ids: { $absent: true } } },
+      { tool: "create_album", args: { name: { $contains: "Best of" }, from_previous_result: true } },
+    ],
+    firstTools: ["list_persons", "list_albums"],
+    results: {
+      list_persons: { rows: [{ id: 41, name: "Max", faces: 318 }, { id: 42, name: "Lena", faces: 402 }], total: 2 },
+      list_albums: { rows: [{ id: 51, name: "Sommerurlaub", from: "2025-07-01", to: "2025-07-20" }, { id: 52, name: "Gartenfest", from: "2019-06-21", to: "2019-06-21" }, { id: 53, name: "Herbstwanderung", from: "2017-10-03", to: "2017-10-03" }], total: 3 },
+      list_photos: {
+        rows: [
+          { group: 'album 51 "Sommerurlaub"', id: 1301, taken: "2025-07-12", quality: "91%" },
+          { group: 'album 53 "Herbstwanderung"', id: 1340, taken: "2017-10-03", quality: "88%" },
+        ],
+        total: 2,
+        note: 'photo count: 2, the first rows of each album (2 groups), hidden photos left out. from_previous_result takes these 2 picked photos. Albums looked at: 3; with matches: 2; without any match: album 52 "Gartenfest". albums_from_previous_result now takes the 2 albums with matches.',
+      },
+      create_album: { proposal: "Album „Best of Lena“ mit 2 Fotos anlegen", status: "proposed" },
+    },
+  },
+  {
     id: "person-in-one-album",
     title: "Eine Person in einem Album, über die Album-ID",
     question: "Ist Max im Album Gartenfest drauf?",
@@ -1478,6 +1506,39 @@ export const BENCH_CASES: BenchCase[] = [
     results: {
       list_photos: { ids: [1301, 1302, 1303], total: 27, note: "27 photos; ids truncated" },
       create_album: PROPOSAL("Album „Musterstadt 2025“ anlegen und 27 Fotos hinzufügen"),
+    },
+  },
+  {
+    id: "continue-chain-after-card",
+    title: "Nach „Ausführen“ geht der Plan Album für Album weiter",
+    history: [
+      { role: "user", content: "Leg ein Album \"Beste Momente\" an und füg dann aus \"Sommerurlaub\", \"Gartenfest\" und \"Herbstwanderung\" nacheinander je die besten, nicht ähnlichen Fotos hinzu." },
+      { role: "assistant", content: null, tool_calls: [{ id: "h-list_albums", type: "function", function: { name: "list_albums", arguments: JSON.stringify({ names: ["Sommerurlaub", "Gartenfest", "Herbstwanderung"] }) } }] },
+      { role: "tool", tool_call_id: "h-list_albums", content: '[earlier result of list_albums: 3 rows: 51 "Sommerurlaub", 52 "Gartenfest", 53 "Herbstwanderung"]' },
+      { role: "assistant", content: null, tool_calls: [{ id: "h-create_album", type: "function", function: { name: "create_album", arguments: JSON.stringify({ name: "Beste Momente" }) } }] },
+      { role: "tool", tool_call_id: "h-create_album", content: "[earlier proposal #1: Album „Beste Momente“ anlegen]" },
+      { role: "assistant", content: "Ich habe das Album „Beste Momente“ vorgeschlagen. Sobald du die Karte ausführst, füge ich aus den drei Alben nacheinander die besten Fotos hinzu." },
+    ],
+    question: "Die Karte ist ausgeführt: Album „Beste Momente“ (id 70) mit 0 Fotos angelegt. Mach jetzt weiter: die besten, nicht ähnlichen Fotos aus \"Sommerurlaub\" hinzufügen, dann die besten, nicht ähnlichen Fotos aus \"Gartenfest\" hinzufügen, dann die besten, nicht ähnlichen Fotos aus \"Herbstwanderung\" hinzufügen",
+    continues: {
+      steps: [
+        { tool: "add_photos_to_album", goal: "die besten, nicht ähnlichen Fotos aus \"Sommerurlaub\" hinzufügen" },
+        { tool: "add_photos_to_album", goal: "die besten, nicht ähnlichen Fotos aus \"Gartenfest\" hinzufügen" },
+        { tool: "add_photos_to_album", goal: "die besten, nicht ähnlichen Fotos aus \"Herbstwanderung\" hinzufügen" },
+      ],
+    },
+    firstTools: ["list_photos"],
+    expect: [
+      { tool: "list_photos", args: { album_ids: { $contains: "51" }, rank_by: "quality", distinct: true } },
+      { tool: "add_photos_to_album", args: { album_id: 70, from_previous_result: true } },
+    ],
+    results: {
+      list_photos: {
+        rows: [{ id: 1301, taken: "2025-07-12", quality: "91%" }, { id: 1302, taken: "2025-07-14", quality: "89%" }],
+        total: 2,
+        note: "photo count: 2, ordered by quality descending, similar photos left out. from_previous_result takes these 2 picked photos.",
+      },
+      add_photos_to_album: PROPOSAL("2 Fotos zum Album „Beste Momente“ hinzufügen"),
     },
   },
   {

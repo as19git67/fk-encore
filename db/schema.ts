@@ -5105,6 +5105,8 @@ export const assistantProposal = pgTable(
     result: jsonb("result").$type<Record<string, unknown>>(),
     /** What the assistant does once the card ran: the rest of the question that needs its result. */
     continuation: text("continuation"),
+    /** The plan steps behind the continuation, when the turn had a plan: the next turn follows them. */
+    continuation_steps: jsonb("continuation_steps").$type<Array<{ tool: string; goal: string }>>(),
     created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
     decided_at: timestamp("decided_at", { mode: "string", withTimezone: true }),
   },

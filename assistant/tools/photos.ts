@@ -7,7 +7,7 @@ import { feed, photo } from "~encore/clients";
 import { bool, digestOf, int, isoDate, query, str, table } from "../format";
 import type { ToolSpec } from "../types";
 import { similarPairs, thinSimilar } from "../../photo/photo-book-subjects";
-import { compositeKey, dateKey, groupProperties, groupSummary, isDateUnit, groupRows, parseGrouping, parseRanking, rankNote, rankProperties, rankRequires, type RankField } from "./ranking";
+import { compositeKey, dateKey, groupProperties, groupRowCap, keepOf, groupSummary, isDateUnit, groupRows, parseGrouping, parseRanking, rankNote, rankProperties, rankRequires, type RankField } from "./ranking";
 import { loosenAdvice, periodLabel, type LoosenAdvice, type Probe, type ProbeCount } from "./hints";
 
 const PHOTOS = ["module.photos", "photos.view"];
@@ -242,8 +242,13 @@ async function emptyPhotosHint(filter: PhotoFilter, hidden: HiddenChoice, previo
   return loosenAdvice("photos", probes);
 }
 
-/** Albums one `group_by album` call reads, one service call each (times the persons when grouped by both). */
-const ALBUM_GROUP_MAX = 60;
+/**
+ * Albums one `group_by album` call reads, one service call each (times the
+ * persons when grouped by both). Enough for every album of ten years in one
+ * call: at 60 "every album of the last ten years with Lena" failed, and the
+ * model does not split an earlier album list into parts of its own accord.
+ */
+const ALBUM_GROUP_MAX = 500;
 
 /** The persons and albums one read of a grouped list is limited to. */
 interface Slice { persons: number[]; albums: number[] }
@@ -437,7 +442,7 @@ export const listPhotos: ToolSpec = {
     // Grouped: the rows become the first of every group; the count stays the
     // count of what matched, so "more than 2000" still says it was capped.
     const keyOf = grouping ? (p: PhotoRow) => compositeKey(grouping, (by) => groupKey(p, by)) : undefined;
-    let groups = grouping ? groupRows(rows, keyOf!, grouping.perGroup * (distinct ? DISTINCT_POOL : 1)) : undefined;
+    let groups = grouping ? groupRows(rows, keyOf!, (size) => keepOf(grouping, size) * (distinct ? DISTINCT_POOL : 1)) : undefined;
     let ungrouped = rows;
     if (distinct) {
       // The best of each look-alike set stays, in rank order; then the picks are taken.
@@ -445,7 +450,7 @@ export const listPhotos: ToolSpec = {
       const unique = [...new Map(pool.map((p) => [p.id, p])).values()];
       const pairs = await similarPairs(unique.map((p) => ({ id: p.id, takenAt: p.taken_at ?? p.created_at ?? null })));
       const thin = (list: PhotoRow[]) => thinSimilar(list.map((p, i) => ({ id: p.id, takenAt: p.taken_at ?? null, score: list.length - i, row: p })), pairs).map((c) => c.row);
-      if (groups) groups = groups.map((g) => ({ key: g.key, rows: thin(g.rows).slice(0, grouping!.perGroup) }));
+      if (groups) groups = groups.map((g) => ({ ...g, rows: thin(g.rows).slice(0, keepOf(grouping!, g.size)) }));
       else ungrouped = thin(pool).slice(0, limit);
     }
     const shownRows = groups ? groups.flatMap((g) => g.rows.map((p) => ({ ...p, group: g.key }))) : ungrouped.map((p) => ({ ...p, group: undefined as string | undefined }));
@@ -465,7 +470,7 @@ export const listPhotos: ToolSpec = {
       place(p), excerpt(p.description),
       p.keywords?.length ? p.keywords.slice(0, 5).join(", ") : undefined, percent(p.ai_quality_score),
     ]);
-    const rowCap = groups ? Math.min(shownRows.length, limit * grouping!.perGroup) : limit;
+    const rowCap = groups ? groupRowCap(grouping!, limit, shownRows.length) : limit;
     // What a follow-up ("leg sie in ein Album") takes: the picks when the call
     // picked (a ranking, a limit, groups, look-alikes left out) — "die 5
     // besten" put every match in the album before —, else all that matched.
