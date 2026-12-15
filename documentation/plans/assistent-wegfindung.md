@@ -912,8 +912,8 @@ three letters) are left for another change.
   several albums, no `rank_by`, `per_group` or `per_group_percent`), and
   `forbid` in the benchmark is checked against the last call of its tool
   that ran — the pick the write takes. A wrong pick the model replaced
-  before writing leaves no trace (Anton: the person must not stand in the
-  final pick).
+  before writing leaves no trace (the rule: the person must not stand in
+  the final pick).
 - `best-per-person-and-year-distinct` was a real miss: "für A und B je
   Jahr die 5 besten, nicht zu ähnlich" became one call with
   `person_match all` (only photos with both), `group_by year` and

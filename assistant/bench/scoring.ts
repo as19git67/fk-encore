@@ -86,7 +86,7 @@ export function scoreCase(c: BenchCase, calls: BenchCall[], answered: boolean, a
   }
   // The pick the write takes is the last call of its tool that ran: a wrong
   // call the model replaced with a right one before writing left no trace
-  // (Anton, 2026-12-15: the person must not stand in the final pick).
+  // (the owner's rule of 2026-12-15: the person must not stand in the final pick).
   const lastRan = (tool: string) => [...calls].reverse().find((x) => x.tool === tool && !x.error);
   const wrong = (c.forbid ?? []).filter((f) => {
     const last = lastRan(f.tool);
