@@ -7,7 +7,7 @@ import { feed, photo } from "~encore/clients";
 import { bool, digestOf, int, isoDate, query, str, table } from "../format";
 import type { ToolSpec } from "../types";
 import { similarPairs, thinSimilar } from "../../photo/photo-book-subjects";
-import { compositeKey, dateKey, groupProperties, groupRowCap, keepOf, groupSummary, isDateUnit, groupRows, parseGrouping, parseRanking, rankNote, rankProperties, rankRequires, type RankField } from "./ranking";
+import { compositeKey, dateKey, groupConflicts, groupProperties, groupRowCap, keepOf, groupSummary, isDateUnit, groupRows, parseGrouping, parseRanking, rankNote, rankProperties, rankRequires, type RankField } from "./ranking";
 import { loosenAdvice, periodLabel, type LoosenAdvice, type Probe, type ProbeCount } from "./hints";
 
 const PHOTOS = ["module.photos", "photos.view"];
@@ -256,6 +256,8 @@ const ALBUM_GROUP_MAX = 500;
  * photos of Lena only (a real request, 2026-12-15) — the earlier call's person filter
  * chose the albums, and from_previous_result carried it into the pick.
  */
+const PER_PERSON_NOT_ALL = "a group per person reads each person on its own, and person_match all would keep only the photos with all of them, the same photos in every group. For each person on their own leave out person_match; for photos with them together leave out the person group";
+
 const ALBUMS_NOT_PHOTOS = "the albums already come from the previous result, and from_previous_result would also keep only the photos the earlier call matched (its person or other filter), not every photo of those albums. Leave out from_previous_result to pick among all photos of those albums; to pick only photos of a person, pass person_ids again";
 
 /** The persons and albums one read of a grouped list is limited to. */
@@ -329,6 +331,11 @@ export const listPhotos: ToolSpec = {
     },
     dependentRequired: { ...rankRequires(), ...PERSON_FILTER_REQUIRES },
     dependentExcludes: { albums_from_previous_result: { from_previous_result: ALBUMS_NOT_PHOTOS } },
+    valueConflicts: [
+      ...groupConflicts(),
+      { when: { group_by: "person", person_match: "all" }, reason: PER_PERSON_NOT_ALL },
+      { when: { then_by: "person", person_match: "all" }, reason: PER_PERSON_NOT_ALL },
+    ],
   },
   async run(args, ctx) {
     const hidden = hiddenOf(args.hidden);

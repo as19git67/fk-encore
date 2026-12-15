@@ -822,11 +822,66 @@ export function groupGuard(question: string, tool: Pick<ToolSpec, "name" | "para
   // asked of it.
   const missing = asked.slice(0, 2).filter((u) => !given.includes(u));
   if (!missing.length) return null;
+  // "Nur die Alben mit Lena, aus jedem die besten": the call that finds the
+  // albums with the person (person_ids over several albums, no pick) is a
+  // step before the pick per album, not the pick. The tool names the albums
+  // with a match whether grouped or not; sent back here, it came again as a
+  // pick among her photos only (GPU run of 2026-12-15).
+  if (missing.every((u) => u === "album") && choosesAlbums(tool, args)) return null;
   const [first, second] = asked;
   const share = "per_group_percent" in ((tool.parameters as { properties?: Record<string, unknown> }).properties ?? {}) ? shareAsked(question) : null;
   const keep = share !== null ? `per_group_percent = ${share}` : `per_group = how many per ${first} the question asks for`;
   const call = `group_by = "${first}"${second ? `, then_by = "${second}"` : ""}, ${keep}`;
   return `error: the question asks for each ${missing.join(" and each ")}, and this call does not group by it. Call ${tool.name} again with the same filters plus ${call}: that one call goes through every ${first} and picks in each.`;
+}
+
+/** A call that only finds the albums a person is in: person_ids over several albums, nothing ranked or kept per group. */
+function choosesAlbums(tool: Pick<ToolSpec, "parameters">, args: Record<string, unknown>): boolean {
+  if (!takesAlbumScope(tool) || !idsOf(args.person_ids).length) return false;
+  if (["rank_by", "per_group", "per_group_percent"].some((k) => args[k] !== undefined && args[k] !== null)) return false;
+  return args.albums_from_previous_result === true || idsOf(args.album_ids).length >= 2;
+}
+
+/** "Nicht zu ähnlich", "unterschiedliche Fotos", "keine ähnlichen", "not too similar". */
+const DISTINCT_RE = /(?<!\p{L})(?:nicht\s+(?:zu\s+|so\s+|allzu\s+)?ähnlich|unähnlich|(?:keine|ohne)\s+(?:zu\s+)?ähnlich|unterschiedlich\p{L}*\s+(?:fotos|bilder|aufnahmen)|verschieden\p{L}*\s+(?:fotos|bilder|aufnahmen)|not\s+(?:too\s+)?similar|no\s+look-?alikes)/iu;
+
+/** The question asks for picks that do not look alike. */
+export function distinctAsked(question: string): boolean {
+  return DISTINCT_RE.test(question);
+}
+
+/**
+ * The guard behind "die 5 besten, nicht zu ähnlich": the GPU run of
+ * 2026-12-15 ranked without distinct, and the answer named look-alikes as
+ * the best. A ranked call of a tool that can leave look-alikes out, made
+ * without it, is refused once. Null when the call may run.
+ */
+export function distinctGuard(question: string, tool: Pick<ToolSpec, "name" | "parameters">, args: Record<string, unknown>): string | null {
+  const properties = (tool.parameters as { properties?: Record<string, unknown> }).properties ?? {};
+  if (!("distinct" in properties) || args.distinct === true) return null;
+  if (typeof args.rank_by !== "string" || !distinctAsked(question)) return null;
+  return `error: the question asks for photos that do not look alike, and this call keeps look-alikes. Call ${tool.name} again with the same arguments plus distinct = true.`;
+}
+
+/** "Lena und Max zusammen", "beide drauf", "together": the question wants them on one photo. */
+const TOGETHER_RE = /(?<!\p{L})(?:zusammen|gemeinsam|beide|beiden|miteinander|together|both)(?!\p{L})/iu;
+
+/**
+ * The guard behind "für Lena und Max je Jahr die 5 besten": the GPU run of
+ * 2026-12-15 kept only the photos with both on them (person_match all) and
+ * picked per year, where the question meant each person on their own. A
+ * pick per group with several persons and person_match all, from a
+ * question that does not say "zusammen", is refused once; a repeated call
+ * runs (the user may mean them together).
+ */
+export function personsTogetherGuard(question: string, tool: Pick<ToolSpec, "name" | "parameters">, args: Record<string, unknown>): string | null {
+  const properties = (tool.parameters as { properties?: Record<string, { enum?: unknown[] }> }).properties ?? {};
+  if (!properties.group_by?.enum?.includes("person")) return null;
+  if (args.person_match !== "all" || idsOf(args.person_ids).length < 2 || typeof args.group_by !== "string") return null;
+  if (TOGETHER_RE.test(question)) return null;
+  const other = args.group_by === "person" ? (typeof args.then_by === "string" ? args.then_by : null) : args.group_by;
+  const call = `group_by = "person"${other ? `, then_by = "${other}"` : ""}, without person_match`;
+  return `error: person_match all keeps only the photos with all of persons ${idsOf(args.person_ids).join(", ")} on the same one, and the question does not say they should be together. For a pick for each person on their own, call ${tool.name} again with ${call}. Only if the user meant photos with them together, call again unchanged.`;
 }
 
 /** A share the question names: "5 %", "5%", "5 Prozent", "5 percent". */
@@ -1016,6 +1071,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const loosenMemory = new Map<string, LoosenMemory>();
   const groupNudged = new Set<string>();
   const shareNudged = new Set<string>();
+  const distinctNudged = new Set<string>();
+  const togetherNudged = new Set<string>();
   const albumNudged = new Set<string>();
   const albumChoosers = new Set<string>();
   const groupedUnits = new Set<string>();
@@ -1487,6 +1544,17 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         result(counted);
         emit({ type: "tool_result", tool: name, rowCount: 0, error: counted });
         input.log?.({ tool: name, arguments: args, rows: 0, ms: 0, error: counted });
+        continue;
+      }
+      // "Nicht zu ähnlich" without distinct, and several persons kept together where the question picks for each: each refused once per tool and turn.
+      const alike = distinctNudged.has(name) ? null : distinctGuard(input.question, tool, args);
+      const together = alike || togetherNudged.has(name) ? null : personsTogetherGuard(input.question, tool, args);
+      if (alike || together) {
+        (alike ? distinctNudged : togetherNudged).add(name);
+        const message = (alike ?? together)!;
+        result(message);
+        emit({ type: "tool_result", tool: name, rowCount: 0, error: message });
+        input.log?.({ tool: name, arguments: args, rows: 0, ms: 0, error: message });
         continue;
       }
       // Part of the album list, or the person that chose the albums kept in the pick: each refused once per turn.

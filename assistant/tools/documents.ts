@@ -8,7 +8,7 @@ import { bool, digestOf, int, isoDate, query, str, table } from "../format";
 import type { ToolSpec } from "../types";
 import { taxWorksheet } from "./tax";
 import { findInDocuments } from "./text-boxes";
-import { compositeKey, dateKey, groupProperties, groupRowCap, keepOf, groupSummary, isDateUnit, groupRows, parseGrouping, parseRanking, rankNote, rankProperties, rankRequires, type RankField } from "./ranking";
+import { compositeKey, dateKey, groupConflicts, groupProperties, groupRowCap, keepOf, groupSummary, isDateUnit, groupRows, parseGrouping, parseRanking, rankNote, rankProperties, rankRequires, type RankField } from "./ranking";
 import { loosenAdvice, periodLabel, type LoosenAdvice, type Probe, type ProbeCount } from "./hints";
 import { knownTagNames, resolveTagNames } from "./tags";
 
@@ -193,6 +193,7 @@ export const searchDocuments: ToolSpec = {
       ...groupProperties(GROUPS),
     },
     dependentRequired: rankRequires(),
+    valueConflicts: groupConflicts(),
   },
   async run(args) {
     const q = str(args.q);

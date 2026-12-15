@@ -12,6 +12,11 @@ export interface AssistantUser {
 }
 
 /** A JSON schema object for a tool's arguments, as the model receives it. */
+export interface ValueConflict {
+  when: Record<string, string | { sameAs: string }>;
+  reason: string;
+}
+
 export interface JsonSchema {
   type: "object";
   properties: Record<string, Record<string, unknown>>;
@@ -28,6 +33,13 @@ export interface JsonSchema {
    * `from_previous_result`). Checked and withheld like `dependentRequired`.
    */
   dependentExcludes?: Record<string, Record<string, string>>;
+  /**
+   * Values that cannot go together, each with the reason the refusal names:
+   * `{ when: { group_by: "person", person_match: "all" } }`, or
+   * `{ when: { then_by: { sameAs: "group_by" } } }` for one argument
+   * repeating another. Checked and withheld like `dependentRequired`.
+   */
+  valueConflicts?: ValueConflict[];
   additionalProperties?: boolean;
 }
 

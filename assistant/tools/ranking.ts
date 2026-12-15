@@ -13,6 +13,7 @@
  */
 
 import { int, str } from "../format";
+import type { ValueConflict } from "../types";
 
 export interface RankField {
   /** What the model reads next to the name. */
@@ -130,6 +131,18 @@ export function parseRanking<F extends string>(args: Record<string, unknown>, fi
     throw new Error(`rank_by ${s} needs ${orderKey}: "desc" for the largest, most or newest first, "asc" for the smallest, fewest or oldest first`);
   }
   return { field, direction: order === "asc" ? "asc" : "desc" };
+}
+
+/**
+ * then_by repeating group_by, refused before the run: the tool would drop
+ * the second level without a word (GPU run of 2026-12-15, "je Person und
+ * Jahr" sent as group_by year, then_by year).
+ */
+export function groupConflicts(): ValueConflict[] {
+  return [{
+    when: { then_by: { sameAs: "group_by" } },
+    reason: "then_by is a second, different group inside each group_by ('je Person und Jahr' = group_by person, then_by year); leave then_by out for one level, or name the other unit",
+  }];
 }
 
 export function parseGrouping<G extends string>(args: Record<string, unknown>, groups: Record<G, string>): Grouping<G> | undefined {
