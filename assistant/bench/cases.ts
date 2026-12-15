@@ -64,9 +64,11 @@ export interface BenchCase {
   /** Fails on any tool call at all. */
   forbidTools?: boolean;
   /**
-   * Fails when a call that ran matches one of these (a refused call does
-   * not count: the loop sent it back). For a wrong road that still ends in
-   * the expected calls: the pick among only the person's photos.
+   * Fails when the last call of that tool that ran matches one of these (a
+   * refused call does not count: the loop sent it back; an earlier call the
+   * model replaced does not either: the write takes the last pick). For a
+   * wrong road that still ends in the expected calls: the pick among only
+   * the person's photos.
    */
   forbid?: ExpectedCall[];
   /** Runs as a user holding only these permissions; the catalog shrinks with them. */

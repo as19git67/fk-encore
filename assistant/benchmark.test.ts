@@ -113,9 +113,40 @@ describe("scoring", () => {
       { tool: "list_photos", args: { albums_from_previous_result: true, distinct: true, group_by: "album", per_group_percent: 5, rank_by: "quality", direction: "desc" } },
       { tool: "create_album", args: { from_previous_result: true, name: "Best of Lena" } },
     ];
-    // That run passed on 2026-12-14; its pick with from_previous_result kept only her photos.
-    expect(scoreCase(share, shareRun, true).passed).toBe(false);
+    // A pick among her photos that a right pick replaced before the write left no trace.
+    expect(scoreCase(share, shareRun, true).passed).toBe(true);
     expect(scoreCase(share, shareRun.filter((_, i) => i !== 3), true).passed).toBe(true);
+    // The pick the write takes keeps her filter: fails.
+    const herLast = [...shareRun.slice(0, 5), { tool: "list_photos", args: { albums_from_previous_result: true, person_ids: [42], distinct: true, group_by: "album", per_group_percent: 5, rank_by: "quality", direction: "desc" } }, shareRun[5]!];
+    expect(scoreCase(share, herLast, true).passed).toBe(false);
+  });
+
+  it("scores the share case as the GPU run of 2026-12-15 went: her filter dropped from the final pick", () => {
+    const share = caseById("albums-with-person-share-per-album");
+    const pick = { albums_from_previous_result: true, direction: "desc", distinct: true, group_by: "album", per_group_percent: 5, rank_by: "quality" };
+    const run = [
+      { tool: "list_albums", args: { date_from: "2016-01-01", date_to: "2026-12-31" } },
+      { tool: "list_persons", args: {} },
+      { tool: "list_photos", args: { albums_from_previous_result: true, person_ids: [42], person_match: "any" }, error: "error: the question asks for each album …" },
+      { tool: "list_photos", args: { albums_from_previous_result: true, group_by: "album", per_group_percent: 5, person_ids: [42], person_match: "any" } },
+      { tool: "list_photos", args: { ...pick, person_ids: [42], person_match: "any" }, error: "error: an earlier call of this turn used person_ids 42 …" },
+      { tool: "list_photos", args: pick },
+      { tool: "create_album", args: { from_previous_result: true, name: "Best of Lena" } },
+    ];
+    expect(scoreCase(share, run, true)).toMatchObject({ passed: true, missing: [] });
+  });
+
+  it("fails 'je Person und Jahr, nicht zu ähnlich' as the GPU run of 2026-12-15 went, and passes it per person", () => {
+    const perPerson = caseById("best-per-person-and-year-distinct");
+    const run = [
+      { tool: "list_persons", args: {} },
+      { tool: "list_albums", args: { q: "Lieblingsbilder" } },
+      { tool: "list_photos", args: { direction: "desc", group_by: "year", per_group: 5, person_ids: [41, 42], person_match: "all", rank_by: "quality", then_by: "year" } },
+      { tool: "add_photos_to_album", args: { album_id: 8, from_previous_result: true } },
+    ];
+    expect(scoreCase(perPerson, run, true)).toMatchObject({ passed: false, missing: ["list_photos"] });
+    run[2] = { tool: "list_photos", args: { direction: "desc", group_by: "person", then_by: "year", per_group: 5, person_ids: [41, 42], rank_by: "quality", distinct: true } };
+    expect(scoreCase(perPerson, run, true).passed).toBe(true);
   });
 
   it("fails 'go through these albums' when one album of three was looked at", () => {

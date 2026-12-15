@@ -506,6 +506,7 @@ these parameters as given.
 | 2026-10-29 (evening) | same, on the CPU twin (GPU lent, `gpu_layers` 0) | 1–5 unchanged, canned results | 75 | 95 % (71); two cases lost to the request limit, two to borderline decisions | 95 % | 3 | 4,402 | 25 |
 | 2026-10-30 | same (CUDA) | stage 6 part 2: synthetic data, real tools | 10 | 100 % (10) | 90 % | 3 | 4,463 | 2 |
 | 2026-10-30 (night) | Qwen3.6-35B-A3B UD-Q5_K_M (CUDA, server backend, 18.5k ctx) | 1–5 unchanged, canned results | 75 | 92 % (69); two cases did not fit the context window | 97 % | 3 | 4,608 | 29 |
+| 2026-12-15 | Gemma-4-26B-A4B QAT UD-Q4_K_XL (CUDA) | 1–5 with the album chain guards (#2030), canned results | 108 | 94 % (101) | 96 % | 3 | 5,780 | 38 |
 
 The run of 2026-10-26 is the first with the path metrics; there is no
 measured run from before the router. Router stages of that run: 62 cases by
@@ -892,6 +893,45 @@ checker 3.0 s against 1.1 s. The first tool is level (97 % against 96 %):
 the areas and rules carry over to another model; what does not carry over
 is the date arithmetic, the follow-up idiom and the room for a long
 history. Gemma 4 stays the model for the assistant.
+
+### What the run of 2026-12-15 showed: two photo picks
+
+108 canned cases, 101 passed. Two of the seven failures were photo picks,
+fixed here; the other five (`top-tag-expenses-chart`, `tag-documents` and
+three letters) are left for another change.
+
+- `albums-with-person-share-per-album` took the right road and was failed
+  by a step the loop itself had forced. The call that finds the albums with
+  the person (`person_ids` over the album list, no ranking) was refused by
+  the group guard, because the question says "aus jedem davon"; its message
+  asked for `group_by album` and `per_group_percent`, and the model obeyed
+  with a pick among her photos only. That call ran, the person-pick guard
+  then sent the next one back, and the final pick was among all photos of
+  the albums, as the user wants. Two fixes: the group guard lets a call
+  through that only finds albums (`choosesAlbums`: `person_ids` over
+  several albums, no `rank_by`, `per_group` or `per_group_percent`), and
+  `forbid` in the benchmark is checked against the last call of its tool
+  that ran — the pick the write takes. A wrong pick the model replaced
+  before writing leaves no trace (Anton: the person must not stand in the
+  final pick).
+- `best-per-person-and-year-distinct` was a real miss: "für A und B je
+  Jahr die 5 besten, nicht zu ähnlich" became one call with
+  `person_match all` (only photos with both), `group_by year` and
+  `then_by year`, and without `distinct`; the answer called three photos
+  "the 5 best". The expectation was right. Fixed where each mistake can be
+  caught before the run: a new schema keyword `valueConflicts` (checked by
+  `checkArguments`, withheld from the model like `dependentRequired`)
+  refuses `then_by` equal to `group_by` in every grouping tool
+  (`groupConflicts` in `tools/ranking.ts`) and a group per person with
+  `person_match all` in `list_photos` (the tool threw that one only at run
+  time, which the canned benchmark never sees). What depends on the words
+  of the question goes to the loop, refused once each: `distinctGuard`
+  (a ranked call without `distinct` when the question says "nicht zu
+  ähnlich", "unterschiedliche Fotos", "keine ähnlichen") and
+  `personsTogetherGuard` (a pick per group with several persons and
+  `person_match all` when the question does not say "zusammen", "beide",
+  "gemeinsam"; the message names `group_by person` with the other unit as
+  `then_by`).
 
 ## Risks and what is left out on purpose
 

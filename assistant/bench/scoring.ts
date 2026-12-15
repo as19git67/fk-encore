@@ -84,7 +84,14 @@ export function scoreCase(c: BenchCase, calls: BenchCall[], answered: boolean, a
   if (c.answerMatches && !(answer && new RegExp(c.answerMatches, "i").test(answer))) {
     return { tool_hit: true, args_hit: true, answered, passed: false, missing: [`answer matching /${c.answerMatches}/`], first_tool_hit };
   }
-  const wrong = (c.forbid ?? []).filter((f) => calls.some((x) => !x.error && callMatches(f, x)));
+  // The pick the write takes is the last call of its tool that ran: a wrong
+  // call the model replaced with a right one before writing left no trace
+  // (Anton, 2026-12-15: the person must not stand in the final pick).
+  const lastRan = (tool: string) => [...calls].reverse().find((x) => x.tool === tool && !x.error);
+  const wrong = (c.forbid ?? []).filter((f) => {
+    const last = lastRan(f.tool);
+    return !!last && callMatches(f, last);
+  });
   if (wrong.length) {
     return { tool_hit: true, args_hit: false, answered, passed: false, missing: wrong.map((f) => `no ${f.tool} like ${JSON.stringify(f.args ?? {})}`), first_tool_hit };
   }

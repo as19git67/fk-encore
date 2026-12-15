@@ -182,6 +182,19 @@ export function checkArguments(tool: Pick<ToolSpec, "parameters"> & Partial<Pick
       problems.push(`${other} cannot go with ${name}: ${reason}`);
     }
   }
+  // Values that cannot go together (then_by repeating group_by, a group per
+  // person with person_match all): the GPU run of 2026-12-15 sent both, and
+  // the tool dropped one without a word.
+  for (const { when, reason } of schema.valueConflicts ?? []) {
+    const hit = Object.entries(when).every(([name, want]) => {
+      if (!isSet(args[name])) return false;
+      return typeof want === "string" ? args[name] === want : args[name] === args[want.sameAs];
+    });
+    if (!hit) continue;
+    const names = Object.entries(when).flatMap(([name, want]) => (typeof want === "string" ? [name] : [name, want.sameAs]));
+    const shown = names.map((name) => `${name} ${show(args[name])}`).join(" with ");
+    problems.push(`${shown}: ${reason}`);
+  }
   return problems;
 }
 

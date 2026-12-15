@@ -5,7 +5,7 @@ vi.mock("../trip-planner/plan-store", () => ({ listPlans: vi.fn() }));
 
 import { calledEndpoints, clients, resetClients } from "./clients.test-helper";
 import { listPlans } from "../trip-planner/plan-store";
-import { __resetCalibrationForTests, albumChooserKey, albumSubsetGuard, personPickGuard, budgetForWindow, calibrateEstimate, buildSystemPrompt, cleanAnswer, NO_ROWS_MARKER, wantsNoRows, DATA_QUESTION_NUDGE, EMPTY_REPLY_NUDGE, EMPTY_RESULT_HINT, FAKE_CALL_NUDGE, FINAL_ANSWER_NUDGE, fitContext, givesUp, GROUNDING_NUDGE, groupGuard, groupsAsked, shareAsked, shareGuard, isBareYes, isDataQuestion, looksLikeFakeToolCall, looksLikeUserData, loosenGuard, openQuestion, NO_ANSWER, OUT_OF_ROUNDS, parsePlan, planNudge, planStatus, planText, runTurn, timeGrounding, unbound, withHint, WRITE_PLAN_NAME, writePlanDefinition } from "./agent";
+import { __resetCalibrationForTests, albumChooserKey, albumSubsetGuard, personPickGuard, budgetForWindow, calibrateEstimate, buildSystemPrompt, cleanAnswer, NO_ROWS_MARKER, wantsNoRows, DATA_QUESTION_NUDGE, EMPTY_REPLY_NUDGE, EMPTY_RESULT_HINT, FAKE_CALL_NUDGE, FINAL_ANSWER_NUDGE, fitContext, givesUp, GROUNDING_NUDGE, groupGuard, groupsAsked, shareAsked, shareGuard, distinctAsked, distinctGuard, personsTogetherGuard, isBareYes, isDataQuestion, looksLikeFakeToolCall, looksLikeUserData, loosenGuard, openQuestion, NO_ANSWER, OUT_OF_ROUNDS, parsePlan, planNudge, planStatus, planText, runTurn, timeGrounding, unbound, withHint, WRITE_PLAN_NAME, writePlanDefinition } from "./agent";
 import { catalogFor, HAND_TOOLS } from "./catalog";
 import { checkArguments } from "./arguments";
 import { MalformedReplyError, type ChatRequest, type ChatReply } from "./llm-client";
@@ -1558,6 +1558,61 @@ describe("albums chosen by a person, then the best of each album", () => {
     expect(run).toHaveBeenCalledTimes(2);
     expect(run.mock.calls[1]![0]).not.toHaveProperty("person_ids");
     expect(String(requests[2]!.messages.at(-1)!.content)).toContain("without person_ids");
+  });
+});
+
+describe("what the GPU run of 2026-12-15 showed: the call that finds the albums, look-alikes, several persons", () => {
+  const listPhotos = {
+    name: "list_photos",
+    parameters: {
+      type: "object" as const,
+      properties: {
+        album_ids: { type: "array" }, albums_from_previous_result: { type: "boolean" }, person_ids: { type: "array" }, person_match: { type: "string", enum: ["any", "all"] },
+        rank_by: { type: "string" }, group_by: { type: "string", enum: ["album", "person", "year"] }, then_by: { type: "string", enum: ["album", "person", "year"] },
+        per_group: { type: "integer" }, per_group_percent: { type: "integer" }, distinct: { type: "boolean" }, from_previous_result: { type: "boolean" },
+      },
+    },
+  };
+  const chain = "Nimm jedes Album der letzten 10 Jahre, in dem Lena auf mindestens einem Foto ist, such aus jedem davon die 5 % besten, nicht zu ähnlichen Fotos und leg damit ein neues Album an.";
+
+  it("lets the call that finds the albums with the person run, and still sends a pick without group_by album back", () => {
+    expect(groupGuard(chain, listPhotos, { person_ids: [42], albums_from_previous_result: true, person_match: "any" })).toBeNull();
+    expect(groupGuard(chain, listPhotos, { person_ids: [42], album_ids: [51, 52, 53] })).toBeNull();
+    // A pick (ranked) over the albums, or one album, is no such step.
+    expect(groupGuard(chain, listPhotos, { person_ids: [42], albums_from_previous_result: true, rank_by: "quality" })).toContain('group_by = "album"');
+    expect(groupGuard(chain, listPhotos, { albums_from_previous_result: true, rank_by: "quality" })).toContain('group_by = "album"');
+    expect(groupGuard(chain, listPhotos, { person_ids: [42], album_ids: [51] })).toContain('group_by = "album"');
+  });
+
+  it("refuses a ranked call without distinct once the question asks for photos that do not look alike", () => {
+    expect(distinctAsked("die 5 besten Bilder, nicht zu ähnlich")).toBe(true);
+    expect(distinctAsked("die 5 besten unterschiedlichen Fotos")).toBe(true);
+    expect(distinctAsked("keine ähnlichen Bilder")).toBe(true);
+    expect(distinctAsked("die 5 besten Bilder")).toBe(false);
+    expect(distinctAsked("Fotos ähnlich wie dieses")).toBe(false);
+    const q = "Für Lena und Max je Jahr die 5 besten Bilder, nicht zu ähnlich, ins Album Lieblingsbilder.";
+    expect(distinctGuard(q, listPhotos, { rank_by: "quality", group_by: "year" })).toContain("distinct = true");
+    expect(distinctGuard(q, listPhotos, { rank_by: "quality", group_by: "year", distinct: true })).toBeNull();
+    // Finding the albums ranks nothing.
+    expect(distinctGuard(chain, listPhotos, { person_ids: [42], albums_from_previous_result: true })).toBeNull();
+    expect(distinctGuard("die 5 besten Bilder", listPhotos, { rank_by: "quality" })).toBeNull();
+  });
+
+  it("refuses a pick per group with several persons kept together, unless the question says so", () => {
+    const q = "Für Lena und Max je Jahr die 5 besten Bilder ins Album Lieblingsbilder.";
+    const err = personsTogetherGuard(q, listPhotos, { person_ids: [41, 42], person_match: "all", group_by: "year", per_group: 5 });
+    expect(err).toContain('group_by = "person", then_by = "year"');
+    expect(personsTogetherGuard(q, listPhotos, { person_ids: [41, 42], group_by: "person", then_by: "year", per_group: 5 })).toBeNull();
+    expect(personsTogetherGuard("Je Jahr die besten Fotos von Lena und Max zusammen", listPhotos, { person_ids: [41, 42], person_match: "all", group_by: "year" })).toBeNull();
+    expect(personsTogetherGuard(q, listPhotos, { person_ids: [41, 42], person_match: "all" })).toBeNull();
+  });
+
+  it("refuses then_by repeating group_by, and a group per person with person_match all, before the run", async () => {
+    const { listPhotos: listPhotosTool } = await import("./tools/photos");
+    expect(checkArguments(listPhotosTool, { group_by: "year", then_by: "year" }).join(" ")).toContain("then_by \"year\" with group_by");
+    expect(checkArguments(listPhotosTool, { person_ids: [41, 42], person_match: "all", group_by: "person", then_by: "year" }).join(" ")).toContain('person_match "all"');
+    expect(checkArguments(listPhotosTool, { person_ids: [41, 42], person_match: "all", group_by: "year", then_by: "person" }).join(" ")).toContain('person_match "all"');
+    expect(checkArguments(listPhotosTool, { person_ids: [41, 42], group_by: "person", then_by: "year" })).toEqual([]);
   });
 });
 
