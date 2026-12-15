@@ -460,6 +460,24 @@ describe("list_photos", () => {
     expect(out.text).toContain("albums_from_previous_result now takes the 1 albums with matches");
   });
 
+  it("names the albums with a match for a call over several albums without group_by ('Lena in den Alben von 2025')", async () => {
+    clients.photo.listAlbums.mockResolvedValue({ albums: [{ id: 51, name: "Sommerurlaub" }, { id: 52, name: "Gartenfest" }, { id: 53, name: "Herbstwanderung" }] });
+    clients.photo.listPhotos.mockImplementation(async (req: { albumIds?: string }) => ({
+      photos: req.albumIds === "52" ? [] : [{ id: 1, taken_at: "2025-07-12T10:00:00Z" }],
+    }));
+    const out = await tool("list_photos").run({ person_ids: [42], album_ids: [51, 52, 53] }, ctx());
+    expect(clients.photo.listPhotos).toHaveBeenCalledWith(expect.objectContaining({ personIds: "42", albumIds: "52", limit: 1 }));
+    expect(out.alsoRef).toEqual({ type: "album", ids: [51, 53] });
+    expect(out.text).toContain('without any match: album 52 "Gartenfest". albums_from_previous_result now takes the 2 albums with matches');
+  });
+
+  it("refuses from_previous_result with albums_from_previous_result: the pick is among every photo of those albums", () => {
+    const problems = checkArguments(tool("list_photos"), { albums_from_previous_result: true, from_previous_result: true, group_by: "album", per_group_percent: 5 });
+    expect(problems.join(" ")).toContain("from_previous_result cannot go with albums_from_previous_result");
+    expect(checkArguments(tool("list_photos"), { albums_from_previous_result: true, group_by: "album", per_group_percent: 5 })).toEqual([]);
+    expect(checkArguments(tool("list_photos"), { albums_from_previous_result: true, from_previous_result: false })).toEqual([]);
+  });
+
   it("keeps a share of each album ('die 5 % besten je Album'), at least one, and reads every album of ten years in one call", async () => {
     clients.photo.listAlbums.mockResolvedValue({ albums: [{ id: 51, name: "Sommerurlaub" }, { id: 52, name: "Gartenfest" }] });
     clients.photo.listPhotos.mockImplementation(async (req: { albumIds?: string }) => ({

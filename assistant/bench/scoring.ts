@@ -10,6 +10,8 @@ import type { BenchCase, Expected, ExpectedCall } from "./cases";
 export interface BenchCall {
   tool: string;
   args: Record<string, unknown>;
+  /** Set when the call did not run: the loop refused it, or the tool failed. */
+  error?: string;
 }
 
 export interface CaseScore {
@@ -81,6 +83,10 @@ export function scoreCase(c: BenchCase, calls: BenchCall[], answered: boolean, a
   }
   if (c.answerMatches && !(answer && new RegExp(c.answerMatches, "i").test(answer))) {
     return { tool_hit: true, args_hit: true, answered, passed: false, missing: [`answer matching /${c.answerMatches}/`], first_tool_hit };
+  }
+  const wrong = (c.forbid ?? []).filter((f) => calls.some((x) => !x.error && callMatches(f, x)));
+  if (wrong.length) {
+    return { tool_hit: true, args_hit: false, answered, passed: false, missing: wrong.map((f) => `no ${f.tool} like ${JSON.stringify(f.args ?? {})}`), first_tool_hit };
   }
   const called = new Set(calls.map((x) => x.tool));
   const tool_hit = c.expect.every((e) => called.has(e.tool));

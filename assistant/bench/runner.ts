@@ -156,7 +156,7 @@ function cannedTools(c: BenchCase, tools: ToolSpec[]): ToolSpec[] {
       }
       const record = result && typeof result === "object" && !Array.isArray(result) ? result as Record<string, unknown> : null;
       if (typeof record?.$error === "string") throw new Error(record.$error);
-      const { hint: hinted, loosen, ...rest } = record ?? {};
+      const { hint: hinted, loosen, $ref, $alsoRef, ...rest } = record ?? {};
       const rows = Array.isArray(rest.rows) ? rest.rows.length : undefined;
       // A hint may depend on the call (what a letter left out): a function of the arguments.
       const hint = typeof hinted === "function" ? (hinted as (a: Record<string, unknown>) => string | undefined)(args) : hinted;
@@ -166,6 +166,9 @@ function cannedTools(c: BenchCase, tools: ToolSpec[]): ToolSpec[] {
         rowCount: rows ?? 1,
         hint: typeof hint === "string" ? hint : undefined,
         loosen: loosen && typeof loosen === "object" ? loosen as ToolOutcome["loosen"] : undefined,
+        // The sets a real tool hands on (an album list, the albums with matches), for the loop's guards.
+        ref: $ref && typeof $ref === "object" ? $ref as ToolOutcome["ref"] : undefined,
+        alsoRef: $alsoRef && typeof $alsoRef === "object" ? $alsoRef as ToolOutcome["alsoRef"] : undefined,
       };
     },
   }));
@@ -229,7 +232,7 @@ export async function runBenchCase(c: BenchCase, deps: RunnerDeps): Promise<Case
       withSlot: deps.withSlot,
       emit: (event) => { if (event.type === "retract") nudges++; },
       log: (entry) => {
-        calls.push({ tool: entry.tool, args: entry.arguments });
+        calls.push({ tool: entry.tool, args: entry.arguments, ...(entry.error ? { error: entry.error } : {}) });
         trace.push({ tool: entry.tool, args: entry.arguments, rows: entry.rows, error: entry.error });
       },
       routeModel: true,
