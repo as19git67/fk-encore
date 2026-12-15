@@ -87,6 +87,45 @@ describe("scoring", () => {
     expect(scoreCase(caseById("accounts"), [{ tool: "list_accounts", args: {} }], false).passed).toBe(false);
   });
 
+  it("scores the chain 'albums with Lena, then the best of each' as the GPU run of 2026-12-14 went, and fails a pick among her photos only", () => {
+    const best = caseById("albums-with-person-best-per-album");
+    const run = [
+      { tool: "list_persons", args: {} },
+      { tool: "list_albums", args: { year: 2025 } },
+      // The person over all three albums, ungrouped: the tool names the albums with her anyway.
+      { tool: "list_photos", args: { album_ids: [51, 52, 53], person_ids: [42], person_match: "any" } },
+      { tool: "list_photos", args: { albums_from_previous_result: true, distinct: true, group_by: "album", per_group: 10, rank_by: "quality", direction: "desc" } },
+      { tool: "create_album", args: { from_previous_result: true, name: "Best of 2025" } },
+    ];
+    expect(scoreCase(best, run, true)).toMatchObject({ passed: true, missing: [] });
+    // The pick with her filter again, run: only her photos in each album.
+    const herOnly = { tool: "list_photos", args: { album_ids: [51, 52, 53], person_ids: [42], group_by: "album", per_group: 10, rank_by: "quality", direction: "desc" } };
+    expect(scoreCase(best, [...run, herOnly], true).passed).toBe(false);
+    // Refused by the loop, it does not count.
+    expect(scoreCase(best, [...run, { ...herOnly, error: "error: an earlier call …" }], true).passed).toBe(true);
+
+    const share = caseById("albums-with-person-share-per-album");
+    const shareRun = [
+      { tool: "list_albums", args: { date_from: "2016-01-01", date_to: "2026-12-31" } },
+      { tool: "list_persons", args: {} },
+      { tool: "list_photos", args: { album_ids: [51, 52, 53], person_ids: [42] } },
+      { tool: "list_photos", args: { albums_from_previous_result: true, from_previous_result: true, distinct: true, group_by: "album", per_group_percent: 5, rank_by: "quality", direction: "desc" } },
+      { tool: "list_photos", args: { albums_from_previous_result: true, distinct: true, group_by: "album", per_group_percent: 5, rank_by: "quality", direction: "desc" } },
+      { tool: "create_album", args: { from_previous_result: true, name: "Best of Lena" } },
+    ];
+    // That run passed on 2026-12-14; its pick with from_previous_result kept only her photos.
+    expect(scoreCase(share, shareRun, true).passed).toBe(false);
+    expect(scoreCase(share, shareRun.filter((_, i) => i !== 3), true).passed).toBe(true);
+  });
+
+  it("fails 'go through these albums' when one album of three was looked at", () => {
+    const albums = caseById("person-in-albums-of-previous-list");
+    const one = [{ tool: "list_persons", args: {} }, { tool: "list_photos", args: { album_ids: [51], person_ids: [42] } }];
+    expect(scoreCase(albums, one, true, "Lena ist in Sommerurlaub und Herbstwanderung, nicht in Gartenfest.").passed).toBe(false);
+    const all = [{ tool: "list_persons", args: {} }, { tool: "list_photos", args: { albums_from_previous_result: true, person_ids: [42] } }];
+    expect(scoreCase(albums, all, true, "Lena ist in Sommerurlaub und Herbstwanderung, nicht in Gartenfest.").passed).toBe(true);
+  });
+
   it("fails a case that must pass the checker when the answer went out unverified", () => {
     const followUp = caseById("follow-up-count-from-earlier-list");
     const answer = "Im Album sind 123 Fotos.";

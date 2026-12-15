@@ -855,6 +855,65 @@ export function shareGuard(question: string, tool: Pick<ToolSpec, "name" | "para
   return `error: the question asks for ${share} % of each group, and this call keeps a fixed count per group. Call ${tool.name} again with the same arguments, per_group_percent = ${share} instead of per_group: each ${args.group_by} then keeps ${share} % of its own rows.`;
 }
 
+function idsOf(v: unknown): number[] {
+  return Array.isArray(v) ? [...new Set(v.map(Number).filter((n) => Number.isInteger(n) && n > 0))].sort((a, b) => a - b) : [];
+}
+
+function takesAlbumScope(tool: Pick<ToolSpec, "parameters">): boolean {
+  const properties = (tool.parameters as { properties?: Record<string, unknown> }).properties ?? {};
+  return "album_ids" in properties && "albums_from_previous_result" in properties;
+}
+
+/**
+ * The guard behind "geh diese Alben durch: in welchen ist Lena?": the GPU
+ * run of 2026-12-14 looked at one album of three (album_ids = [51]) and
+ * answered for all three. A call whose album_ids are only part of the album
+ * list the conversation holds is refused once with the way over all of
+ * them. Null when the call may run; a repeated call runs (the user may have
+ * named just these albums).
+ */
+export function albumSubsetGuard(tool: Pick<ToolSpec, "name" | "parameters">, args: Record<string, unknown>, previousAlbums: readonly number[] | undefined): string | null {
+  if (!takesAlbumScope(tool) || args.albums_from_previous_result === true) return null;
+  const listed = new Set(previousAlbums ?? []);
+  if (listed.size < 2) return null;
+  const given = idsOf(args.album_ids);
+  if (!given.length || !given.every((id) => listed.has(id)) || given.length >= listed.size) return null;
+  return `error: the album list of this conversation holds ${listed.size} albums, and this call looks at only ${given.length} of them (album_ids ${given.join(", ")}). An answer about the other albums would rest on no result. To go through all of them, call ${tool.name} again with albums_from_previous_result = true instead of album_ids, and group_by = "album" to see each album on its own: the tool names the albums without any match. If the user asked about just these albums, call again unchanged.`;
+}
+
+/**
+ * The person (or other photos) a call of this turn chose the albums by:
+ * a call over several albums with person_ids. Its key, or null.
+ */
+export function albumChooserKey(tool: Pick<ToolSpec, "parameters">, args: Record<string, unknown>, previousAlbums: readonly number[] | undefined): string | null {
+  if (!takesAlbumScope(tool)) return null;
+  const persons = idsOf(args.person_ids);
+  if (!persons.length) return null;
+  // Unknown previous albums count as several: the call ran, so there were some.
+  const albums = args.albums_from_previous_result === true ? (previousAlbums?.length ?? 2) : idsOf(args.album_ids).length;
+  return albums >= 2 ? persons.join(",") : null;
+}
+
+/**
+ * The guard behind "nur die Alben, in denen Lena ist, aus jedem die 5 %
+ * besten" (a real request, 2026-12-15): the person chose the albums, and the pick in
+ * each album is among all its photos, whoever is on them. A pick per album
+ * that keeps the person filter of the call that chose the albums — or takes
+ * that call's photos with from_previous_result — picks among her photos
+ * only. Refused once; a repeated call runs (the user may want her photos).
+ */
+export function personPickGuard(tool: Pick<ToolSpec, "name" | "parameters">, args: Record<string, unknown>, choosers: ReadonlySet<string>): string | null {
+  if (!choosers.size || !takesAlbumScope(tool)) return null;
+  const perAlbum = args.group_by === "album" || args.then_by === "album";
+  if (!perAlbum) return null;
+  const persons = idsOf(args.person_ids).join(",");
+  const keepsPerson = persons !== "" && choosers.has(persons);
+  const keepsPhotos = args.from_previous_result === true;
+  if (!keepsPerson && !keepsPhotos) return null;
+  const drop = [keepsPerson ? "person_ids" : null, keepsPhotos ? "from_previous_result" : null].filter(Boolean).join(" and ");
+  return `error: an earlier call of this turn used person_ids ${[...choosers].join(" / ")} only to find the albums that person is in; albums_from_previous_result now holds those albums. The pick in each album is among all of its photos, whether the person is on them or not. Call ${tool.name} again without ${drop}, with albums_from_previous_result = true and the same ranking and group_by = "album". Only if the user asked for photos showing that person, call again unchanged.`;
+}
+
 export function withHint(outcome: ToolOutcome, args: Record<string, unknown>): string {
   if (outcome.hint) return `${outcome.text}\n\n${outcome.hint}`;
   const filtered = Object.values(args).some((v) => v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && !v.length));
@@ -957,6 +1016,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const loosenMemory = new Map<string, LoosenMemory>();
   const groupNudged = new Set<string>();
   const shareNudged = new Set<string>();
+  const albumNudged = new Set<string>();
+  const albumChoosers = new Set<string>();
   const groupedUnits = new Set<string>();
   /** The ungrounded answer and the nudge, sent along until the model calls a tool or answers again. */
   let nudge: ChatMessage[] | null = null;
@@ -1428,6 +1489,18 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         input.log?.({ tool: name, arguments: args, rows: 0, ms: 0, error: counted });
         continue;
       }
+      // Part of the album list, or the person that chose the albums kept in the pick: each refused once per turn.
+      const albumGuarded = albumNudged.has(`subset:${name}`) ? null : albumSubsetGuard(tool, args, refs.get("album"));
+      const pickGuarded = albumGuarded || albumNudged.has(`pick:${name}`) ? null : personPickGuard(tool, args, albumChoosers);
+      if (albumGuarded || pickGuarded) {
+        albumNudged.add(`${albumGuarded ? "subset" : "pick"}:${name}`);
+        const message = (albumGuarded ?? pickGuarded)!;
+        result(message);
+        emit({ type: "tool_result", tool: name, rowCount: 0, error: message });
+        input.log?.({ tool: name, arguments: args, rows: 0, ms: 0, error: message });
+        continue;
+      }
+      const chooser = albumChooserKey(tool, args, refs.get("album"));
       for (const k of ["group_by", "then_by"]) if (typeof args[k] === "string") groupedUnits.add(args[k] as string);
       // Only a call that runs counts; a refused one may come again.
       seenCalls.add(key);
@@ -1438,6 +1511,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         const outcome = await tool.run(args, ctx);
         digests.set(call.id, outcome.digest);
         toolResults[call.id] = { digest: outcome.digest, ref: outcome.ref };
+        if (chooser) albumChoosers.add(chooser);
         for (const ref of [outcome.alsoRef, outcome.ref]) {
           if (!ref) continue;
           refs.set(ref.type, ref.ids);

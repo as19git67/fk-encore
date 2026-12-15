@@ -5,7 +5,7 @@ vi.mock("../trip-planner/plan-store", () => ({ listPlans: vi.fn() }));
 
 import { calledEndpoints, clients, resetClients } from "./clients.test-helper";
 import { listPlans } from "../trip-planner/plan-store";
-import { __resetCalibrationForTests, budgetForWindow, calibrateEstimate, buildSystemPrompt, cleanAnswer, NO_ROWS_MARKER, wantsNoRows, DATA_QUESTION_NUDGE, EMPTY_REPLY_NUDGE, EMPTY_RESULT_HINT, FAKE_CALL_NUDGE, FINAL_ANSWER_NUDGE, fitContext, givesUp, GROUNDING_NUDGE, groupGuard, groupsAsked, shareAsked, shareGuard, isBareYes, isDataQuestion, looksLikeFakeToolCall, looksLikeUserData, loosenGuard, openQuestion, NO_ANSWER, OUT_OF_ROUNDS, parsePlan, planNudge, planStatus, planText, runTurn, timeGrounding, unbound, withHint, WRITE_PLAN_NAME, writePlanDefinition } from "./agent";
+import { __resetCalibrationForTests, albumChooserKey, albumSubsetGuard, personPickGuard, budgetForWindow, calibrateEstimate, buildSystemPrompt, cleanAnswer, NO_ROWS_MARKER, wantsNoRows, DATA_QUESTION_NUDGE, EMPTY_REPLY_NUDGE, EMPTY_RESULT_HINT, FAKE_CALL_NUDGE, FINAL_ANSWER_NUDGE, fitContext, givesUp, GROUNDING_NUDGE, groupGuard, groupsAsked, shareAsked, shareGuard, isBareYes, isDataQuestion, looksLikeFakeToolCall, looksLikeUserData, loosenGuard, openQuestion, NO_ANSWER, OUT_OF_ROUNDS, parsePlan, planNudge, planStatus, planText, runTurn, timeGrounding, unbound, withHint, WRITE_PLAN_NAME, writePlanDefinition } from "./agent";
 import { catalogFor, HAND_TOOLS } from "./catalog";
 import { checkArguments } from "./arguments";
 import { MalformedReplyError, type ChatRequest, type ChatReply } from "./llm-client";
@@ -1509,6 +1509,55 @@ describe("a share of each group the question asks for", () => {
     expect(shareGuard("die 10 besten je Album", listPhotos, { group_by: "album", per_group: 10 })).toBeNull();
     // The group guard names the share too, not a count.
     expect(groupGuard("Für jedes Album die 5 % besten Fotos", listPhotos, {})).toContain("per_group_percent = 5");
+  });
+});
+
+describe("albums chosen by a person, then the best of each album", () => {
+  const listPhotos = {
+    name: "list_photos",
+    parameters: { type: "object" as const, properties: { album_ids: { type: "array" }, albums_from_previous_result: { type: "boolean" }, person_ids: { type: "array" }, group_by: { type: "string", enum: ["album"] }, per_group_percent: { type: "integer" }, from_previous_result: { type: "boolean" } } },
+  };
+  it("refuses a call over part of the album list once, and lets the whole list or another tool through", () => {
+    const err = albumSubsetGuard(listPhotos, { person_ids: [42], album_ids: [51] }, [51, 52, 53]);
+    expect(err).toContain("only 1 of them");
+    expect(err).toContain("albums_from_previous_result = true");
+    expect(albumSubsetGuard(listPhotos, { person_ids: [42], album_ids: [53, 52, 51] }, [51, 52, 53])).toBeNull();
+    expect(albumSubsetGuard(listPhotos, { person_ids: [42], albums_from_previous_result: true }, [51, 52, 53])).toBeNull();
+    expect(albumSubsetGuard(listPhotos, { album_ids: [51] }, [51])).toBeNull();
+    expect(albumSubsetGuard(listPhotos, { album_ids: [51] }, undefined)).toBeNull();
+    // An album outside the list is another question.
+    expect(albumSubsetGuard(listPhotos, { album_ids: [51, 99] }, [51, 52, 53])).toBeNull();
+  });
+  it("knows the call that chose the albums by a person", () => {
+    expect(albumChooserKey(listPhotos, { person_ids: [42], album_ids: [51, 52, 53] }, undefined)).toBe("42");
+    expect(albumChooserKey(listPhotos, { person_ids: [42], albums_from_previous_result: true }, [51, 52])).toBe("42");
+    expect(albumChooserKey(listPhotos, { person_ids: [42], album_ids: [51] }, undefined)).toBeNull();
+    expect(albumChooserKey(listPhotos, { album_ids: [51, 52] }, undefined)).toBeNull();
+  });
+  it("refuses a pick per album that keeps the person or her photos, once a call chose the albums by her", () => {
+    const choosers = new Set(["42"]);
+    expect(personPickGuard(listPhotos, { person_ids: [42], album_ids: [51, 53], group_by: "album", per_group_percent: 5 }, choosers)).toContain("without person_ids");
+    expect(personPickGuard(listPhotos, { from_previous_result: true, album_ids: [51, 53], group_by: "album", per_group_percent: 5 }, choosers)).toContain("without from_previous_result");
+    expect(personPickGuard(listPhotos, { albums_from_previous_result: true, group_by: "album", per_group_percent: 5 }, choosers)).toBeNull();
+    // Another person in the pick is the user's own wish.
+    expect(personPickGuard(listPhotos, { person_ids: [41], albums_from_previous_result: true, group_by: "album" }, choosers)).toBeNull();
+    // Without a call that chose albums, "Lenas beste Fotos je Album" runs.
+    expect(personPickGuard(listPhotos, { person_ids: [42], albums_from_previous_result: true, group_by: "album" }, new Set())).toBeNull();
+  });
+  it("sends the pick among her photos back once in the loop, and runs the pick among all photos", async () => {
+    const run = vi.fn(async () => ({ text: "rows", digest: "d", rowCount: 2, alsoRef: { type: "album" as const, ids: [51, 53] } }));
+    const tool = { ...listPhotos, kind: "read" as const, summary: "photos", permissions: [], source: "hand" as const, run };
+    const call = (id: string, args: Record<string, unknown>) => ({ content: null, tool_calls: [{ id, type: "function", function: { name: "list_photos", arguments: JSON.stringify(args) } }] });
+    const { fn, requests } = scripted([
+      call("a", { person_ids: [42], album_ids: [51, 52, 53] }),
+      call("b", { person_ids: [42], albums_from_previous_result: true, group_by: "album", per_group_percent: 5 }),
+      call("c", { albums_from_previous_result: true, group_by: "album", per_group_percent: 5 }),
+      answer("Fertig."),
+    ]);
+    await runTurn({ user: USER, history: [], question: "Nimm die Alben, in denen Lena ist, und daraus die 5 % besten.", tools: [tool as never], chat: fn, now: NOW });
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls[1]![0]).not.toHaveProperty("person_ids");
+    expect(String(requests[2]!.messages.at(-1)!.content)).toContain("without person_ids");
   });
 });
 

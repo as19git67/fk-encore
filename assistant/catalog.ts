@@ -241,8 +241,8 @@ export function toolDefinition(tool: Pick<ToolSpec, "name" | "summary" | "parame
  * llama-server's grammar builder does not know (the loop's argument check
  * enforces it; the property's description tells the model).
  */
-export function modelSchema(parameters: JsonSchema): Omit<JsonSchema, "dependentRequired"> {
-  const { dependentRequired: _, ...rest } = parameters;
+export function modelSchema(parameters: JsonSchema): Omit<JsonSchema, "dependentRequired" | "dependentExcludes"> {
+  const { dependentRequired: _, dependentExcludes: __, ...rest } = parameters;
   return rest;
 }
 

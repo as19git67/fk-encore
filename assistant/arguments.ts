@@ -175,6 +175,13 @@ export function checkArguments(tool: Pick<ToolSpec, "parameters"> & Partial<Pick
       problems.push(`${dep} is required with ${name}${values}${about}`);
     }
   }
+  for (const [name, excluded] of Object.entries(schema.dependentExcludes ?? {})) {
+    if (!isSet(args[name]) || args[name] === false) continue;
+    for (const [other, reason] of Object.entries(excluded)) {
+      if (!isSet(args[other]) || args[other] === false) continue;
+      problems.push(`${other} cannot go with ${name}: ${reason}`);
+    }
+  }
   return problems;
 }
 

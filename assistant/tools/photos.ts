@@ -250,6 +250,14 @@ async function emptyPhotosHint(filter: PhotoFilter, hidden: HiddenChoice, previo
  */
 const ALBUM_GROUP_MAX = 500;
 
+/**
+ * Why `from_previous_result` does not go with `albums_from_previous_result`:
+ * "nur die Alben, in denen Lena ist, daraus die besten" picked among the
+ * photos of Lena only (a real request, 2026-12-15) — the earlier call's person filter
+ * chose the albums, and from_previous_result carried it into the pick.
+ */
+const ALBUMS_NOT_PHOTOS = "the albums already come from the previous result, and from_previous_result would also keep only the photos the earlier call matched (its person or other filter), not every photo of those albums. Leave out from_previous_result to pick among all photos of those albums; to pick only photos of a person, pass person_ids again";
+
 /** The persons and albums one read of a grouped list is limited to. */
 interface Slice { persons: number[]; albums: number[] }
 
@@ -263,6 +271,16 @@ function albumIdsOf(args: Record<string, unknown>, ctx: { previous?: (type: "alb
   if (!previous) throw new Error("there is no earlier album list in this conversation: call list_albums first, or pass album_ids");
   if (given.length) throw new Error("pass album_ids or albums_from_previous_result, not both");
   return [...new Set(previous)];
+}
+
+/** The albums without a photo that matches the filter, one read of one row each. */
+async function albumsWithout(albumIds: number[], filter: PhotoFilter, hidden: HiddenChoice): Promise<number[]> {
+  const empty: number[] = [];
+  for (const id of albumIds) {
+    const res = (await photo.listPhotos({ ...filter, albumIds: String(id), hiddenMode: hidden, limit: 1 })) as unknown as { photos: unknown[] };
+    if (!res.photos.length) empty.push(id);
+  }
+  return empty;
 }
 
 /** Every album the user sees, by id, for the group names. */
@@ -292,7 +310,7 @@ export const listPhotos: ToolSpec = {
       person_ids: { type: "array", items: { type: "integer" }, description: "ids from list_persons" },
       ...PERSON_FILTER_PARAMS,
       album_ids: { type: "array", items: { type: "integer" }, description: "only photos in these albums, ids from list_albums; with group_by album each album on its own ('ist Lena in Album X', 'in welchen Alben')" },
-      albums_from_previous_result: { type: "boolean", description: "album_ids = the albums of the previous album list" },
+      albums_from_previous_result: { type: "boolean", description: "album_ids = the albums of the previous album list; after a photo list over several albums, only the albums with matches" },
       place: { type: "string", description: "country, region or city, any language, e.g. 'Italien', 'Rom'" },
       has_description: { type: "boolean", description: "with (true) or without (false) a description" },
       text: { type: "string", description: "word in description, keywords, file name or text in the photo" },
@@ -310,6 +328,7 @@ export const listPhotos: ToolSpec = {
       hidden: HIDDEN_PARAM,
     },
     dependentRequired: { ...rankRequires(), ...PERSON_FILTER_REQUIRES },
+    dependentExcludes: { albums_from_previous_result: { from_previous_result: ALBUMS_NOT_PHOTOS } },
   },
   async run(args, ctx) {
     const hidden = hiddenOf(args.hidden);
@@ -366,7 +385,11 @@ export const listPhotos: ToolSpec = {
     };
     const serverFilter = Object.values(filter).some((v) => v !== undefined);
 
-    const albumNames = perAlbum ? await albumNamesOf() : new Map<number, string>();
+    // Several albums without group_by album: which of them hold a match is
+    // still worth knowing — "Lena in the albums of 2025" is how the albums
+    // with her are chosen, and the next call goes on with those.
+    const probeAlbums = !perAlbum && !fromPrevious && albumIds.length >= 2 && albumIds.length <= ALBUM_GROUP_MAX;
+    const albumNames = perAlbum || probeAlbums ? await albumNamesOf() : new Map<number, string>();
     const previous = fromPrevious ? ctx.previous?.("photo") : undefined;
     if (fromPrevious && !previous) throw new Error("there is no earlier photo result in this conversation");
 
@@ -457,9 +480,11 @@ export const listPhotos: ToolSpec = {
     const rankColumn = ranking.field === "taken_at" ? [] : [ranking.field];
     // "In welchen Alben ist Lena?": an album without a match makes no group,
     // and silence would read as "not looked at".
-    const emptyAlbums = perAlbum ? albumIds.filter((id) => !rows.some((p) => p.album === albumLabel(id, albumNames))) : [];
+    const emptyAlbums = perAlbum
+      ? albumIds.filter((id) => !rows.some((p) => p.album === albumLabel(id, albumNames)))
+      : probeAlbums ? await albumsWithout(albumIds, filter, hidden) : [];
     const matchedAlbums = albumIds.filter((id) => !emptyAlbums.includes(id));
-    const albumNote = perAlbum
+    const albumNote = perAlbum || probeAlbums
       ? ` Albums looked at: ${albumIds.length}; with matches: ${matchedAlbums.length}; without any match: ${emptyAlbums.length ? emptyAlbums.map((id) => albumLabel(id, albumNames)).join("; ") : "none"}. albums_from_previous_result now takes the ${matchedAlbums.length} albums with matches.`
       : "";
     const columns = [...(groups ? ["group"] : []), "id", "taken", ...rankColumn, "place", "description", "keywords", "quality"];
@@ -504,7 +529,7 @@ export const listPhotos: ToolSpec = {
       loosen: advice?.loosen,
       ref: { type: "photo", ids: resultIds, ...(truncated ? { truncated: true } : {}), ...(picks ? { picked: true } : {}) },
       // "Only the albums Lena is in": the next call goes on with those.
-      ...(perAlbum ? { alsoRef: { type: "album" as const, ids: matchedAlbums } } : {}),
+      ...(perAlbum || probeAlbums ? { alsoRef: { type: "album" as const, ids: matchedAlbums } } : {}),
       block: {
         kind: "photos",
         tool: "list_photos",

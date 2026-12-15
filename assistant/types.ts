@@ -22,6 +22,12 @@ export interface JsonSchema {
    * the model, whose grammar builder knows only the draft-7 keywords.
    */
   dependentRequired?: Record<string, string[]>;
+  /**
+   * The reverse: arguments that must not come with another, each with the
+   * reason the refusal names (`albums_from_previous_result` with
+   * `from_previous_result`). Checked and withheld like `dependentRequired`.
+   */
+  dependentExcludes?: Record<string, Record<string, string>>;
   additionalProperties?: boolean;
 }
 

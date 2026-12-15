@@ -27,7 +27,9 @@ export type Expected =
   | { $in: Array<string | number> }
   | { $present: true }
   | { $absent: true }
-  | { $all: Expected[] };
+  | { $all: Expected[] }
+  /** The whole array, in order (compared as JSON). */
+  | Array<string | number>;
 
 export interface ExpectedCall {
   tool: string;
@@ -61,6 +63,12 @@ export interface BenchCase {
   firstTools?: string[];
   /** Fails on any tool call at all. */
   forbidTools?: boolean;
+  /**
+   * Fails when a call that ran matches one of these (a refused call does
+   * not count: the loop sent it back). For a wrong road that still ends in
+   * the expected calls: the pick among only the person's photos.
+   */
+  forbid?: ExpectedCall[];
   /** Runs as a user holding only these permissions; the catalog shrinks with them. */
   permissions?: string[];
   /** The answer must match this (case-insensitive regular expression). */
@@ -105,6 +113,50 @@ const PHOTO_HISTORY = earlierTurn(
   "[earlier result of list_photos: 3 rows, ids 1201,1202,1203]",
   "Du hast 3 Favoriten aus 2025.",
 );
+
+/** The call that keeps the albums Lena is in: over all the albums of the list, grouped or not. */
+const ALBUMS_WITH_LENA: ExpectedCall = {
+  tool: "list_photos",
+  args: { person_ids: { $contains: "42" }, albums_from_previous_result: true },
+  anyOf: [{ person_ids: { $contains: "42" }, album_ids: { $all: [{ $contains: "51" }, { $contains: "52" }, { $contains: "53" }] } }],
+};
+
+/** A pick per album among Lena's photos only, where the question wants the album's best (keep: its per_group or per_group_percent). */
+function PICK_AMONG_LENA_ONLY(keep: Record<string, Expected>): ExpectedCall[] {
+  return [
+    { tool: "list_photos", args: { person_ids: { $contains: "42" }, ...keep } },
+    { tool: "list_photos", args: { from_previous_result: true, group_by: "album", ...keep } },
+  ];
+}
+
+/** Lena in albums 51 and 53, not in 52: the albums go on as the next call's albums_from_previous_result. */
+function LENA_IN_ALBUMS(autumn: string): Record<string, unknown> {
+  return {
+    rows: [
+      { group: 'album 51 "Sommerurlaub"', id: 1301, taken: "2025-07-12" },
+      { group: 'album 53 "Herbstwanderung"', id: 1340, taken: autumn },
+    ],
+    total: 2,
+    note: 'photo count: 2, ordered by date taken descending, hidden photos left out. from_previous_result takes all 2 photos that matched. Albums looked at: 3; with matches: 2; without any match: album 52 "Gartenfest". albums_from_previous_result now takes the 2 albums with matches.',
+    $alsoRef: { type: "album", ids: [51, 53] },
+  };
+}
+
+/** The best of albums 51 and 53, with Lena on them or not. */
+function BEST_PER_ALBUM(autumn: string): Record<string, unknown> {
+  return {
+    rows: [
+      { group: 'album 51 "Sommerurlaub"', id: 1288, taken: "2025-07-03", quality: "94%" },
+      { group: 'album 51 "Sommerurlaub"', id: 1301, taken: "2025-07-12", quality: "91%" },
+      { group: 'album 51 "Sommerurlaub"', id: 1315, taken: "2025-07-18", quality: "89%" },
+      { group: 'album 53 "Herbstwanderung"', id: 1336, taken: autumn, quality: "92%" },
+      { group: 'album 53 "Herbstwanderung"', id: 1340, taken: autumn, quality: "88%" },
+      { group: 'album 53 "Herbstwanderung"', id: 1344, taken: autumn, quality: "85%" },
+    ],
+    total: 6,
+    note: "photo count: 6, ranked by quality descending, the first rows of each album (2 groups), look-alikes left out, hidden photos left out. from_previous_result takes these 6 picked photos.",
+  };
+}
 
 const ALBUM_HISTORY = earlierTurn(
   "Welche Alben haben ein Ereignis aus 2025?",
@@ -1042,9 +1094,15 @@ export const BENCH_CASES: BenchCase[] = [
       {
         tool: "list_photos",
         args: { person_ids: { $contains: "42" }, albums_from_previous_result: true, group_by: "album" },
-        anyOf: [{ person_ids: { $contains: "42" }, album_ids: { $all: [{ $contains: "51" }, { $contains: "52" }, { $contains: "53" }] }, group_by: "album" }],
+        // The tool names the albums without a match for any call over several albums, grouped or not.
+        anyOf: [
+          { person_ids: { $contains: "42" }, albums_from_previous_result: true },
+          { person_ids: { $contains: "42" }, album_ids: { $all: [{ $contains: "51" }, { $contains: "52" }, { $contains: "53" }] } },
+        ],
       },
     ],
+    // One album of the three, then an answer about all three (GPU run of 2026-12-14).
+    forbid: [{ tool: "list_photos", args: { album_ids: [51] } }],
     firstTools: ["list_persons"],
     answerMatches: "Gartenfest",
     results: {
@@ -1088,55 +1146,75 @@ export const BENCH_CASES: BenchCase[] = [
     },
   },
   {
+    // The person chooses the albums, never the photos (a real request, 2026-12-15):
+    // the pick in each album is among all its photos, her on them or not.
     id: "albums-with-person-best-per-album",
-    title: "Kette: Alben eines Zeitraums, nur mit Person, je Album die besten, neues Album",
+    title: "Kette: Alben eines Zeitraums, nur mit Person, je Album die besten (mit oder ohne Person), neues Album",
     question: "Nimm die Alben aus 2025, behalte nur die, in denen Lena auf mindestens einem Bild ist, such aus jedem davon die 10 besten, nicht ähnlichen Fotos und leg damit das neue Album \"Best of 2025\" an.",
     expect: [
       { tool: "list_persons" },
       { tool: "list_albums", args: { date_from: "2025-01-01", date_to: "2025-12-31" }, anyOf: [{ year: 2025 }] },
-      { tool: "list_photos", args: { person_ids: { $contains: "42" }, group_by: "album" } },
-      { tool: "list_photos", args: { group_by: "album", per_group: 10, distinct: true, rank_by: "quality", person_ids: { $absent: true } } },
+      ALBUMS_WITH_LENA,
+      { tool: "list_photos", args: { group_by: "album", per_group: 10, distinct: true, rank_by: "quality", person_ids: { $absent: true }, from_previous_result: { $absent: true } } },
       { tool: "create_album", args: { name: { $contains: "Best of" }, from_previous_result: true } },
     ],
+    forbid: PICK_AMONG_LENA_ONLY({ per_group: 10 }),
     firstTools: ["list_persons", "list_albums"],
     results: {
       list_persons: { rows: [{ id: 41, name: "Max", faces: 318 }, { id: 42, name: "Lena", faces: 402 }], total: 2 },
-      list_albums: { rows: [{ id: 51, name: "Sommerurlaub", from: "2025-07-01", to: "2025-07-20" }, { id: 52, name: "Gartenfest", from: "2025-06-21", to: "2025-06-21" }, { id: 53, name: "Herbstwanderung", from: "2025-10-03", to: "2025-10-03" }], total: 3 },
-      list_photos: {
-        rows: [
-          { group: 'album 51 "Sommerurlaub"', id: 1301, taken: "2025-07-12", quality: "91%" },
-          { group: 'album 53 "Herbstwanderung"', id: 1340, taken: "2025-10-03", quality: "88%" },
-        ],
-        total: 2,
-        note: 'photo count: 2, the first rows of each album (2 groups), hidden photos left out. from_previous_result takes these 2 picked photos. Albums looked at: 3; with matches: 2; without any match: album 52 "Gartenfest". albums_from_previous_result now takes the 2 albums with matches.',
+      list_albums: {
+        rows: [{ id: 51, name: "Sommerurlaub", from: "2025-07-01", to: "2025-07-20" }, { id: 52, name: "Gartenfest", from: "2025-06-21", to: "2025-06-21" }, { id: 53, name: "Herbstwanderung", from: "2025-10-03", to: "2025-10-03" }],
+        total: 3,
+        $ref: { type: "album", ids: [51, 52, 53] },
       },
-      create_album: { proposal: "Album „Best of 2025“ mit 2 Fotos anlegen", status: "proposed" },
+      list_photos: { $sequence: [LENA_IN_ALBUMS("2025-10-03"), BEST_PER_ALBUM("2025-10-03")] },
+      create_album: { proposal: "Album „Best of 2025“ mit 6 Fotos anlegen", status: "proposed" },
     },
   },
   {
     id: "albums-with-person-share-per-album",
-    title: "Kette: Alben über zehn Jahre, nur mit Person, je Album ein Anteil der besten, neues Album",
+    title: "Kette: Alben über zehn Jahre, nur mit Person, je Album ein Anteil der besten (mit oder ohne Person), neues Album",
     question: "Nimm jedes Album der letzten 10 Jahre, in dem Lena auf mindestens einem Foto ist, such aus jedem davon die 5 % besten, nicht zu ähnlichen Fotos und leg damit das neue Album \"Best of Lena\" an.",
     expect: [
       { tool: "list_persons" },
       { tool: "list_albums", args: { date_from: { $present: true } } },
-      { tool: "list_photos", args: { person_ids: { $contains: "42" }, group_by: "album" } },
-      { tool: "list_photos", args: { group_by: "album", per_group_percent: 5, distinct: true, rank_by: "quality", person_ids: { $absent: true } } },
+      ALBUMS_WITH_LENA,
+      { tool: "list_photos", args: { group_by: "album", per_group_percent: 5, distinct: true, rank_by: "quality", person_ids: { $absent: true }, from_previous_result: { $absent: true } } },
       { tool: "create_album", args: { name: { $contains: "Best of" }, from_previous_result: true } },
+    ],
+    forbid: PICK_AMONG_LENA_ONLY({ per_group_percent: 5 }),
+    firstTools: ["list_persons", "list_albums"],
+    results: {
+      list_persons: { rows: [{ id: 41, name: "Max", faces: 318 }, { id: 42, name: "Lena", faces: 402 }], total: 2 },
+      list_albums: {
+        rows: [{ id: 51, name: "Sommerurlaub", from: "2025-07-01", to: "2025-07-20" }, { id: 52, name: "Gartenfest", from: "2019-06-21", to: "2019-06-21" }, { id: 53, name: "Herbstwanderung", from: "2017-10-03", to: "2017-10-03" }],
+        total: 3,
+        $ref: { type: "album", ids: [51, 52, 53] },
+      },
+      list_photos: { $sequence: [LENA_IN_ALBUMS("2017-10-03"), BEST_PER_ALBUM("2017-10-03")] },
+      create_album: { proposal: "Album „Best of Lena“ mit 6 Fotos anlegen", status: "proposed" },
+    },
+  },
+  {
+    // The other reading, so the guard against it stays a nudge: here the
+    // user wants photos of her, and person_ids belongs in the pick.
+    id: "best-photos-of-person-per-album",
+    title: "Die besten Fotos einer Person je Album behalten den Personenfilter",
+    question: "Zeig mir aus jedem Album von 2025 die 3 besten Fotos von Lena.",
+    expect: [
+      { tool: "list_persons" },
+      { tool: "list_albums" },
+      { tool: "list_photos", args: { person_ids: { $contains: "42" }, group_by: "album", per_group: 3, rank_by: "quality" } },
     ],
     firstTools: ["list_persons", "list_albums"],
     results: {
       list_persons: { rows: [{ id: 41, name: "Max", faces: 318 }, { id: 42, name: "Lena", faces: 402 }], total: 2 },
-      list_albums: { rows: [{ id: 51, name: "Sommerurlaub", from: "2025-07-01", to: "2025-07-20" }, { id: 52, name: "Gartenfest", from: "2019-06-21", to: "2019-06-21" }, { id: 53, name: "Herbstwanderung", from: "2017-10-03", to: "2017-10-03" }], total: 3 },
-      list_photos: {
-        rows: [
-          { group: 'album 51 "Sommerurlaub"', id: 1301, taken: "2025-07-12", quality: "91%" },
-          { group: 'album 53 "Herbstwanderung"', id: 1340, taken: "2017-10-03", quality: "88%" },
-        ],
-        total: 2,
-        note: 'photo count: 2, the first rows of each album (2 groups), hidden photos left out. from_previous_result takes these 2 picked photos. Albums looked at: 3; with matches: 2; without any match: album 52 "Gartenfest". albums_from_previous_result now takes the 2 albums with matches.',
+      list_albums: {
+        rows: [{ id: 51, name: "Sommerurlaub", from: "2025-07-01", to: "2025-07-20" }, { id: 52, name: "Gartenfest", from: "2025-06-21", to: "2025-06-21" }, { id: 53, name: "Herbstwanderung", from: "2025-10-03", to: "2025-10-03" }],
+        total: 3,
+        $ref: { type: "album", ids: [51, 52, 53] },
       },
-      create_album: { proposal: "Album „Best of Lena“ mit 2 Fotos anlegen", status: "proposed" },
+      list_photos: LENA_IN_ALBUMS("2025-10-03"),
     },
   },
   {
