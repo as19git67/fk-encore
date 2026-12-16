@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { marketsOpen, nextQuoteTick } from "./quotes-cron";
+import { backoffMinutes, marketsOpen, nextQuoteTick } from "./quotes-cron";
 
 describe("marketsOpen", () => {
   it("is true on a weekday between 8 and 22 Berlin time", () => {
@@ -32,5 +32,11 @@ describe("nextQuoteTick", () => {
   it("waits out a backoff, and ignores one that is over", () => {
     expect(nextQuoteTick(open, plus(open, 15))).toEqual(plus(open, 15));
     expect(nextQuoteTick(open, plus(open, -1))).toEqual(plus(open, 5));
+  });
+});
+
+describe("backoffMinutes", () => {
+  it("waits longer after each rate limit in a row, up to two hours", () => {
+    expect([0, 1, 2, 3, 4, 9].map(backoffMinutes)).toEqual([15, 30, 60, 120, 120, 120]);
   });
 });
