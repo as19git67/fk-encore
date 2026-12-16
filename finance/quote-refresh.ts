@@ -56,7 +56,7 @@ export interface RefreshStats {
 export async function refreshQuotes(
   positions: ActivePosition[],
   now = new Date(),
-  opts: { retryUnresolved?: boolean } = {},
+  opts: { retryUnresolved?: boolean; /** Pause between two securities, so the provider sees a trickle, not a burst. */ paceMs?: number } = {},
 ): Promise<RefreshStats> {
   const stats: RefreshStats = { positions: positions.length, resolved: 0, unresolved: 0, fetched: 0, points: 0, rate_limited: false, errors: [] };
   if (positions.length === 0) {
@@ -70,7 +70,10 @@ export async function refreshQuotes(
       .map((r) => [r.position_key, r]),
   );
 
+  let first = true;
   for (const p of positions) {
+    if (!first && opts.paceMs) await new Promise((r) => setTimeout(r, opts.paceMs));
+    first = false;
     try {
       let row = known.get(p.key);
       if (!row || row.provider !== provider.name) {
@@ -112,7 +115,7 @@ export async function refreshQuotes(
     } catch (err) {
       if (err instanceof QuoteRateLimitedError) {
         stats.rate_limited = true;
-        log.warn("quote provider rate limited; ending the tick", { provider: provider.name, position: p.key });
+        log.warn("quote provider rate limited; ending the tick", { provider: provider.name, position: p.key, err: (err as Error).message });
         break;
       }
       const message = (err as Error).message ?? String(err);

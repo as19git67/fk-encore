@@ -167,7 +167,10 @@ async function getJson(path: string): Promise<unknown> {
     headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  if (res.status === 429) throw new QuoteRateLimitedError("onvista 429");
+  if (res.status === 429) {
+    const retryAfter = res.headers.get("retry-after");
+    throw new QuoteRateLimitedError(`onvista 429 for ${path.split("?")[0]}${retryAfter ? ` (retry-after ${retryAfter})` : ""}`);
+  }
   if (!res.ok) throw new OnvistaHttpError(res.status, path);
   return res.json();
 }

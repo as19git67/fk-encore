@@ -25,7 +25,10 @@ console.log("[boot] finance/quotes-cron.ts: all imports resolved");
 
 const TICK_MINUTES = 5;
 const QUIET_MINUTES = 60;
-const BACKOFF_MINUTES = 15;
+/** A rate limit waits 15 min, then 30, 60, at most 2 h; a clean tick starts over. */
+const BACKOFF_STEPS_MINUTES = [15, 30, 60, 120];
+/** Pause between two securities of one tick. */
+const PACE_MS = 1_000;
 
 /** Whether a German exchange trades at this moment (Berlin time, weekdays 8–22). */
 export function marketsOpen(now: Date): boolean {
@@ -42,6 +45,12 @@ export function marketsOpen(now: Date): boolean {
 }
 
 let backoffUntil: Date | null = null;
+let backoffStep = 0;
+
+/** The wait after the n-th rate limit in a row (n from 0). */
+export function backoffMinutes(step: number): number {
+  return BACKOFF_STEPS_MINUTES[Math.min(step, BACKOFF_STEPS_MINUTES.length - 1)]!;
+}
 
 /**
  * When the next tick fires: after a rate limit at the end of the backoff,
@@ -68,13 +77,21 @@ export async function refreshQuotesTick(now = new Date()): Promise<void> {
     log.info("quote refresh skipped: the provider asked to wait", { until: backoffUntil.toISOString() });
     return;
   }
-  const stats = await refreshQuotes(await activePositions(await openDepotIds()), now);
-  backoffUntil = stats.rate_limited ? new Date(now.getTime() + BACKOFF_MINUTES * 60_000) : null;
+  const stats = await refreshQuotes(await activePositions(await openDepotIds()), now, { paceMs: PACE_MS });
+  if (stats.rate_limited) {
+    const minutes = backoffMinutes(backoffStep++);
+    backoffUntil = new Date(now.getTime() + minutes * 60_000);
+    log.warn("quote provider rate limited; next try later", { minutes, until: backoffUntil.toISOString() });
+  } else {
+    backoffUntil = null;
+    backoffStep = 0;
+  }
 }
 
 /** For tests: forget a backoff. */
 export function resetQuoteBackoff(): void {
   backoffUntil = null;
+  backoffStep = 0;
 }
 
 schedule({
