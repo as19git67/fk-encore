@@ -6,6 +6,7 @@
 import { feed, photo } from "~encore/clients";
 import { bool, digestOf, int, isoDate, query, str, table } from "../format";
 import type { ToolSpec } from "../types";
+import { collect } from "../collected";
 import { similarPairs, thinSimilar } from "../../photo/photo-book-subjects";
 import { compositeKey, dateKey, groupConflicts, groupProperties, groupRowCap, keepOf, groupSummary, isDateUnit, groupRows, parseGrouping, parseRanking, rankNote, rankProperties, rankRequires, type RankField } from "./ranking";
 import { loosenAdvice, periodLabel, type LoosenAdvice, type Probe, type ProbeCount } from "./hints";
@@ -244,11 +245,12 @@ async function emptyPhotosHint(filter: PhotoFilter, hidden: HiddenChoice, previo
 
 /**
  * Albums one `group_by album` call reads, one service call each (times the
- * persons when grouped by both). Enough for every album of ten years in one
- * call: at 60 "every album of the last ten years with Lena" failed, and the
- * model does not split an earlier album list into parts of its own accord.
+ * persons when grouped by both). Enough for every album of twenty years in
+ * one call: at 60, then at 500, "every album since 2005 with Lena" failed —
+ * the model does not split an earlier album list into parts of its own
+ * accord, so the tool goes through them all itself.
  */
-const ALBUM_GROUP_MAX = 500;
+const ALBUM_GROUP_MAX = 5000;
 
 /**
  * Why `from_previous_result` does not go with `albums_from_previous_result`:
@@ -327,6 +329,7 @@ export const listPhotos: ToolSpec = {
       limit: { type: "integer", description: "at most 60 (default 15); with group_by: groups shown" },
       distinct: { type: "boolean", description: "'nicht zu ähnlich', 'unterschiedliche': leave out a photo that looks like a better-ranked one taken within hours" },
       from_previous_result: { type: "boolean", description: "narrow the previous answer's photos" },
+      collect: { type: "boolean", description: "add the picks to this chat's collection (no card); grows over calls" },
       hidden: HIDDEN_PARAM,
     },
     dependentRequired: { ...rankRequires(), ...PERSON_FILTER_REQUIRES },
@@ -509,6 +512,15 @@ export const listPhotos: ToolSpec = {
     const picks = !!groups || distinct || args.limit !== undefined || ranking.field !== "taken_at";
     const resultIds = [...new Set((picks && !groups ? shownRows.slice(0, rowCap) : shownRows).map((p) => p.id))];
     const truncated = !picks && capped;
+    let collectNote = "";
+    let collectedNow: number | undefined;
+    if (bool(args.collect) === true) {
+      if (ctx.conversationId === undefined) throw new Error("collect needs a saved conversation; pass the photos to the write tool with from_previous_result instead");
+      if (truncated) throw new Error(`more than ${PHOTO_COUNT_CAP} photos match and the read was cut: pick (rank_by, group_by, per_group or per_group_percent, distinct) before collecting`);
+      const put = await collect(ctx.conversationId, "photo", resultIds);
+      collectedNow = put.added;
+      collectNote = ` Collected: ${put.added} new of these ${resultIds.length}; the collection of this chat now holds ${put.total} photos. Go on with the next part of the loop, or end with one write call with from_collected = true.`;
+    }
     const countText = capped ? `more than ${PHOTO_COUNT_CAP}` : String(count);
     // The gallery knows neither a place by name, the text filters, nor "the previous result".
     const galleryCanShow = !previous && !albumIds.length && !withoutPersonIds.length && personMatch !== "all" && !placeTerm && hasDescription === undefined && !text && !keyword && !sight && !orientation;
@@ -527,10 +539,11 @@ export const listPhotos: ToolSpec = {
         {
           cap: rowCap,
           total: groups ? shownRows.length : count,
-          note: `photo count: ${countText}, ${rankNote(ranking, grouping, groups?.length ?? 0)}${distinct ? ", look-alikes left out" : ""}, ${HIDDEN_NOTE[hidden]}${previous ? " (narrowed from the previous result)" : ""}. ${followUpNote(resultIds.length, picks, truncated)}${albumNote} For everything known about a few photos call photo_details(ids).`,
+          note: `photo count: ${countText}, ${rankNote(ranking, grouping, groups?.length ?? 0)}${distinct ? ", look-alikes left out" : ""}, ${HIDDEN_NOTE[hidden]}${previous ? " (narrowed from the previous result)" : ""}. ${followUpNote(resultIds.length, picks, truncated)}${albumNote}${collectNote} For everything known about a few photos call photo_details(ids).`,
         },
       ),
       digest: digestOf("list_photos", groups ? shownRows.length : count, resultIds),
+      ...(collectedNow !== undefined ? { collected: collectedNow } : {}),
       rowCount: groups ? shownRows.length : count,
       hint,
       loosen: advice?.loosen,

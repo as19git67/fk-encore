@@ -1616,6 +1616,20 @@ describe("what the GPU run of 2026-12-15 showed: the call that finds the albums,
   });
 });
 
+describe("a loop that collects", () => {
+  it("earns rounds while it puts something new aside, and stops earning when it does not", async () => {
+    let n = 0;
+    const run = vi.fn(async () => ({ text: "rows", digest: "d", rowCount: 1, collected: ++n <= 3 ? 1 : 0 }));
+    const tool = { name: "list_photos", kind: "read" as const, summary: "photos", permissions: [], source: "hand" as const, parameters: { type: "object", properties: { year: { type: "integer" }, collect: { type: "boolean" } } }, run };
+    const call = (year: number) => ({ content: null, tool_calls: [{ id: `y${year}`, type: "function", function: { name: "list_photos", arguments: JSON.stringify({ year, collect: true }) } }] });
+    const { fn } = scripted([...[2020, 2021, 2022, 2023, 2024, 2025].map(call), answer("Fertig.")]);
+    const res = await runTurn({ user: USER, history: [], question: "Sammle Jahr für Jahr", tools: [tool as never], chat: fn, now: NOW, maxRounds: 2, maxLoopRounds: 7 });
+    // Two rounds, three more for each of the first three collecting rounds, capped at seven.
+    expect(run).toHaveBeenCalledTimes(6);
+    expect(res.answer).not.toBe(OUT_OF_ROUNDS);
+  });
+});
+
 describe("the group a question asks for", () => {
   const listPhotos = {
     name: "list_photos",

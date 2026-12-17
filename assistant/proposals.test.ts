@@ -31,6 +31,7 @@ import {
 import { HAND_TOOLS } from "./catalog";
 import { CONSENT_NUDGE, REVISION_NUDGE } from "./agent";
 import { continuedCard, setContinuation } from "./proposals";
+import { collect, collectedIds } from "./collected";
 import type { ToolContext } from "./types";
 
 const PERMS = [
@@ -83,6 +84,52 @@ beforeEach(async () => {
   __resetRateLimiterForTests();
   __resetLiveTurnsForTests();
   setAuth("711");
+});
+
+describe("a loop that collects, with one card at the end", () => {
+  it("puts the picks of several calls aside without a card, proposes them all at once and empties the collection on Ausführen", async () => {
+    clients.photo.listAlbums.mockResolvedValue({ albums: [{ id: 51, name: "Sommerurlaub" }, { id: 52, name: "Gartenfest" }, { id: 53, name: "Herbstwanderung" }] });
+    clients.photo.listPhotos.mockImplementation(async (req: { albumIds?: string }) => ({
+      photos: req.albumIds === "51" ? [{ id: 101, taken_at: "2025-07-12T10:00:00Z" }]
+        : req.albumIds === "52" ? [{ id: 102, taken_at: "2025-06-21T10:00:00Z" }]
+        : req.albumIds === "53" ? [{ id: 103, taken_at: "2017-10-03T10:00:00Z" }, { id: 101, taken_at: "2025-07-12T10:00:00Z" }]
+        : [],
+    }));
+    clients.photo.createAlbum.mockResolvedValue({ id: 90, name: "Best of" });
+    clients.photo.batchUpdateAlbumPhotos.mockResolvedValue({ success: true });
+    const conversation = await createConversation({});
+    vi.mocked(chat)
+      .mockResolvedValueOnce(toolCall("list_photos", { album_ids: [51, 52], group_by: "album", per_group: 1, collect: true }))
+      .mockResolvedValueOnce(toolCall("list_photos", { album_ids: [53], group_by: "album", per_group: 2, collect: true }))
+      .mockResolvedValueOnce(toolCall("create_album", { name: "Best of", from_collected: true }))
+      .mockResolvedValueOnce(text("Ich habe das Album „Best of“ mit 3 Fotos vorgeschlagen."));
+
+    const res = await ask({ id: conversation.id, message: "Sammle aus den Alben Sommerurlaub, Gartenfest und Herbstwanderung die besten Fotos ins neue Album Best of." });
+
+    const cards = res.blocks.filter((b) => b.kind === "proposal");
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.rows[0]).toMatchObject({ tool: "create_album", count: 3, status: "pending" });
+    expect(clients.photo.batchUpdateAlbumPhotos).not.toHaveBeenCalled();
+    const [stored] = await db.select().from(assistantProposal);
+    expect(stored.arguments).toMatchObject({ name: "Best of", from_collected: true });
+    expect([...(stored.arguments as { photo_ids: number[] }).photo_ids].sort()).toEqual([101, 102, 103]);
+    expect(await collectedIds(conversation.id, "photo")).toHaveLength(3);
+
+    await executeAssistantProposal({ id: stored.id });
+    expect(clients.photo.batchUpdateAlbumPhotos).toHaveBeenCalledWith(expect.objectContaining({ albumIds: [90], action: "add" }));
+    expect(await collectedIds(conversation.id, "photo")).toEqual([]);
+  });
+
+  it("refuses from_collected on an empty collection and next to another selection", async () => {
+    const conversation = await createConversation({});
+    const inChat = { ...ctx(), conversationId: conversation.id };
+    clients.photo.listAlbums.mockResolvedValue({ albums: [] });
+    await expect(tool("create_album").run({ name: "Leer", from_collected: true }, inChat)).rejects.toThrow("empty");
+    await collect(conversation.id, "photo", [5, 6]);
+    await expect(tool("create_album").run({ name: "X", from_collected: true, from_previous_result: true }, inChat)).rejects.toThrow("whole collection");
+    // The same ids twice stay once.
+    expect(await collect(conversation.id, "photo", [6, 7])).toEqual({ added: 1, total: 3 });
+  });
 });
 
 describe("write tools", () => {
