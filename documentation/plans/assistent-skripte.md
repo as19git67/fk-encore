@@ -89,12 +89,51 @@ Then `create_album(name = "best of Lena", from_collected = true)`: one card.
   set e.g. 64 MB and a deadline.
 - Host promises can be handed in, so `await api.list_photos(...)` calls
   the real tool on the host and resolves inside.
-- It runs in a `worker_thread`, so the host can terminate it hard if the
-  interrupt handler is not reached.
+- QuickJS is only the first wall. The plan assumes it can break, so it
+  does not run in the server's process (see the next section).
+
+## If the sandbox breaks
+
+A `worker_thread` would share the server's process: its memory, its
+environment (database URL, keys) and its file system. An escape from
+QuickJS there would be an escape into the server, past every check in the
+tools. So the scripts run in a second wall that does not depend on
+QuickJS being correct:
+
+- **Own container, `script-runner`**, a small image with Node and
+  QuickJS only, next to the app in the compose files. It holds no
+  secrets: no database URL, no keys, no app code, no volumes with data.
+  `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, its own
+  unprivileged user. Its only network is an internal one to the app
+  (`internal: true`, no route out); it can reach nothing else.
+- **Limits from the kernel, not from the script**: `mem_limit`, `cpus`
+  and `pids_limit` on the container (cgroups), and inside it one child
+  process per run with its own memory limit, killed with `SIGKILL` by the
+  runner at the wall time. A runaway run hits the container's ceiling, not
+  the NAS; the app sees a failed run, nothing more.
+- **The app holds the keys and trusts nothing from the runner.** The
+  runner sends only requests of the form `{ tool, args }`. The app
+  checks each one as if the model had written it: read tool of the user's
+  areas only, `checkArguments`, the call budget of the run, a size cap on
+  the request; then runs the tool as the user. Writes are not on the list.
+  A fully broken runner can therefore do exactly what the model can do
+  today with tool calls, within the run's budget — no more.
+- **The app limits the run from its side too**: a deadline per run and a
+  cap on the size of everything it accepts back, independent of what the
+  runner reports.
+- Optional, if the NAS allows it: `runtime: runsc` (gVisor) for the
+  runner container, a third wall between the container and the host
+  kernel.
+
+What the app must not do: mount the Docker socket into the app to start a
+container per run (that hands the app, and anything that breaks into it,
+the whole host), or pass anything but plain JSON across the connection.
 
 Alternatives looked at: `isolated-vm` (V8 isolates, fast, but a native
 module that has to build for every Node version of the image), a
-container per run (strongest, but too slow and heavy for a chat turn),
+a fresh container per run (strongest, but too slow for a chat turn and
+needs the Docker socket; the long-running runner container above gives
+the same wall without either),
 Pyodide (Python, which models write well, but tens of MB per start).
 Stage 0 measures whether Gemma 4 writes JavaScript as well as Python for
 these tasks; if Python is clearly better, the choice is revisited.
@@ -139,10 +178,14 @@ these tasks; if Python is clearly better, the choice is revisited.
    runs against the mock and returns the expected ids or figures. Both
    JavaScript and Python. Decision point: go on only if the share of
    working programs beats the tool-call route on the same tasks.
-1. **Sandbox** (`assistant/script/sandbox.ts`): QuickJS in a worker, limits,
-   cancel, error mapping. Tests: escape attempts (`this.constructor`,
-   `globalThis`, prototype tricks) find nothing, endless loop and memory
-   bomb end with a clear error, a cancelled turn stops the worker.
+1. **Sandbox**: the `script-runner` container (QuickJS in a child process
+   per run, kernel limits, no secrets, internal network only) and the
+   app's side of the connection (`assistant/script/runner-client.ts`:
+   checks every request, budget, deadline, cancel, error mapping). Tests:
+   escape attempts (`this.constructor`, `globalThis`, prototype tricks)
+   find nothing; endless loop and memory bomb end with a clear error; a
+   cancelled turn kills the run; a forged request for a write tool, a
+   tool outside the user's areas or past the budget is refused by the app.
 2. **Bridge**: `data` on the read tools (photos, albums, persons first,
    then documents, bookings, meters), `api` built from the user's
    catalog, call log, limits.
