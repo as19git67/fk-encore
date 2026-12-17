@@ -40,12 +40,18 @@ import {
   type ProposalRow,
 } from "./proposals";
 import { WRITE_TOOLS_BY_NAME } from "./tools/writes";
+import { RUN_SCRIPT_NAME, scriptProposalDefinition } from "./script/run-script";
+import { configuredRunner } from "./script/runner-client";
+import { assistantSettings, setAssistantSettings, type AssistantSettings } from "./settings";
 import { fallbackTitle, suggestTitle } from "./titles";
 import { summarizedTurn, summarizeTurn, summaryNote } from "./summary";
 import { verifyByDefault } from "./verify";
 import { gateMessage, modelGate, type ModelGate } from "./model-gate";
 import { presentBlocks } from "./present";
 import type { ChatMessage, ContextUsage, RefType, ResultBlock, ResultRef, TurnEvent } from "./types";
+
+/** The write tools a card can run: the catalog's, and a program the user wanted to see first. */
+const CARD_TOOLS = new Map([...WRITE_TOOLS_BY_NAME, [RUN_SCRIPT_NAME, scriptProposalDefinition]]);
 
 /** Questions per user and window — each one may cost several model rounds. */
 const RATE_LIMIT = { maxAttempts: 20, windowMs: 10 * 60_000 };
@@ -484,6 +490,9 @@ async function answerQuestion(
     const earlierRefs = await previousRefs(conversation.id);
     // A question that goes on from an executed card follows that card's plan.
     const continued = await continuedCard(conversation.id, question);
+    // Programs the assistant writes run in the script runner, when one is set up.
+    const runner = configuredRunner();
+    const scripts = runner ? { runner, review: (await assistantSettings(Number(user.userID))).review_scripts } : undefined;
     const result = await withAiPriority(SLOT_PRIORITY, async () => runTurn({
       user,
       history: earlier.messages,
@@ -502,6 +511,7 @@ async function answerQuestion(
       signal,
       routeModel: true,
       verify: verifyByDefault(),
+      ...(scripts ? { scripts } : {}),
       ...(continued ? { continues: { steps: continued.steps } } : {}),
       withSlot: (fn) => withAiSlot("llm", SLOT_PRIORITY, "assistant", fn, undefined, signal),
       log: (entry) => log.info("assistant tool call", {
@@ -742,7 +752,7 @@ export const executeAssistantProposal = api(
   async ({ id, edits }: ExecuteProposalRequest): Promise<ProposalRow> => {
     const auth = assistantUser();
     const ctx = { user: { userID: auth.userID, permissions: auth.permissions }, today: today() };
-    const row = await executeProposal(id, ctx, WRITE_TOOLS_BY_NAME, edits).catch(proposalError);
+    const row = await executeProposal(id, ctx, CARD_TOOLS, edits).catch(proposalError);
     log.info("assistant proposal decided", { proposal_id: id, tool: row.tool, status: row.status, failed: row.error !== null });
     return row;
   },
@@ -776,9 +786,33 @@ export const undoAssistantProposal = api(
   async ({ id }: { id: number }): Promise<ProposalRow> => {
     const auth = assistantUser();
     const ctx = { user: { userID: auth.userID, permissions: auth.permissions }, today: today() };
-    const row = await undoProposal(id, ctx, WRITE_TOOLS_BY_NAME).catch(proposalError);
+    const row = await undoProposal(id, ctx, CARD_TOOLS).catch(proposalError);
     log.info("assistant action undone", { proposal_id: id, tool: row.tool, status: row.status, failed: row.error !== null });
     return row;
+  },
+);
+
+// ── settings ──────────────────────────────────────────────────────────────
+
+export interface AssistantSettingsResponse extends AssistantSettings {
+  /** Whether this installation runs programs at all (a script runner is set up). */
+  scripts_available: boolean;
+}
+
+export const getAssistantSettings = api(
+  { expose: true, method: "GET", path: "/assistant/settings", auth: true },
+  async (): Promise<AssistantSettingsResponse> => {
+    const auth = assistantUser();
+    return { ...(await assistantSettings(Number(auth.userID))), scripts_available: configuredRunner() !== null };
+  },
+);
+
+export const updateAssistantSettings = api(
+  { expose: true, method: "PUT", path: "/assistant/settings", auth: true },
+  async (req: { review_scripts?: boolean }): Promise<AssistantSettingsResponse> => {
+    const auth = assistantUser();
+    const saved = await setAssistantSettings(Number(auth.userID), req);
+    return { ...saved, scripts_available: configuredRunner() !== null };
   },
 );
 

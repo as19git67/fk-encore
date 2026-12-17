@@ -1,0 +1,16 @@
+{
+  "name": "fk-script-runner",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Runs the assistant's scripts in QuickJS, one child process per run, without secrets or network beyond the app",
+  "license": "MPL-2.0",
+  "type": "module",
+  "main": "src/main.mjs",
+  "scripts": {
+    "start": "node src/main.mjs",
+    "selftest": "node src/selftest.mjs"
+  },
+  "dependencies": {
+    "quickjs-emscripten": "0.32.0"
+  }
+}

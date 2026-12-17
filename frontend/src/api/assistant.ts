@@ -142,6 +142,22 @@ export function getModelGate(): Promise<ModelGate> {
   return apiFetch('/assistant/model-gate')
 }
 
+/** The assistant's settings of the signed-in user. */
+export interface AssistantSettings {
+  /** A program the assistant writes is shown on a card and runs only after "Ausführen". */
+  review_scripts: boolean
+  /** Whether this installation runs programs at all. */
+  scripts_available: boolean
+}
+
+export function getAssistantSettings(): Promise<AssistantSettings> {
+  return apiFetch('/assistant/settings')
+}
+
+export function updateAssistantSettings(changes: Partial<Pick<AssistantSettings, 'review_scripts'>>): Promise<AssistantSettings> {
+  return apiFetch('/assistant/settings', { method: 'PUT', body: JSON.stringify(changes) })
+}
+
 export function listConversations(): Promise<{ conversations: ConversationSummary[] }> {
   return apiFetch('/assistant/conversations')
 }
@@ -181,6 +197,8 @@ export interface Proposal {
   letter: LetterDraft | null
   /** A text document the proposal would file: title and Markdown. */
   text_document: { title: string; markdown: string } | null
+  /** A program the assistant wrote: the code that runs on "Ausführen" and what it is for. */
+  script?: { code: string; purpose: string } | null
   /** A collage the proposal would render; afterwards the photo it became. */
   collage?: CollagePreview | null
   /** What the assistant goes on with once the card ran; the page asks it to right after "Ausführen". */

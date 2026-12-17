@@ -5070,6 +5070,20 @@ export const assistantCollected = pgTable(
   (table) => [primaryKey({ columns: [table.conversation_id, table.type, table.item_id] })],
 );
 
+/** Settings of the assistant per user (`assistant/settings.ts`). */
+export const assistantUserPref = pgTable(
+  "assistant_user_pref",
+  {
+    user_id: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    value: jsonb("value").notNull().$type<unknown>(),
+    updated_at: timestamp("updated_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.user_id, table.key] })],
+);
+
 /**
  * One turn in the OpenAI shape the agent loop replays: `user`, `assistant`
  * (text or `tool_calls`) and `tool` (a compact result for the model).

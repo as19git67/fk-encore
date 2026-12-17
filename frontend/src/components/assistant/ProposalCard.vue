@@ -224,6 +224,17 @@ async function decide(action: 'execute' | 'discard') {
       >
         <MarkdownView :source="current.text_document.markdown" />
       </div>
+      <div v-if="current.script" class="proposal-script">
+        <p class="proposal-script-purpose">{{ current.script.purpose }}</p>
+        <pre
+          class="proposal-script-code"
+          tabindex="0"
+          :aria-label="`Programm: ${current.script.purpose}`"
+        ><code>{{ current.script.code }}</code></pre>
+        <p v-if="current.status === 'pending'" class="proposal-script-note">
+          Das Programm liest nur, als du, und legt höchstens Fotos für die nächste Karte beiseite. Es läuft erst, wenn du „Ausführen“ drückst.
+        </p>
+      </div>
       <p v-if="current.continuation && current.status === 'pending'" class="proposal-next">
         <i class="pi pi-arrow-right" aria-hidden="true" />
         <span>Nach dem Ausführen mache ich weiter: {{ current.continuation }}</span>
@@ -347,6 +358,31 @@ async function decide(action: 'execute' | 'discard') {
 }
 .proposal-text:focus-visible {
   outline: var(--focus-ring);
+}
+
+.proposal-script-purpose {
+  margin: 0 0 var(--space-2);
+  color: var(--p-text-muted-color);
+}
+.proposal-script-code {
+  margin: 0;
+  max-height: 20rem;
+  overflow: auto;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--p-content-border-color);
+  border-radius: 6px;
+  background: var(--p-content-hover-background);
+  font-size: var(--text-xs);
+  white-space: pre;
+  outline-offset: var(--focus-ring-offset-inset);
+}
+.proposal-script-code:focus-visible {
+  outline: var(--focus-ring);
+}
+.proposal-script-note {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-xs);
+  color: var(--p-text-muted-color);
 }
 
 .proposal {

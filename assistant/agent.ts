@@ -27,6 +27,8 @@ import { accessSection, saysPermissionMissing, userAccess } from "./access";
 import { checkRequest, earlierResults, MAX_FAILED_CHECKS, parseVerdict, turnResults, ungroundedNudge, unverifiedNote, wrongAreaNudge, type Verdict } from "./verify";
 import { argumentError, checkArguments } from "./arguments";
 import { calculateDefinition, CALCULATE_NAME, runCalculate } from "./calculate";
+import { RUN_SCRIPT_NAME, runScriptDefinition, runUserScript, scriptArgs, scriptDigest, scriptProposalTool, scriptResultText } from "./script/run-script";
+import type { ScriptRunner } from "./script/runner-client";
 import { AREAS, AREA_IDS, areaById, homeOf, toolsOfArea, type Area, type AreaId } from "./areas/index";
 import { route, type RoutingStage } from "./router";
 import { contextSection, type ContextRef } from "./briefs";
@@ -350,6 +352,26 @@ export function otherAreasSection(areas: Area[]): string | null {
 }
 
 /**
+ * When to write a program (documentation/plans/assistent-skripte.md). Only
+ * in the prompt when a script runner is set up; last, so the cached prefix
+ * of the rest stays the same.
+ */
+export const SCRIPT_RULES = `Programs (${RUN_SCRIPT_NAME}): when a request needs a loop over many items — each album of a period, each person, each month or year — or a condition per item ("only albums Lena is in"), write one program instead of many tool calls. Its body is async JavaScript: \`await api.<read tool>({ ...the tool's own arguments })\` returns { rows, ids, total }; \`await collect("photo", ids)\` puts photos aside for the card at the end; \`log(...)\` notes progress; \`return\` counts or ids, never whole rows. Example — "aus jedem Album seit 2005, in dem Lena ist, die 5 % besten, nicht ähnlichen Fotos ins Album beste Lena":
+const lena = (await api.list_persons({})).rows.find((p) => p.name === "Lena");
+if (!lena) return { error: "Lena not found" };
+const albums = await api.list_albums({ date_from: "2005-01-01" });
+let used = 0;
+for (const a of albums.rows) {
+  const hit = await api.list_photos({ album_ids: [a.id], person_ids: [lena.id], limit: 1 });
+  if (!hit.total) continue;
+  const best = await api.list_photos({ album_ids: [a.id], group_by: "album", per_group_percent: 5, rank_by: "quality", direction: "desc", distinct: true });
+  await collect("photo", best.ids);
+  used++;
+}
+return { albums: used, of: albums.rows.length };
+Then one create_album(name = "beste Lena", from_collected = true) makes the card. A failed program comes back with its line and message: fix it and run it again. Write tools are not in api.`;
+
+/**
  * The system prompt of a turn. The fixed part comes first, so llama-server's
  * prompt cache reuses it across turns and users: the general rules, then the
  * day, then this user's access and working set, then the areas in play with
@@ -365,6 +387,7 @@ export function buildSystemPrompt(
   permissions?: readonly string[],
   areas: readonly AreaId[] = AREA_IDS,
   otherAreas: readonly AreaId[] = [],
+  scripts = false,
 ): string {
   const active = AREAS.filter((a) => areas.includes(a.id));
   const others = AREAS.filter((a) => otherAreas.includes(a.id));
@@ -387,6 +410,7 @@ export function buildSystemPrompt(
     `${how}\n${catalog}`,
     examplesSection(active),
     otherAreasSection(others),
+    scripts ? SCRIPT_RULES : null,
   ];
   return sections.filter((s): s is string => !!s).join("\n\n");
 }
@@ -620,6 +644,12 @@ export interface TurnInput {
    * plans anew — the words "X, dann Y" carry no chain word the router knows.
    */
   continues?: { steps: Array<{ tool: string; goal: string }> };
+  /**
+   * Programs the model may write (`run_script`), when a script runner is set
+   * up. `review`: the user's setting to see a program on a card before it
+   * runs; the call then becomes that card.
+   */
+  scripts?: { runner: ScriptRunner; review: boolean; memory?: boolean };
 }
 
 export interface TurnResult {
@@ -1014,7 +1044,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   });
   /** The steps an executed card left open, as far as this user may still call their tools. */
   const carriedSteps = (input.continues?.steps ?? [])
-    .filter((s) => s.tool === CALCULATE_NAME || tools.some((t) => t.name === s.tool))
+    .filter((s) => s.tool === CALCULATE_NAME || (s.tool === RUN_SCRIPT_NAME && !!input.scripts) || tools.some((t) => t.name === s.tool))
     .slice(0, PLAN_STEPS_MAX);
   for (const step of carriedSteps) {
     const home = homeOf(step.tool);
@@ -1040,7 +1070,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const messages: ChatMessage[] = [
     {
       role: "system",
-      content: buildSystemPrompt(firstTools, now, deferred, input.context?.briefs, input.user.permissions, routing.areas, switchable()),
+      content: buildSystemPrompt(firstTools, now, deferred, input.context?.briefs, input.user.permissions, routing.areas, switchable(), !!input.scripts && firstTools.length > 0),
     },
     ...input.history,
     { role: "user", content: input.question },
@@ -1177,6 +1207,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       ...(withPlan ? [planDefinition] : []),
       // A user without any data tool has no figures to compute with.
       ...(tools.length ? [calculateDefinition] : []),
+      ...(tools.length && input.scripts ? [runScriptDefinition] : []),
       ...[...offered.values()].map(toolDefinition),
     ];
   };
@@ -1202,7 +1233,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   let carried: ChatReply | null = null;
   const planNames = firstTools.map((t) => t.name);
   // A plan may end in a calculation on what the steps before it found.
-  const planDefinition = writePlanDefinition([...planNames, CALCULATE_NAME]);
+  const loopTools = [CALCULATE_NAME, ...(input.scripts && tools.length ? [RUN_SCRIPT_NAME] : [])];
+  const planDefinition = writePlanDefinition([...planNames, ...loopTools]);
   if (carriedSteps.length) {
     // The plan the earlier turn wrote and left open behind its card: the
     // same plan goes on, entered as if this turn had written it.
@@ -1228,7 +1260,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         ...(PLAN_THINKING ? { thinking: true } : {}),
       });
       planRounds = 1;
-      plan = parsePlan(reply, new Set([...planNames, CALCULATE_NAME]));
+      plan = parsePlan(reply, new Set([...planNames, ...loopTools]));
       const call = reply.tool_calls.find((c) => c.function.name === WRITE_PLAN_NAME);
       planOutcome = plan && call ? "plan" : "none";
       if (!(plan && call) && reply.tool_calls.some((c) => c.function.name !== WRITE_PLAN_NAME)) {
@@ -1500,6 +1532,56 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         if (!error) ranOk.push(name);
         emit({ type: "tool_result", tool: name, rowCount: error ? 0 : 1, ...(error ? { error } : {}) });
         input.log?.({ tool: name, arguments: args, rows: error ? 0 : 1, ms: 0, ...(error ? { error } : {}) });
+        continue;
+      }
+      if (name === RUN_SCRIPT_NAME && input.scripts && tools.length) {
+        // A program over the read tools (documentation/plans/assistent-skripte.md):
+        // run in the script runner, or shown on a card first when the user wants that.
+        emit({ type: "tool_start", tool: name, arguments: args });
+        const started = Date.now();
+        const parsed = scriptArgs(args);
+        if (typeof parsed === "string") {
+          result(parsed);
+          emit({ type: "tool_result", tool: name, rowCount: 0, error: parsed });
+          input.log?.({ tool: name, arguments: { purpose: args.purpose }, rows: 0, ms: 0, error: parsed });
+          continue;
+        }
+        if (input.scripts.review) {
+          try {
+            const outcome = await scriptProposalTool.run(args, ctx);
+            digests.set(call.id, outcome.digest);
+            toolResults[call.id] = { digest: outcome.digest };
+            const block = outcome.block ? presentBlock(outcome.block) : undefined;
+            if (block) blocks.push(block);
+            result(outcome.text);
+            ranOk.push(name);
+            emit({ type: "tool_result", tool: name, rowCount: outcome.rowCount, block });
+            input.log?.({ tool: name, arguments: { purpose: parsed.purpose }, rows: outcome.rowCount, ms: Date.now() - started });
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            result(`error: ${name} failed: ${message}`);
+            emit({ type: "tool_result", tool: name, rowCount: 0, error: message });
+            input.log?.({ tool: name, arguments: { purpose: parsed.purpose }, rows: 0, ms: Date.now() - started, error: message });
+          }
+          continue;
+        }
+        const report = await runUserScript(parsed, { runner: input.scripts.runner, tools, ctx, signal: input.signal, memory: input.scripts.memory });
+        input.signal?.throwIfAborted();
+        const text = scriptResultText(report);
+        const digest = scriptDigest(report);
+        result(text);
+        digests.set(call.id, digest);
+        toolResults[call.id] = { digest };
+        // A program that collected is a loop at work: it keeps its rounds like a collecting call.
+        if (report.collected > 0 && !extended && maxRounds < loopCap) {
+          maxRounds = Math.min(loopCap, maxRounds + ROUNDS_PER_COLLECT);
+          extended = true;
+        }
+        const error = report.outcome.ok ? undefined : report.outcome.error;
+        if (!error) ranOk.push(name);
+        emit({ type: "tool_result", tool: name, rowCount: report.outcome.calls, ...(error ? { error } : {}) });
+        input.log?.({ tool: name, arguments: { purpose: parsed.purpose, code: parsed.code, calls: report.outcome.calls }, rows: report.outcome.calls, ms: report.ms, ...(error ? { error } : {}) });
+        for (const c of report.trace) input.log?.({ tool: `${name}>${c.tool}`, arguments: {}, rows: c.rows, ms: 0, ...(c.error ? { error: c.error } : {}) });
         continue;
       }
       const key = `${name}:${canonical(args)}`;

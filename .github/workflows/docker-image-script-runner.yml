@@ -1,0 +1,119 @@
+name: Docker Image CI - Script Runner
+
+on:
+  push:
+    branches: [ "main" ]
+    tags:
+      - '*'
+    paths:
+      - 'script-runner/**'
+      - '.github/workflows/docker-image-script-runner.yml'
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - 'script-runner/**'
+      - '.github/workflows/docker-image-script-runner.yml'
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}/script-runner
+
+jobs:
+
+  build:
+
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to the container registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata (tags, labels) for Docker
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', 'main') }}
+            type=raw,value=test,enable=${{ github.event_name == 'pull_request' }}
+            type=semver,pattern={{version}}
+
+      - name: Build for the self-test (amd64)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./script-runner
+          load: true
+          platforms: linux/amd64
+          tags: fk-smoke-test:local
+
+      # The self-test runs a program that calls a tool, one that looks for
+      # the host, and an endless loop — inside the image, under the same
+      # restrictions the compose file sets (read-only, no capabilities, no
+      # network), so the image is proven to work the way it is deployed.
+      - name: Self-test the built image
+        run: |
+          docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            --network none --pids-limit 64 --memory 768m --tmpfs /tmp:size=16m \
+            fk-smoke-test:local node src/selftest.mjs
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./script-runner
+          push: true
+          platforms: linux/amd64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Deploy to TrueNAS (test)
+        if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
+        run: |
+          curl -f -X POST \
+            --retry 5 \
+            --retry-delay 10 \
+            --retry-all-errors \
+            -H "Authorization: Bearer ${{ secrets.WATCHTOWER_TOKEN }}" \
+            ${{ secrets.WATCHTOWER_URL_TEST }}/v1/update
+
+      - name: Deploy to TrueNAS (latest)
+        if: github.ref == 'refs/heads/main'
+        run: |
+          curl -f -X POST \
+            --retry 5 \
+            --retry-delay 10 \
+            --retry-all-errors \
+            -H "Authorization: Bearer ${{ secrets.WATCHTOWER_TOKEN }}" \
+            ${{ secrets.WATCHTOWER_URL_PROD }}/v1/update
+
+      - name: Deploy to TrueNAS (demo)
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          WATCHTOWER_URL_DEMO: ${{ secrets.WATCHTOWER_URL_DEMO }}
+          WATCHTOWER_TOKEN: ${{ secrets.WATCHTOWER_TOKEN }}
+        run: |
+          if [ -z "$WATCHTOWER_URL_DEMO" ]; then
+            echo "WATCHTOWER_URL_DEMO is not set, no demo to update"
+            exit 0
+          fi
+          curl -f -X POST \
+            --retry 5 \
+            --retry-delay 10 \
+            --retry-all-errors \
+            -H "Authorization: Bearer $WATCHTOWER_TOKEN" \
+            "$WATCHTOWER_URL_DEMO/v1/update" \
+            || echo "::warning::The demo stack did not take the update"

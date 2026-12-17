@@ -51,6 +51,9 @@ struct ProposalCardView: View {
                 if let document = current.text_document, current.isPending {
                     TextDocumentPreviewView(document: document)
                 }
+                if let script = current.script {
+                    ScriptPreviewView(script: script, pending: current.isPending)
+                }
                 if let continuation = current.continuation, current.isPending {
                     Label("Nach dem Ausführen mache ich weiter: \(continuation)", systemImage: "arrow.right")
                         .font(.footnote)
@@ -303,6 +306,35 @@ private struct TextDocumentPreviewView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityLabel("Text von „\(document.title)“")
+    }
+}
+
+/// A program the assistant wrote: what it is for and its code, before it runs.
+private struct ScriptPreviewView: View {
+    let script: ScriptPreview
+    let pending: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(script.purpose).font(.footnote).foregroundStyle(.secondary)
+            ScrollView([.vertical, .horizontal]) {
+                Text(script.code)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .frame(maxHeight: 240)
+            if pending {
+                Text("Das Programm liest nur, als du, und legt höchstens Fotos für die nächste Karte beiseite. Es läuft erst, wenn du „Ausführen“ drückst.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Programm: \(script.purpose)")
     }
 }
 

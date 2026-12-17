@@ -43,6 +43,7 @@ import { requirePermission } from "../user/auth-handler";
 import { withAiSlot } from "../ai-queue/slot-helper";
 import { allTools, catalogFor } from "./catalog";
 import { chat } from "./llm-client";
+import { configuredRunner } from "./script/runner-client";
 import { BENCH_CASES, BENCH_TODAY, type BenchCase } from "./bench/cases";
 import { BenchCancelledError, runBenchCase, type CaseRun } from "./bench/runner";
 import { summarize, type BenchSummary } from "./bench/scoring";
@@ -272,7 +273,8 @@ export const startBenchmarkRun = api(
 
     const data = dataSource(req.data);
     const wanted = req.case_ids?.length ? new Set(req.case_ids) : null;
-    const pool = casesOf(data);
+    // A case for programs needs the script runner of this installation.
+    const pool = casesOf(data).filter((c) => !c.scripts || configuredRunner() !== null);
     const cases = wanted ? pool.filter((c) => wanted.has(c.id)) : pool;
     if (!cases.length) throw APIError.invalidArgument("no known case selected");
 
@@ -501,6 +503,7 @@ async function execute(runId: number, cases: BenchCase[], device: BenchDevice, s
         tools,
         realTools: opts.realTools,
         user: benchAs,
+        scripts: configuredRunner() ?? undefined,
         signal,
         withSlot: (fn) => withAiSlot("llm", SLOT_PRIORITY, "assistant-benchmark", fn),
       });

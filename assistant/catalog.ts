@@ -145,6 +145,7 @@ function generatedTool(entry: AllowlistEntry, op: OpenApiOperation): ToolSpec {
         text: table(columns, rows.map((r) => columns.map((c) => toCell(r[c])))),
         digest: digestOf(entry.name, rows.length, ids),
         rowCount: rows.length,
+        data: rows.map((r) => Object.fromEntries(columns.map((c) => [c, r[c] ?? null]))),
         block: { kind: "table", tool: entry.name, rows: rows.slice(0, 60).map((r) => Object.fromEntries(columns.map((c) => [c, r[c] ?? null]))) },
       };
     },

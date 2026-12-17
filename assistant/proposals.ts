@@ -57,6 +57,8 @@ export interface WriteToolDefinition {
   edit?(args: Record<string, unknown>, edits: ProposalEdits): Record<string, unknown>;
   /** The text document the card shows, for a tool that files one. */
   preview?(args: Record<string, unknown>): TextDocumentPreview;
+  /** The program the card shows, for a script the user reviews first (`run_script`). */
+  script?(args: Record<string, unknown>): ScriptPreview;
   /** The collage the card previews and lets the user change; `result` once it ran. */
   collage?(args: Record<string, unknown>, result: Record<string, unknown> | null): CollagePreview;
   /**
@@ -98,6 +100,12 @@ export interface CollageEdits {
 }
 
 /** A text document as the card shows it before it is filed. */
+/** A program the card shows before it runs. */
+export interface ScriptPreview {
+  code: string;
+  purpose: string;
+}
+
 export interface TextDocumentPreview {
   title: string;
   markdown: string;
@@ -166,6 +174,8 @@ export interface ProposalRow {
   text_document: TextDocumentPreview | null;
   /** Set for a collage: what will be rendered, and afterwards the photo it became. */
   collage: CollagePreview | null;
+  /** Set for a program: the code that runs on "Ausführen". */
+  script: ScriptPreview | null;
   /** The action ran without a card's "Ausführen" (a note, a line added to one). */
   immediate: boolean;
   /** "Rückgängig" is offered: it ran and its tool can take it back. */
@@ -192,6 +202,14 @@ const previewers = new Map<string, (args: Record<string, unknown>) => TextDocume
 function textDocumentOf(tool: string, args: Record<string, unknown>): TextDocumentPreview | null {
   const preview = previewers.get(tool);
   return preview ? preview(args) : null;
+}
+
+/** Per tool, the program its stored arguments run. */
+const scripters = new Map<string, (args: Record<string, unknown>) => ScriptPreview>();
+
+function scriptOf(tool: string, args: Record<string, unknown>): ScriptPreview | null {
+  const script = scripters.get(tool);
+  return script ? script(args) : null;
 }
 
 /** Per tool, whether it runs at once and whether it can be taken back. */
@@ -278,6 +296,7 @@ export function writeTool(def: WriteToolDefinition): ToolSpec {
   if (def.draft) drafters.set(def.name, def.draft.bind(def));
   if (def.preview) previewers.set(def.name, def.preview.bind(def));
   if (def.collage) collagers.set(def.name, def.collage.bind(def));
+  if (def.script) scripters.set(def.name, def.script.bind(def));
   if (def.immediate && !def.undo) throw new Error(`${def.name} runs at once and needs an undo`);
   if (def.immediate) immediateTools.add(def.name);
   if (def.undo) undoableTools.add(def.name);
@@ -322,6 +341,7 @@ export function writeTool(def: WriteToolDefinition): ToolSpec {
         letter: letterOf(def.name, prepared.arguments),
         text_document: textDocumentOf(def.name, prepared.arguments),
         collage: collageOf(def.name, prepared.arguments),
+        script: scriptOf(def.name, prepared.arguments),
         immediate: false,
         undoable: false,
         continuation,
@@ -569,6 +589,7 @@ export function toRow(row: typeof assistantProposal.$inferSelect): ProposalRow {
     letter: letterOf(row.tool, row.arguments),
     text_document: textDocumentOf(row.tool, row.arguments),
     collage: collageOf(row.tool, row.arguments, row.status === "executed" ? (row.result as Record<string, unknown> | null) : null),
+    script: scriptOf(row.tool, row.arguments),
     immediate: immediateTools.has(row.tool),
     undoable: row.status === "executed" && undoableTools.has(row.tool),
     continuation: row.status === "discarded" || row.status === "undone" ? null : row.continuation ?? null,

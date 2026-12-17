@@ -138,6 +138,11 @@ export interface ToolOutcome {
    * and without rows gets the loop's general hint.
    */
   hint?: string;
+  /**
+   * The rows as data for a script (`run_script`): plain objects with the
+   * fields a loop needs. Without it a script gets the block's rows.
+   */
+  data?: Record<string, unknown>[];
   /** How many objects the call put aside in the chat's collection that were not there yet (`collect`). */
   collected?: number;
   /** With `hint` on no rows: the arguments the hint says to drop and keep, for the loop's guard on the next call. */
