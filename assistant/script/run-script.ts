@@ -59,6 +59,40 @@ export function scriptArgs(args: Record<string, unknown>): ScriptArgs | string {
   return { code, purpose };
 }
 
+/**
+ * The ids a program writes as numbers (`person_ids: [41]`, `const maxId = 41`,
+ * `a.id === 52`) that no text the model was shown holds: a person, album or
+ * account id it made up (feedback-15: an id from memory matched nothing and
+ * the program collected nothing). An id an earlier tool result named is fine;
+ * one the user typed or the working set holds is too, since `seen` holds them.
+ */
+export function guessedIds(code: string, seen: string): number[] {
+  const found = new Set<number>();
+  const add = (n: string) => {
+    const id = Number(n);
+    if (Number.isInteger(id) && id > 0) found.add(id);
+  };
+  const LIST = /\b(?:\w*_ids|\w*Ids)\s*[:=]\s*\[([\d\s,]+)\]/g;
+  const ONE = /(?:\b(?:\w*_id|\w*Id|id)\s*(?::|=(?!=))|\b(?:\w*_id|\w*Id|id)\s*[!=]==?)\s*(\d+)\b/g;
+  for (const m of code.matchAll(LIST)) for (const n of m[1].split(",")) if (n.trim()) add(n.trim());
+  for (const m of code.matchAll(ONE)) add(m[1]);
+  // A number held in a variable first: `const max = 41; … person_ids: [max]`.
+  const USED = /\b(?:\w*_ids|\w*Ids)\s*:\s*\[([\w\s,]+)\]|\b(?:\w*_id|\w*Id)\s*:\s*([A-Za-z_$][\w$]*)/g;
+  for (const m of code.matchAll(USED)) {
+    const names = (m[1] ?? m[2] ?? "").split(",").map((n) => n.trim()).filter((n) => /^[A-Za-z_$][\w$]*$/.test(n));
+    for (const name of names) {
+      const held = new RegExp(`\\b(?:const|let|var)\\s+${name.replace(/\$/g, "\\$")}\\s*=\\s*(\\d+)\\s*[;\\n]`).exec(code);
+      if (held) add(held[1]);
+    }
+  }
+  return [...found].filter((id) => !new RegExp(`(?<![\\d.])${id}(?!\\d|\\.\\d)`).test(seen)).sort((a, b) => a - b);
+}
+
+/** What the model reads back when its program names ids nobody showed it. */
+export function guessedIdsError(ids: number[]): string {
+  return `error: the program was not run: it names ${ids.length === 1 ? "the id" : "the ids"} ${ids.join(", ")}, which no tool result of this chat showed. Never guess an id: look the person, album or account up by its name inside the program (api.list_persons, api.list_albums …) and use the id it returns, or call that tool first.`;
+}
+
 export interface ScriptRunReport {
   outcome: ScriptOutcome;
   /** Objects newly put aside, and the collection's size afterwards. */

@@ -55,6 +55,8 @@ export interface ScriptCallTrace {
   personIds?: number[];
   /** The tool's own hint on an empty result (which filter left nothing). */
   hint?: string;
+  /** The arguments of a read tool's call, for the trace the benchmark scores. */
+  args?: Record<string, unknown>;
 }
 
 /**
@@ -108,6 +110,7 @@ export function scriptBridge(tools: ToolSpec[], ctx: ToolContext, self: string, 
       trace.push({
         tool: name,
         rows: outcome.rowCount,
+        args,
         ...(personIds?.length ? { personIds } : {}),
         ...(outcome.rowCount === 0 && outcome.hint ? { hint: outcome.hint } : {}),
       });

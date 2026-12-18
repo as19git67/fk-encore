@@ -179,6 +179,19 @@ these tasks; if Python is clearly better, the choice is revisited.
   area, no rule per task.
 - The answer shows the script collapsed under "Schritte", so the user can
   see what was done.
+- A program that writes an id as a number (`person_ids: [41]`,
+  `const maxId = 41`, `p.id === 41`) runs only if something the model was
+  shown names that number: a tool result, the question, the working set.
+  What an earlier program returned does not count, since it may only echo
+  its own guess. Otherwise the call comes back unrun, telling the model to
+  look the name up inside the program (`guessedIds` in
+  `assistant/script/run-script.ts`, `shownText` in `agent.ts`). An id that
+  `list_persons` showed before the program is no guess and runs.
+- "Albums Lena is in" only chooses the albums: the pick inside an album
+  carries no `person_ids` (the owner's rule of 2026-12-15). The example in
+  the rules says so, and the benchmark fails a program whose ranking call
+  still filters on the person (`forbidAny` on `run_script>list_photos`; the
+  calls a program makes go into the trace with their arguments).
 
 ## Seeing a program before it runs
 
