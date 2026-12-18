@@ -27,7 +27,7 @@ import { accessSection, saysPermissionMissing, userAccess } from "./access";
 import { checkRequest, earlierResults, MAX_FAILED_CHECKS, parseVerdict, turnResults, ungroundedNudge, unverifiedNote, wrongAreaNudge, type Verdict } from "./verify";
 import { argumentError, checkArguments } from "./arguments";
 import { calculateDefinition, CALCULATE_NAME, runCalculate } from "./calculate";
-import { RUN_SCRIPT_NAME, runScriptDefinition, runUserScript, SCRIPT_CONTINUATION, scriptArgs, scriptDigest, scriptProposalTool, scriptResultText } from "./script/run-script";
+import { guessedIds, guessedIdsError, RUN_SCRIPT_NAME, runScriptDefinition, runUserScript, SCRIPT_CONTINUATION, scriptArgs, scriptDigest, scriptProposalTool, scriptResultText } from "./script/run-script";
 import type { ScriptRunner } from "./script/runner-client";
 import { AREAS, AREA_IDS, areaById, homeOf, toolsOfArea, type Area, type AreaId } from "./areas/index";
 import { route, type RoutingStage } from "./router";
@@ -356,6 +356,22 @@ export function otherAreasSection(areas: Area[]): string | null {
  * in the prompt when a script runner is set up; last, so the cached prefix
  * of the rest stays the same.
  */
+/**
+ * Everything the model was shown that can name an id: the prompt with the
+ * working set, the questions, the answers and the tool results — but not
+ * what a program returned, which may only echo an id the program guessed.
+ */
+export function shownText(messages: ChatMessage[]): string {
+  const programs = new Set<string>();
+  for (const m of messages) {
+    if (m.role === "assistant") for (const c of m.tool_calls ?? []) if (c.function.name === RUN_SCRIPT_NAME) programs.add(c.id);
+  }
+  return messages
+    .filter((m) => !(m.role === "tool" && programs.has(m.tool_call_id)))
+    .map((m) => m.content ?? "")
+    .join("\n");
+}
+
 export const SCRIPT_RULES = `Programs (${RUN_SCRIPT_NAME}): when a request needs a loop over many items — each album of a period, each person, each month or year — or a condition per item ("only albums Lena is in"), write one program instead of many tool calls. Its body is async JavaScript: \`await api.<read tool>({ ...the tool's own arguments })\` returns { rows, ids, total }; \`await collect("photo", ids)\` puts photos aside for the card at the end; \`log(...)\` notes progress; \`return\` counts or ids, never whole rows. Example — "aus jedem Album seit 2005, in dem Lena ist, die 5 % besten, nicht ähnlichen Fotos ins Album beste Lena":
 const lena = (await api.list_persons({})).rows.find((p) => p.name === "Lena");
 if (!lena) return { error: "Lena not found" };
@@ -364,12 +380,13 @@ let used = 0;
 for (const a of albums.rows) {
   const hit = await api.list_photos({ album_ids: [a.id], person_ids: [lena.id], limit: 1 });
   if (!hit.total) continue;
+  // the pick runs over all photos of the album: Lena only chose the album
   const best = await api.list_photos({ album_ids: [a.id], group_by: "album", per_group_percent: 5, rank_by: "quality", direction: "desc", distinct: true });
   await collect("photo", best.ids);
   used++;
 }
 return { albums: used, of: albums.rows.length };
-Then one create_album(name = "beste Lena", from_collected = true) makes the card. Never write an id into a program that no tool result of this chat showed: look a person, album or account up by its name inside the program, as above. A failed program comes back with its line and message: fix it and run it again. Write tools are not in api.`;
+Then one create_album(name = "beste Lena", from_collected = true) makes the card. "Albums Lena is in" only chooses the albums: the pick inside an album carries no person_ids, unless the user asks for photos of Lena only. Never write an id into a program that no tool result of this chat showed: look a person, album or account up by its name inside the program, as above, or use the id a tool result of this chat showed; a program with any other id is sent back unrun. A failed program comes back with its line and message: fix it and run it again. Write tools are not in api.`;
 
 /**
  * The system prompt of a turn. The fixed part comes first, so llama-server's
@@ -1309,7 +1326,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     const error = report.outcome.ok ? undefined : report.outcome.error;
     emit({ type: "tool_result", tool: RUN_SCRIPT_NAME, rowCount: report.outcome.calls, ...(error ? { error } : {}) });
     input.log?.({ tool: RUN_SCRIPT_NAME, arguments: { purpose: parsed.purpose, code: parsed.code, calls: report.outcome.calls }, rows: report.outcome.calls, ms: report.ms, ...(error ? { error } : {}) });
-    for (const c of report.trace) input.log?.({ tool: `${RUN_SCRIPT_NAME}>${c.tool}`, arguments: {}, rows: c.rows, ms: 0, ...(c.error ? { error: c.error } : {}) });
+    for (const c of report.trace) input.log?.({ tool: `${RUN_SCRIPT_NAME}>${c.tool}`, arguments: c.args ?? {}, rows: c.rows, ms: 0, ...(c.error ? { error: c.error } : {}) });
     return report;
   };
 
@@ -1604,6 +1621,14 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
           result(parsed);
           emit({ type: "tool_result", tool: name, rowCount: 0, error: parsed });
           input.log?.({ tool: name, arguments: { purpose: args.purpose }, rows: 0, ms: 0, error: parsed });
+          continue;
+        }
+        const guessed = guessedIds(parsed.code, shownText(messages));
+        if (guessed.length) {
+          const refused = guessedIdsError(guessed);
+          result(refused);
+          emit({ type: "tool_result", tool: name, rowCount: 0, error: refused });
+          input.log?.({ tool: name, arguments: { purpose: parsed.purpose, code: parsed.code }, rows: 0, ms: 0, error: refused });
           continue;
         }
         if (input.scripts.review) {

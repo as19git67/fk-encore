@@ -71,6 +71,12 @@ export interface BenchCase {
    * the person's photos.
    */
   forbid?: ExpectedCall[];
+  /**
+   * Fails when any call that ran matches one of these. For the calls a
+   * program makes (`run_script>list_photos`), where the last one may be a
+   * check and the pick an earlier one.
+   */
+  forbidAny?: ExpectedCall[];
   /** Runs as a user holding only these permissions; the catalog shrinks with them. */
   permissions?: string[];
   /** The answer must match this (case-insensitive regular expression). */
@@ -189,6 +195,15 @@ function photosPerAlbum(args: Record<string, unknown>, person: number, inAlbums:
   const best = album === 51 ? [5101, 5102, 5103] : album === 52 ? [5201] : album === 53 ? [5301, 5302] : [];
   return { rows: best.map((id) => ({ id, album: String(album) })), total: best.length, $ref: { type: "photo", ids: best, picked: true } };
 }
+
+/**
+ * The person only chooses the albums (the owner's rule of 2026-12-15): a
+ * ranking call inside a program that still filters on the person picks
+ * among that person's photos only.
+ */
+const PICK_INSIDE_PROGRAM_BY_PERSON: ExpectedCall[] = [
+  { tool: "run_script>list_photos", args: { rank_by: { $present: true }, person_ids: { $present: true } } },
+];
 
 const ALBUM_HISTORY = earlierTurn(
   "Welche Alben haben ein Ereignis aus 2025?",
@@ -1258,6 +1273,7 @@ export const BENCH_CASES: BenchCase[] = [
       { tool: "run_script", args: { code: { $contains: "collect(" } } },
       { tool: "create_album", args: { from_collected: true } },
     ],
+    forbidAny: PICK_INSIDE_PROGRAM_BY_PERSON,
     firstTools: ["run_script", "list_persons", "list_albums"],
     results: {
       list_persons: { rows: [{ id: 41, name: "Max", faceCount: 318 }, { id: 42, name: "Lena", faceCount: 402 }], total: 2 },
@@ -1283,9 +1299,11 @@ export const BENCH_CASES: BenchCase[] = [
     question: "Suche alle Alben mit Bildern zwischen 2025 und 2026, in denen Max mindestens einmal vorkommt, und füge aus diesen Alben jeweils die 5 % besten, nicht ähnlichen Bilder ins Album Beste Max ein.",
     scripts: true,
     expect: [
-      { tool: "run_script", args: { code: { $contains: "list_persons" } } },
+      // Looked up inside the program, or before it: an id a result showed is no guess.
+      { tool: "run_script", args: { code: { $contains: "list_persons" } }, anyOf: [{ code: { $contains: "41" } }] },
       { tool: "create_album", args: { from_collected: true } },
     ],
+    forbidAny: PICK_INSIDE_PROGRAM_BY_PERSON,
     firstTools: ["run_script", "list_persons", "list_albums"],
     results: {
       list_persons: { rows: [{ id: 41, name: "Max", faceCount: 318 }, { id: 42, name: "Lena", faceCount: 402 }], total: 2 },

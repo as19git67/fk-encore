@@ -41,10 +41,11 @@ function text(content: string): ChatReply {
 }
 
 const PROGRAM = [
+  "const lena = (await api.list_persons({})).rows.find((p) => p.name === 'Lena');",
   "const albums = await api.list_albums({});",
   "let used = 0;",
   "for (const a of albums.rows) {",
-  "  const hit = await api.list_photos({ album_ids: [a.id], person_ids: [41], limit: 1 });",
+  "  const hit = await api.list_photos({ album_ids: [a.id], person_ids: [lena.id], limit: 1 });",
   "  if (!hit.total) continue;",
   "  const best = await api.list_photos({ album_ids: [a.id], group_by: 'album', per_group: 1, rank_by: 'quality', direction: 'desc' });",
   "  await collect('photo', best.ids);",
@@ -78,6 +79,7 @@ beforeEach(async () => {
   __resetRateLimiterForTests();
   __resetLiveTurnsForTests();
   vi.mocked(getAuthData).mockReturnValue({ userID: "731", permissions: PERMS });
+  clients.photo.listPersons.mockResolvedValue({ persons: [{ id: 41, name: "Lena", faceCount: 12 }] });
   clients.photo.listAlbums.mockResolvedValue({ albums: [
     { id: 51, name: "Sommerurlaub", photo_count: 20 }, { id: 52, name: "Gartenfest", photo_count: 10 }, { id: 53, name: "Herbstwanderung", photo_count: 5 },
   ] });

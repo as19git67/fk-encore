@@ -92,6 +92,9 @@ export function scoreCase(c: BenchCase, calls: BenchCall[], answered: boolean, a
     const last = lastRan(f.tool);
     return !!last && callMatches(f, last);
   });
+  for (const f of c.forbidAny ?? []) {
+    if (calls.some((x) => !x.error && callMatches(f, x))) wrong.push(f);
+  }
   if (wrong.length) {
     return { tool_hit: true, args_hit: false, answered, passed: false, missing: wrong.map((f) => `no ${f.tool} like ${JSON.stringify(f.args ?? {})}`), first_tool_hit };
   }

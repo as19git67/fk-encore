@@ -275,6 +275,23 @@ describe("scoring", () => {
     expect(scoreCase(quiet, [], true).first_tool_hit).toBeNull();
     expect(scoreCase(quiet, [{ tool: "list_meters", args: {} }], true).first_tool_hit).toBe(false);
   });
+
+  it("fails a program whose pick still filters on the person, and takes an id a result showed (run 63)", () => {
+    const c = caseById("script-albums-of-period-with-person-best");
+    const write = { tool: "create_album", args: { name: "Beste Max", from_collected: true } };
+    const program = (code: string) => ({ tool: "run_script", args: { code, purpose: "x" } });
+    const check = { tool: "run_script>list_photos", args: { album_ids: [51], person_ids: [41], limit: 1 } };
+    const pick = { tool: "run_script>list_photos", args: { album_ids: [51], rank_by: "quality", direction: "desc", per_group_percent: 5, distinct: true } };
+    const byPerson = { ...pick, args: { ...pick.args, person_ids: [41] } };
+    const shown = [{ tool: "list_persons", args: {} }, { tool: "list_albums", args: {} }];
+    // The id 41 came from list_persons before the program: no guess.
+    expect(scoreCase(c, [...shown, program("const maxId = 41;"), check, pick, check, write], true).passed).toBe(true);
+    expect(scoreCase(c, [program("api.list_persons({})"), check, pick, write], true).passed).toBe(true);
+    // The pick among Max's photos only, even when a check call comes last.
+    const wrong = scoreCase(c, [...shown, program("const maxId = 41;"), byPerson, check, write], true);
+    expect(wrong.passed).toBe(false);
+    expect(wrong.missing[0]).toContain("run_script>list_photos");
+  });
 });
 
 describe("the cases", () => {
@@ -398,10 +415,10 @@ describe("running a case", () => {
       ]);
       const run = await runBenchCase(c, { chat: model, tools, user, scripts: tcpRunner({ host: "127.0.0.1", port: address.port }) });
       expect(run.error).toBeNull();
-      const results = model.mock.calls.map((x) => String((x[0] as ChatRequest).messages.at(-1)!.content ?? ""))
-        .filter((t) => t.startsWith("The program ran"));
-      expect(results[0]).toContain("person_ids [999] returned a photo: the id is likely wrong");
-      expect(results.at(-1)).toContain("Collected: 4 new photos");
+      const results = model.mock.calls.map((x) => String((x[0] as ChatRequest).messages.at(-1)!.content ?? ""));
+      // The guessed id never runs: no result of the chat showed it.
+      expect(results.find((t) => t.startsWith("error: the program was not run"))).toContain("the id 999");
+      expect(results.filter((t) => t.startsWith("The program ran")).at(-1)).toContain("Collected: 4 new photos");
       expect(run.score.passed).toBe(true);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
