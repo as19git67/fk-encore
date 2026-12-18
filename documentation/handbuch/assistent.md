@@ -219,15 +219,19 @@ stehen Vorschläge für erste Fragen.
   1. Für eine Aufgabe mit Schleife („aus jedem Album, in dem Lena ist, …“)
      schreibt der Assistent ein kurzes Programm über seine Lesewerkzeuge.
   2. Ist die Einstellung aus, läuft es sofort; ist sie an, zeigt eine Karte
-     das Programm und wofür es gedacht ist. „Ausführen“ startet es,
-     „Verwerfen“ beendet die Kette.
+     das Programm und wofür es gedacht ist. „Ausführen“ gibt es frei: der
+     Assistent lässt es gleich darauf laufen und schlägt danach die Karte
+     zum Schreiben vor. „Verwerfen“ beendet die Kette.
 - **Ergebnis:** Das Programm legt höchstens Fotos beiseite; geschrieben wird
   erst mit der nächsten Karte (zum Beispiel „Album anlegen“ mit allen
   beiseitegelegten Fotos). Nach „Ausführen“ macht der Assistent mit dem
   Ergebnis weiter.
-- **Fehler und Grenzfälle:** Ein Programm läuft höchstens 60 Sekunden und
-  2000 Werkzeugaufrufe lang; ein Fehler steht mit Zeile auf der Karte bzw.
-  geht an den Assistenten zurück, der es korrigiert.
+- **Fehler und Grenzfälle:** Ein Programm rechnet selbst höchstens
+  20 Sekunden (das Warten auf die Werkzeuge zählt nicht), läuft insgesamt
+  höchstens 10 Minuten (einstellbar bis 15) und macht höchstens 2000
+  Werkzeugaufrufe. Ein Fehler steht mit Zeile auf der Karte bzw. geht an den
+  Assistenten zurück, der es korrigiert. Findet ein Programm nichts, sagt der
+  Assistent, was er gesucht hat, statt ein Album vorzuschlagen.
 - **Test:** –
 
 ---

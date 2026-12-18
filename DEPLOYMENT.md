@@ -478,6 +478,7 @@ Two things to know before changing the password on a stack that already ran:
 | `TRUST_PROXY_HEADERS`     | _(off)_                  | Set to `true` only when a reverse proxy in front of this stack overwrites `X-Forwarded-For` / `X-Real-IP`. See [Forwarded client addresses](#forwarded-client-addresses). |
 | `BACKUP_TRUST_XFF`        | _(off)_                  | Same, for the `/internal/backup/*` CIDR allow-list. |
 | `SCRIPT_RUNNER_ADDR`      | `script_runner:7070`     | Where the app reaches the script runner. Set it empty to switch programs (`run_script`) off. |
+| `SCRIPT_RUNNER_MAX_MINUTES` | `10`                   | Wall time of one program, waiting for tools included (at most 15). The program's own computing stays capped at 20 s. |
 | `SCRIPT_RUNNER_MEMORY` / `SCRIPT_RUNNER_CPUS` | `768m` / `1.0` | Kernel limits of the script runner container. |
 | `SCRIPT_RUNNER_RUNTIME`   | `runc`                   | `runsc` runs the script runner under gVisor, if the host has it installed. |
 

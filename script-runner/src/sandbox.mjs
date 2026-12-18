@@ -87,8 +87,33 @@ export async function runInSandbox(code, { tools, call, limits: asked }) {
   const rt = quickjs.newRuntime();
   rt.setMemoryLimit(limits.memoryBytes);
   rt.setMaxStackSize(512 * 1024);
-  const deadline = Date.now() + limits.wallMs;
-  rt.setInterruptHandler(shouldInterruptAfterDeadline(deadline));
+  const begun = Date.now();
+  const deadline = begun + limits.wallMs;
+  // Time spent waiting for tools does not count against computeMs: while a
+  // call is pending, QuickJS runs nothing. The program cannot stretch
+  // either limit; only the app's answers take time it is not charged for.
+  let pending = 0;
+  let waitedMs = 0;
+  let waitSince = 0;
+  const computedMs = () => Date.now() - begun - waitedMs - (pending > 0 ? Date.now() - waitSince : 0);
+  const wallOut = shouldInterruptAfterDeadline(deadline);
+  let overCompute = false;
+  rt.setInterruptHandler((runtime) => {
+    if (computedMs() > limits.computeMs) {
+      overCompute = true;
+      return true;
+    }
+    return wallOut(runtime);
+  });
+  const waitStarts = () => {
+    if (pending++ === 0) waitSince = Date.now();
+  };
+  const waitEnds = () => {
+    if (--pending === 0) waitedMs += Date.now() - waitSince;
+  };
+  const tooLong = () => overCompute
+    ? `the program computed for more than ${Math.round(limits.computeMs / 1000)} s (time waiting for tools not counted); look for a loop that never ends`
+    : `the program ran longer than ${Math.round(limits.wallMs / 1000)} s in all`;
   const vm = rt.newContext();
   let disposed = false;
   try {
@@ -115,8 +140,10 @@ export async function runInSandbox(code, { tools, call, limits: asked }) {
         e.dispose();
         return deferred.handle;
       }
+      waitStarts();
       Promise.resolve()
         .then(() => call(name, args))
+        .finally(waitEnds)
         .then(
           (json) => {
             if (disposed) return;
@@ -159,12 +186,12 @@ export async function runInSandbox(code, { tools, call, limits: asked }) {
     });
     const out = await Promise.race([settled, timeout]);
     clearTimeout(timer);
-    if (out === "timeout") return finish({ ok: false, error: `the program ran longer than ${Math.round(limits.wallMs / 1000)} s` });
+    if (out === "timeout") return finish({ ok: false, error: tooLong() });
     if (out.error) {
       const e = vm.dump(out.error);
       out.error.dispose();
       const r = errorOf(e);
-      if (/interrupted/.test(r.error)) return finish({ ok: false, error: `the program ran longer than ${Math.round(limits.wallMs / 1000)} s` });
+      if (/interrupted/.test(r.error)) return finish({ ok: false, error: tooLong() });
       return finish({ ok: false, ...r });
     }
     const value = vm.getString(out.value);

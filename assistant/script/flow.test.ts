@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAuthData } from "~encore/auth";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Server } from "node:net";
 
 vi.mock("~encore/clients", async () => (await import("../clients.test-helper")).clients);
@@ -24,6 +24,7 @@ import { collectedIds } from "../collected";
 import { startServer } from "../../script-runner/src/server.mjs";
 import { HAND_TOOLS } from "../catalog";
 import { scriptBridge } from "./bridge";
+import { SCRIPT_CONTINUATION } from "./run-script";
 
 const PERMS = ["module.assistant", "module.photos", "photos.view", "albums.manage"];
 
@@ -117,27 +118,60 @@ describe("run_script in a turn", () => {
     expect(clients.photo.batchUpdateAlbumPhotos).not.toHaveBeenCalled();
   });
 
-  it("with the setting on, shows the program on a card and runs it only on Ausführen", async () => {
+  it("with the setting on, shows the program on a card; Ausführen approves it and the next turn runs it and writes", async () => {
     expect(await getAssistantSettings()).toEqual({ review_scripts: false, scripts_available: true });
     expect(await updateAssistantSettings({ review_scripts: true })).toEqual({ review_scripts: true, scripts_available: true });
     const conversation = await createConversation({});
+    // No after_execute: the card goes on all the same.
     vi.mocked(chat)
-      .mockResolvedValueOnce(toolCall("run_script", { code: PROGRAM, purpose: "Aus jedem Album mit Lena das beste Foto sammeln", after_execute: "Album beste Lena aus der Sammlung anlegen" }))
-      .mockResolvedValueOnce(text("Ich habe das Programm vorgeschlagen; es läuft, sobald du es ausführst."));
+      .mockResolvedValueOnce(toolCall("run_script", { code: PROGRAM, purpose: "Aus jedem Album mit Lena das beste Foto sammeln" }))
+      .mockResolvedValueOnce(text("Sobald du auf Ausführen klickst, starte ich den Vorgang."));
 
     const res = await ask({ id: conversation.id, message: "Aus jedem Album, in dem Lena ist, das beste Foto ins Album beste Lena." });
 
     const card = res.blocks.find((b) => b.kind === "proposal")!.rows[0]!;
     expect(card).toMatchObject({ tool: "run_script", status: "pending", script: { code: PROGRAM, purpose: "Aus jedem Album mit Lena das beste Foto sammeln" } });
     expect(card.summary).toContain("Programm ausführen");
+    expect(card.continuation).toBe(SCRIPT_CONTINUATION);
     // Nothing ran yet.
     expect(clients.photo.listAlbums).not.toHaveBeenCalled();
-    expect(await collectedIds(conversation.id, "photo")).toEqual([]);
 
+    // "Ausführen" only approves: the program does not run in that request.
     const done = await executeAssistantProposal({ id: Number(card.proposal_id) });
-    expect(done).toMatchObject({ status: "executed", continuation: "Album beste Lena aus der Sammlung anlegen" });
-    expect(done.result_summary).toContain("2 Fotos beiseitegelegt");
+    expect(done).toMatchObject({ status: "executed", continuation: SCRIPT_CONTINUATION });
+    expect(done.result_summary).toContain("freigegeben");
+    expect(clients.photo.listAlbums).not.toHaveBeenCalled();
+
+    // The app goes on with the card's words; the turn runs the program first.
+    let scriptResult = "";
+    vi.mocked(chat).mockReset();
+    let wrote = false;
+    vi.mocked(chat).mockImplementation(async (req: ChatRequest) => {
+      const ran = req.messages.find((m) => m.role === "tool" && String(m.content).includes("The program ran"));
+      if (ran && !scriptResult) scriptResult = String(ran.content);
+      // The router's and other bound calls are not the turn's rounds.
+      if (ran && !wrote && typeof req.tool_choice !== "object") {
+        wrote = true;
+        return toolCall("create_album", { name: "beste Lena", from_collected: true });
+      }
+      return text("Ich habe das Album „beste Lena“ mit 2 Fotos vorgeschlagen.");
+    });
+    const question = `Die Karte ist ausgeführt: ${String(done.result_summary)}. Mach jetzt weiter: ${SCRIPT_CONTINUATION}`;
+    const next = await ask({ id: conversation.id, message: question });
+
+    expect(scriptResult).toContain("The user approved this program on its card; it ran now.");
+    expect(scriptResult).toContain("Collected: 2 new photos");
     expect([...(await collectedIds(conversation.id, "photo"))].sort()).toEqual([101, 301]);
+    const albumCard = next.blocks.find((b) => b.kind === "proposal")!.rows[0]!;
+    expect(albumCard).toMatchObject({ tool: "create_album", count: 2, status: "pending" });
+    const [stored] = await db.select().from(assistantProposal).where(eq(assistantProposal.id, Number(card.proposal_id)));
+    expect(String(stored!.result?.summary)).toContain("Programm lief");
+    expect(stored!.result?.ran_at).toBeTruthy();
+
+    // The same words again do not run the program twice.
+    const albumsAsked = clients.photo.listAlbums.mock.calls.length;
+    await ask({ id: conversation.id, message: question });
+    expect(clients.photo.listAlbums.mock.calls.length).toBe(albumsAsked);
   });
 });
 

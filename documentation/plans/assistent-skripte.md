@@ -149,9 +149,20 @@ these tasks; if Python is clearly better, the choice is revisited.
 - Write tools are not in `api`. The program can only `collect(type, ids)`
   and read `collected(type)`. The card at the end is the existing write
   tool with `from_collected`.
-- Limits per run: wall time (60 s), memory (64 MB), tool calls (2000),
-  output (the returned value and `log` lines cut at a few kB for the
-  model). All four are constants with a test each.
+- Limits per run: compute time (20 s), wall time (10 min, at most 15),
+  memory (64 MB), tool calls (2000), output (the returned value and `log`
+  lines cut at a few kB for the model). Each has a test.
+- Compute and wall time are two clocks. Compute time is what QuickJS itself
+  runs; the time a call waits for the app's tool is not charged to it. A
+  runaway loop burns compute time and stops after 20 s. A loop over
+  hundreds of albums waits on the app nearly the whole time and may run
+  for minutes, up to the wall time (`SCRIPT_RUNNER_MAX_MINUTES`, default
+  10, the runner's ceiling 15). The program cannot ask for more of either:
+  a program that could extend its own deadline would be the attacker
+  setting it. Only the app's answers take time the program is not charged
+  for, and the app bounds those by the call budget. The runner holds both
+  as a ceiling whatever the app sends, and kills the child after the wall
+  time.
 - The run's calls are logged like tool calls today (tool, arguments, rows,
   error), so the trace on the feedback page shows them.
 
@@ -174,10 +185,17 @@ these tasks; if Python is clearly better, the choice is revisited.
 A user setting, "Programme vor dem Ausführen zeigen" (`assistant_user_pref`
 key `review_scripts`, `GET`/`PUT /assistant/settings`, menu "⋮" on the
 assistant page), turns every `run_script` call into a card: the card shows
-the purpose and the code, "Ausführen" runs it as the user at that moment
-(`scriptProposalDefinition`), and the app asks the assistant to go on like
-after any other card (`after_execute`, the plan's open steps). Off by
-default; the card exists only where a runner is set up.
+the purpose and the code. "Ausführen" approves the program and does not run
+it in that request (`scriptProposalDefinition`): a run may take minutes,
+longer than one HTTP request lives behind a proxy. A program card always
+has a continuation (the model's `after_execute`, else
+`SCRIPT_CONTINUATION`), so the app asks the assistant to go on; that turn
+claims the approved program once (`claimApprovedScript`), runs it first as
+if the model had called it (`continues.script` in `runTurn`), inside the
+streamed turn, and the model goes on from its result to the write with
+`from_collected`. The card then shows what the program did
+(`noteScriptRun`). Off by default; the card exists only where a runner is
+set up.
 
 ## State (17.12.2026)
 

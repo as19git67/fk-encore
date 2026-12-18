@@ -170,11 +170,20 @@ function BEST_PER_ALBUM(autumn: string): Record<string, unknown> {
  * 51 and 53; each album's best are the first photos of its own.
  */
 function PHOTOS_PER_ALBUM(args: Record<string, unknown>): Record<string, unknown> {
+  return photosPerAlbum(args, 42, [51, 53]);
+}
+
+/** Max (41) is in albums 51 and 52 only; any other person id matches nothing. */
+function PHOTOS_PER_ALBUM_MAX(args: Record<string, unknown>): Record<string, unknown> {
+  return photosPerAlbum(args, 41, [51, 52]);
+}
+
+function photosPerAlbum(args: Record<string, unknown>, person: number, inAlbums: number[]): Record<string, unknown> {
   const album = Array.isArray(args.album_ids) && args.album_ids.length === 1 ? Number(args.album_ids[0]) : null;
   const persons = Array.isArray(args.person_ids) ? args.person_ids.map(Number) : [];
   if (album === null) return { $error: "the benchmark answers this case album by album: pass one id in album_ids" };
   if (persons.length) {
-    const hit = persons.includes(42) && (album === 51 || album === 53);
+    const hit = persons.includes(person) && inAlbums.includes(album);
     return { rows: hit ? [{ id: album * 100 + 1 }] : [], total: hit ? 1 : 0, $ref: { type: "photo", ids: hit ? [album * 100 + 1] : [] } };
   }
   const best = album === 51 ? [5101, 5102, 5103] : album === 52 ? [5201] : album === 53 ? [5301, 5302] : [];
@@ -1263,6 +1272,34 @@ export const BENCH_CASES: BenchCase[] = [
       },
       list_photos: PHOTOS_PER_ALBUM,
       create_album: { proposal: "Album „beste Lena“ mit 5 Fotos anlegen", status: "proposed" },
+    },
+  },
+  {
+    // From a real failure (feedback-15, values invented): the program carried
+    // a person id the model wrote from memory, matched nothing and collected
+    // nothing. The program has to look the name up.
+    id: "script-albums-of-period-with-person-best",
+    title: "Alben eines Zeitraums mit einer Person: Person im Programm nachschlagen, nie eine ID raten",
+    question: "Suche alle Alben mit Bildern zwischen 2025 und 2026, in denen Max mindestens einmal vorkommt, und füge aus diesen Alben jeweils die 5 % besten, nicht ähnlichen Bilder ins Album Beste Max ein.",
+    scripts: true,
+    expect: [
+      { tool: "run_script", args: { code: { $contains: "list_persons" } } },
+      { tool: "create_album", args: { from_collected: true } },
+    ],
+    firstTools: ["run_script", "list_persons", "list_albums"],
+    results: {
+      list_persons: { rows: [{ id: 41, name: "Max", faceCount: 318 }, { id: 42, name: "Lena", faceCount: 402 }], total: 2 },
+      list_albums: {
+        rows: [
+          { id: 51, name: "Sommerurlaub", photo_count: 60, from: "2025-07-01", to: "2025-07-20" },
+          { id: 52, name: "Gartenfest", photo_count: 20, from: "2025-06-21", to: "2025-06-21" },
+          { id: 53, name: "Herbstwanderung", photo_count: 40, from: "2026-10-03", to: "2026-10-03" },
+        ],
+        total: 3,
+        $ref: { type: "album", ids: [51, 52, 53] },
+      },
+      list_photos: PHOTOS_PER_ALBUM_MAX,
+      create_album: { proposal: "Album „Beste Max“ mit 4 Fotos anlegen", status: "proposed" },
     },
   },
   {

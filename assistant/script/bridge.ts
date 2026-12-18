@@ -43,7 +43,18 @@ export interface ScriptBridge {
   /** Objects put aside in the collection during the run that were not there before. */
   collected(): number;
   /** The calls the run made, for the trace. */
-  calls(): Array<{ tool: string; rows: number; error?: string }>;
+  calls(): ScriptCallTrace[];
+}
+
+/** One call a program made: rows it returned, and what tells a miss apart. */
+export interface ScriptCallTrace {
+  tool: string;
+  rows: number;
+  error?: string;
+  /** The persons the call filtered on, so a wrong id shows as "never matched". */
+  personIds?: number[];
+  /** The tool's own hint on an empty result (which filter left nothing). */
+  hint?: string;
 }
 
 /**
@@ -54,7 +65,7 @@ export function scriptBridge(tools: ToolSpec[], ctx: ToolContext, self: string, 
   const offered = new Map(scriptTools(tools, self).map((t) => [t.name, t]));
   let added = 0;
   const kept = new Set<number>();
-  const trace: Array<{ tool: string; rows: number; error?: string }> = [];
+  const trace: ScriptCallTrace[] = [];
   const collectType = (v: unknown): CollectedType => {
     if (!COLLECT_TYPES.includes(v as CollectedType)) throw new Error(`collect takes one of: ${COLLECT_TYPES.join(", ")}`);
     return v as CollectedType;
@@ -73,7 +84,7 @@ export function scriptBridge(tools: ToolSpec[], ctx: ToolContext, self: string, 
           return name === COLLECT_CALL ? { added: kept.size - before, total: kept.size } : { total: kept.size };
         }
         if (name === COLLECTED_CALL) {
-          const total = await collectedCount(ctx.conversationId, type);
+          const total = await collectedCount(ctx.conversationId!, type);
           trace.push({ tool: name, rows: total });
           return { total };
         }
@@ -93,7 +104,13 @@ export function scriptBridge(tools: ToolSpec[], ctx: ToolContext, self: string, 
       if (problems.length) throw new Error(`${name}: ${problems.join("; ")}`);
       const outcome = await tool.run(args, ctx);
       added += outcome.collected ?? 0;
-      trace.push({ tool: name, rows: outcome.rowCount });
+      const personIds = Array.isArray(args.person_ids) ? args.person_ids.map(Number).filter(Number.isFinite) : undefined;
+      trace.push({
+        tool: name,
+        rows: outcome.rowCount,
+        ...(personIds?.length ? { personIds } : {}),
+        ...(outcome.rowCount === 0 && outcome.hint ? { hint: outcome.hint } : {}),
+      });
       return scriptData(outcome);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
