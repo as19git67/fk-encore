@@ -39,7 +39,7 @@ import "./forecast-snapshot-cron";
 // Side-effect: registers the refresh of the held securities' quotes.
 import "./quotes-cron";
 import "./fx";
-import { setNewsProviders, setQuoteProvider, type NewsProvider } from "./quote-provider";
+import { setNewsProviders, setQuoteFallbacks, setQuoteProvider, type NewsProvider } from "./quote-provider";
 import { yahooQuoteProvider } from "./quote-provider-yahoo";
 import { createYahooNewsProvider } from "./quote-provider-yahoo-news";
 import { onvistaQuoteProvider } from "./quote-provider-onvista";
@@ -57,6 +57,15 @@ import { eodhdFromEnvironment } from "./quote-provider-eodhd-config";
   const choice = process.env.FINANCE_QUOTE_PROVIDER;
   setQuoteProvider(
     choice === "eodhd" && eodhd ? eodhd : choice === "yahoo" ? yahooQuoteProvider : onvistaQuoteProvider,
+  );
+  // While the chosen provider refuses (429), the next one takes the tick.
+  // FINANCE_QUOTE_FALLBACK: comma list of yahoo, eodhd, onvista; "off" for none.
+  // Default: Yahoo behind Onvista, and Onvista behind a chosen other one.
+  const primary = choice === "eodhd" && eodhd ? "eodhd" : choice === "yahoo" ? "yahoo" : "onvista";
+  const wanted = (process.env.FINANCE_QUOTE_FALLBACK || (primary === "onvista" ? "yahoo" : "onvista"))
+    .split(",").map((x) => x.trim()).filter((x) => x && x !== "off" && x !== primary);
+  setQuoteFallbacks(
+    wanted.flatMap((x) => (x === "yahoo" ? [yahooQuoteProvider] : x === "onvista" ? [onvistaQuoteProvider] : x === "eodhd" && eodhd ? [eodhd] : [])),
   );
   const news: NewsProvider[] = [];
   if (eodhd) news.push(eodhd);

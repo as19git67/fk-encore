@@ -304,6 +304,7 @@ services:
       EODHD_API_TOKEN: ${EODHD_API_TOKEN:-}
       FINANCE_EODHD_DAILY_CALLS: ${FINANCE_EODHD_DAILY_CALLS:-20}
       FINANCE_QUOTE_PROVIDER: ${FINANCE_QUOTE_PROVIDER:-onvista}
+      FINANCE_QUOTE_FALLBACK: ${FINANCE_QUOTE_FALLBACK:-}
       FINANCE_YAHOO_NEWS: ${FINANCE_YAHOO_NEWS:-on}
       # Hotel price watches of the travel module (documentation/plans/reise-hotelpreise.md).
       SERPAPI_API_KEY: ${SERPAPI_API_KEY:-}

@@ -14,8 +14,10 @@ import {
   users,
 } from "../db/schema";
 import { activePositions, buildQuoteTiles, getQuotes, rangeWindow, refreshQuotes, thin } from "./quotes";
+import { refreshQuotesTick, resetQuoteBackoff } from "./quotes-cron";
 import {
   QuoteRateLimitedError,
+  setQuoteFallbacks,
   setQuoteProvider,
   type HistoryRange,
   type QuoteProvider,
@@ -46,7 +48,11 @@ beforeEach(async () => {
   setAuth("1", ["finance.view", "finance.admin"]);
 });
 
-afterEach(() => setQuoteProvider(null));
+afterEach(() => {
+  setQuoteProvider(null);
+  setQuoteFallbacks([]);
+  resetQuoteBackoff();
+});
 
 async function insertDepot(label = "Depot"): Promise<number> {
   const [bc] = await db
@@ -224,6 +230,26 @@ describe("refreshQuotes", () => {
     expect(again.rate_limited).toBe(false);
     expect(again.errors).toHaveLength(2);
     expect(broken.calls.history).toHaveLength(2);
+  });
+
+  it("takes the tick from a fallback provider while the installed one refuses", async () => {
+    const d = await insertDepot();
+    await insertHolding(d, "2026-02-03", ISIN_A, "5");
+    const refusing = memoryProvider({ symbols: { [ISIN_A]: "A.DE" }, failWith: new QuoteRateLimitedError() });
+    const backup = { ...memoryProvider({ symbols: { [ISIN_A]: "A.F" }, series: seriesOf }), name: "backup" };
+    setQuoteProvider(refusing);
+    setQuoteFallbacks([backup]);
+
+    await refreshQuotesTick(NOW);
+    expect(backup.calls.history.length).toBeGreaterThan(0);
+    const rows = await db.select().from(financeQuote).where(eq(financeQuote.position_key, ISIN_A));
+    expect(rows.length).toBeGreaterThan(0);
+    expect(new Set(rows.map((r) => r.source))).toEqual(new Set(["backup"]));
+
+    // During the backoff the installed provider is left alone.
+    const callsBefore = refusing.calls.history.length;
+    await refreshQuotesTick(new Date(NOW.getTime() + 5 * 60_000));
+    expect(refusing.calls.history).toHaveLength(callsBefore);
   });
 
   it("asks a new provider afresh and drops the old backfill mark", async () => {
