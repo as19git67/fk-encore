@@ -22,7 +22,7 @@ import { getAuthData } from "~encore/auth";
 import { requirePermission } from "../user/auth-handler";
 import { compareDepotThenName, firstDepotLabel, latestHoldings, visibleDepots } from "./portfolio";
 import { isoTimestamp, latestQuotes } from "./quote-store";
-import { refreshQuotes, type ActivePosition, type RefreshStats } from "./quote-refresh";
+import { refreshQuotesWithFallback, type ActivePosition, type RefreshStats } from "./quote-refresh";
 
 console.log("[boot] finance/quotes.ts: all imports resolved");
 
@@ -273,6 +273,6 @@ export const refreshQuotesNow = api(
     requirePermission(auth, "finance.view");
     const depots = await visibleDepots(auth, parseAccountIds(accounts));
     // Asked by hand: a security without a symbol is asked again at once.
-    return refreshQuotes(await activePositions(depots.map((d) => d.id)), new Date(), { retryUnresolved: true });
+    return refreshQuotesWithFallback(await activePositions(depots.map((d) => d.id)), new Date(), { retryUnresolved: true });
   },
 );

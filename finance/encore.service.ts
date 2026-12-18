@@ -44,6 +44,7 @@ import { yahooQuoteProvider } from "./quote-provider-yahoo";
 import { createYahooNewsProvider } from "./quote-provider-yahoo-news";
 import { onvistaQuoteProvider } from "./quote-provider-onvista";
 import { eodhdFromEnvironment } from "./quote-provider-eodhd-config";
+import { twelveDataFromEnvironment } from "./quote-provider-twelvedata-config";
 
 
 // Prices come from Onvista. Yahoo answers a server's requests with 429
@@ -54,18 +55,19 @@ import { eodhdFromEnvironment } from "./quote-provider-eodhd-config";
 // unless FINANCE_YAHOO_NEWS=off.
 {
   const eodhd = eodhdFromEnvironment();
+  const twelve = twelveDataFromEnvironment();
   const choice = process.env.FINANCE_QUOTE_PROVIDER;
   setQuoteProvider(
-    choice === "eodhd" && eodhd ? eodhd : choice === "yahoo" ? yahooQuoteProvider : onvistaQuoteProvider,
+    choice === "eodhd" && eodhd ? eodhd : choice === "twelvedata" && twelve ? twelve : choice === "yahoo" ? yahooQuoteProvider : onvistaQuoteProvider,
   );
   // While the chosen provider refuses (429), the next one takes the tick.
-  // FINANCE_QUOTE_FALLBACK: comma list of yahoo, eodhd, onvista; "off" for none.
+  // FINANCE_QUOTE_FALLBACK: comma list of yahoo, eodhd, twelvedata, onvista; "off" for none.
   // Default: Yahoo behind Onvista, and Onvista behind a chosen other one.
-  const primary = choice === "eodhd" && eodhd ? "eodhd" : choice === "yahoo" ? "yahoo" : "onvista";
+  const primary = choice === "eodhd" && eodhd ? "eodhd" : choice === "twelvedata" && twelve ? "twelvedata" : choice === "yahoo" ? "yahoo" : "onvista";
   const wanted = (process.env.FINANCE_QUOTE_FALLBACK || (primary === "onvista" ? "yahoo" : "onvista"))
     .split(",").map((x) => x.trim()).filter((x) => x && x !== "off" && x !== primary);
   setQuoteFallbacks(
-    wanted.flatMap((x) => (x === "yahoo" ? [yahooQuoteProvider] : x === "onvista" ? [onvistaQuoteProvider] : x === "eodhd" && eodhd ? [eodhd] : [])),
+    wanted.flatMap((x) => (x === "yahoo" ? [yahooQuoteProvider] : x === "onvista" ? [onvistaQuoteProvider] : x === "eodhd" && eodhd ? [eodhd] : x === "twelvedata" && twelve ? [twelve] : [])),
   );
   const news: NewsProvider[] = [];
   if (eodhd) news.push(eodhd);

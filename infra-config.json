@@ -11,6 +11,7 @@
     "FinanceFintsProductId": { "$env": "FINANCE_FINTS_PRODUCT_ID" },
     "FinanceFintsProductVersion": { "$env": "FINANCE_FINTS_PRODUCT_VERSION" },
     "EodhdApiToken": { "$env": "EODHD_API_TOKEN" },
-    "SerpApiKey": { "$env": "SERPAPI_API_KEY" }
+    "SerpApiKey": { "$env": "SERPAPI_API_KEY" },
+    "TwelveDataApiKey": { "$env": "TWELVE_DATA_API_KEY" }
   }
 }

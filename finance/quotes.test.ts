@@ -14,6 +14,7 @@ import {
   users,
 } from "../db/schema";
 import { activePositions, buildQuoteTiles, getQuotes, rangeWindow, refreshQuotes, thin } from "./quotes";
+import { refreshQuotesWithFallback } from "./quote-refresh";
 import { refreshQuotesTick, resetQuoteBackoff } from "./quotes-cron";
 import {
   QuoteRateLimitedError,
@@ -250,6 +251,19 @@ describe("refreshQuotes", () => {
     const callsBefore = refusing.calls.history.length;
     await refreshQuotesTick(new Date(NOW.getTime() + 5 * 60_000));
     expect(refusing.calls.history).toHaveLength(callsBefore);
+  });
+
+  it("a refresh by hand uses the fallback too when the installed provider refuses", async () => {
+    const d = await insertDepot();
+    await insertHolding(d, "2026-02-03", ISIN_A, "5");
+    setQuoteProvider(memoryProvider({ symbols: { [ISIN_A]: "A.DE" }, failWith: new QuoteRateLimitedError() }));
+    const backup = { ...memoryProvider({ symbols: { [ISIN_A]: "A.F" }, series: seriesOf }), name: "backup" };
+    setQuoteFallbacks([backup]);
+
+    const stats = await refreshQuotesWithFallback(await activePositions([d]), NOW, { retryUnresolved: true });
+    expect(stats.rate_limited).toBe(false);
+    expect(stats.fallback).toBe("backup");
+    expect(stats.points).toBeGreaterThan(0);
   });
 
   it("asks a new provider afresh and drops the old backfill mark", async () => {
