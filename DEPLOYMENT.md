@@ -347,6 +347,7 @@ docker compose --env-file .env up -d --force-recreate llm_service
 | `embedding_postgres` | PostgreSQL with pgvector for embeddings    | 5432          | – (internal only)  |
 | `geo`                | Reverse-geocoding + POI lookup (Node + osm2pgsql) | 8080  | – (internal only)  |
 | `geo-db`             | PostGIS 16 — one DB per imported OSM region | 5432         | – (internal only)  |
+| `script_runner`      | Runs the assistant's programs in QuickJS (see `documentation/plans/assistent-skripte.md`) | 7070 | – (internal network `scripts`, app only) |
 
 The ML services (insightface, embedding_service, aesthetic_service) are only reachable
 internally and not exposed to the outside.
@@ -476,6 +477,9 @@ Two things to know before changing the password on a stack that already ran:
 | `EMBEDDING_DB_PASSWORD`   | `postgres`               | Password for the embedding database |
 | `TRUST_PROXY_HEADERS`     | _(off)_                  | Set to `true` only when a reverse proxy in front of this stack overwrites `X-Forwarded-For` / `X-Real-IP`. See [Forwarded client addresses](#forwarded-client-addresses). |
 | `BACKUP_TRUST_XFF`        | _(off)_                  | Same, for the `/internal/backup/*` CIDR allow-list. |
+| `SCRIPT_RUNNER_ADDR`      | `script_runner:7070`     | Where the app reaches the script runner. Set it empty to switch programs (`run_script`) off. |
+| `SCRIPT_RUNNER_MEMORY` / `SCRIPT_RUNNER_CPUS` | `768m` / `1.0` | Kernel limits of the script runner container. |
+| `SCRIPT_RUNNER_RUNTIME`   | `runc`                   | `runsc` runs the script runner under gVisor, if the host has it installed. |
 
 #### Forwarded client addresses
 

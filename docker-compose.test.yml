@@ -133,6 +133,7 @@ services:
       fk-encore-geo${DEPLOY_NAME_SUFFIX:-}
       fk-encore-routing${DEPLOY_NAME_SUFFIX:-}
       fk-encore-taxonomy-tools${DEPLOY_NAME_SUFFIX:-}
+      fk-encore-script-runner${DEPLOY_NAME_SUFFIX:-}
       fk-encore-upgrade-check${DEPLOY_NAME_SUFFIX:-}
 
 networks:

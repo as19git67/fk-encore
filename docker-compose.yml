@@ -102,6 +102,10 @@ services:
         condition: service_healthy
     ports:
       - "${DEPLOY_HOST_PORT_APP:-8080}:8080"
+    networks:
+      - default
+      # Only the app and the script runner are on this one.
+      - scripts
     environment:
       PORT: "8080"
       DB_TYPE: postgres
@@ -223,6 +227,9 @@ services:
       # every other stack talks to its own.
       LLM_SERVICE_URL: ${DEPLOY_LLM_SERVICE_URL:-http://llm_service:8000}
       AESTHETIC_SERVICE_URL: http://aesthetic_service:8000
+      # Programs the assistant writes run there (documentation/plans/
+      # assistent-skripte.md); empty switches run_script off.
+      SCRIPT_RUNNER_ADDR: ${SCRIPT_RUNNER_ADDR-script_runner:7070}
       # Per-request deadline for /classify & friends (documents/llm-client.ts).
       # The 120 s default fits a dense model held entirely in VRAM; a MoE model
       # with its experts offloaded to system RAM prefills a five-figure prompt
@@ -550,6 +557,39 @@ services:
       # Nothing loads at start; the probe only needs uvicorn up.
       start_period: 60s
 
+  # ── Script runner (documentation/plans/assistent-skripte.md) ────────────────
+  # Runs the programs the assistant writes, in QuickJS, one child process
+  # per run. It is built to hold nothing worth reaching should a program
+  # break out of QuickJS: no secrets, no app code, no data volumes, a
+  # read-only file system, no capabilities, and a network that leads only to
+  # the app (`scripts`, internal: no route out). The kernel caps memory, CPU
+  # and processes; the app checks every tool call that comes back.
+  # Never give the app the Docker socket to start runs in containers.
+  script_runner:
+    image: ${DEPLOY_IMAGE_BASE:-ghcr.io/as19git67/fk-encore}/script-runner:${DEPLOY_IMAGE_TAG:-latest}
+    container_name: fk-encore-script-runner${DEPLOY_NAME_SUFFIX:-}
+    restart: unless-stopped
+    user: "1000:1000"
+    labels:
+      com.centurylinklabs.watchtower.scope: ${DEPLOY_WATCHTOWER_SCOPE:-fkprod}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Optional third wall where the host has gVisor: SCRIPT_RUNNER_RUNTIME=runsc.
+    runtime: ${SCRIPT_RUNNER_RUNTIME:-runc}
+    mem_limit: ${SCRIPT_RUNNER_MEMORY:-768m}
+    memswap_limit: ${SCRIPT_RUNNER_MEMORY:-768m}
+    cpus: ${SCRIPT_RUNNER_CPUS:-1.0}
+    pids_limit: 64
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+    environment:
+      PORT: "7070"
+      SCRIPT_RUNNER_MAX_RUNS: ${SCRIPT_RUNNER_MAX_RUNS:-4}
+    networks:
+      - scripts
+
   # ── Receipt OCR Service (PaddleOCR + small LLM for fast receipt extraction) ─
   receipt_ocr_service:
     image: ${DEPLOY_IMAGE_BASE:-ghcr.io/as19git67/fk-encore}/receipt-ocr:${DEPLOY_IMAGE_TAG:-latest}
@@ -788,9 +828,16 @@ services:
       fk-encore-geo${DEPLOY_NAME_SUFFIX:-}
       fk-encore-routing${DEPLOY_NAME_SUFFIX:-}
       fk-encore-taxonomy-tools${DEPLOY_NAME_SUFFIX:-}
+      fk-encore-script-runner${DEPLOY_NAME_SUFFIX:-}
     ports:
       - "${DEPLOY_BIND_WATCHTOWER:-0.0.0.0}:${DEPLOY_HOST_PORT_WATCHTOWER:-9000}:8080"
 
 # ── Networks ──────────────────────────────────────────────────────────────────
-# Only the implicit compose `default` bridge network is needed; the geo
-# service is reached over it by service name.
+# The implicit compose `default` bridge network carries everything; the geo
+# service is reached over it by service name. `scripts` joins only the app
+# and the script runner, and is internal: no route to the host's LAN or the
+# internet, so a program that broke out of the runner reaches the app's
+# port and nothing else.
+networks:
+  scripts:
+    internal: true

@@ -323,6 +323,8 @@ public struct Proposal: Codable, Hashable, Sendable, Identifiable {
     public let text_document: TextDocumentPreview?
     /// Set for a collage: what will be rendered, afterwards the photo it became.
     public let collage: CollagePreview?
+    /// Set for a program the assistant wrote: the code that runs on "Ausführen".
+    public let script: ScriptPreview?
     /// What the assistant goes on with once the card ran; the chat asks it to right after "Ausführen".
     public let continuation: String?
     /// It ran at once, without "Ausführen" (a note, a line added to one).
@@ -335,7 +337,7 @@ public struct Proposal: Codable, Hashable, Sendable, Identifiable {
     public init(proposal_id: Int, tool: String, summary: String, count: Int? = nil, status: String,
                 result_summary: String? = nil, result_route: String? = nil, result_download: String? = nil,
                 error: String? = nil, letter: LetterDraft? = nil, text_document: TextDocumentPreview? = nil,
-                collage: CollagePreview? = nil, continuation: String? = nil,
+                collage: CollagePreview? = nil, script: ScriptPreview? = nil, continuation: String? = nil,
                 immediate: Bool? = nil, undoable: Bool? = nil) {
         self.proposal_id = proposal_id
         self.tool = tool
@@ -349,6 +351,7 @@ public struct Proposal: Codable, Hashable, Sendable, Identifiable {
         self.letter = letter
         self.text_document = text_document
         self.collage = collage
+        self.script = script
         self.continuation = continuation
         self.immediate = immediate
         self.undoable = undoable
@@ -431,6 +434,17 @@ public struct TextDocumentPreview: Codable, Hashable, Sendable {
     public init(title: String, markdown: String) {
         self.title = title
         self.markdown = markdown
+    }
+}
+
+/// A program the assistant wrote, shown before it runs (`ScriptPreview` in assistant/proposals.ts).
+public struct ScriptPreview: Codable, Hashable, Sendable {
+    public let code: String
+    public let purpose: String
+
+    public init(code: String, purpose: String) {
+        self.code = code
+        self.purpose = purpose
     }
 }
 

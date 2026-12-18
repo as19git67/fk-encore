@@ -2367,6 +2367,13 @@
       "when": 1793000200000,
       "tag": "0338_assistant_collected",
       "breakpoints": true
+    },
+    {
+      "idx": 339,
+      "version": "7",
+      "when": 1793000300000,
+      "tag": "0339_assistant_user_pref",
+      "breakpoints": true
     }
   ]
 }

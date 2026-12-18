@@ -81,6 +81,11 @@ export interface BenchCase {
   results: Record<string, unknown>;
   /** The question goes on from an executed card, with the plan steps it left open. */
   continues?: { steps: Array<{ tool: string; goal: string }> };
+  /**
+   * The case offers run_script and runs only where a script runner is set
+   * up; a result in `results` may then be a function of the arguments.
+   */
+  scripts?: boolean;
 }
 
 const METERS = { rows: [{ id: 3, name: "Strom Haus" }, { id: 4, name: "Wasser Haus" }] };
@@ -158,6 +163,22 @@ function BEST_PER_ALBUM(autumn: string): Record<string, unknown> {
     total: 6,
     note: "photo count: 6, ranked by quality descending, the first rows of each album (2 groups), look-alikes left out, hidden photos left out. from_previous_result takes these 6 picked photos.",
   };
+}
+
+/**
+ * list_photos as a program asks it, album by album: Lena (42) is in albums
+ * 51 and 53; each album's best are the first photos of its own.
+ */
+function PHOTOS_PER_ALBUM(args: Record<string, unknown>): Record<string, unknown> {
+  const album = Array.isArray(args.album_ids) && args.album_ids.length === 1 ? Number(args.album_ids[0]) : null;
+  const persons = Array.isArray(args.person_ids) ? args.person_ids.map(Number) : [];
+  if (album === null) return { $error: "the benchmark answers this case album by album: pass one id in album_ids" };
+  if (persons.length) {
+    const hit = persons.includes(42) && (album === 51 || album === 53);
+    return { rows: hit ? [{ id: album * 100 + 1 }] : [], total: hit ? 1 : 0, $ref: { type: "photo", ids: hit ? [album * 100 + 1] : [] } };
+  }
+  const best = album === 51 ? [5101, 5102, 5103] : album === 52 ? [5201] : album === 53 ? [5301, 5302] : [];
+  return { rows: best.map((id) => ({ id, album: String(album) })), total: best.length, $ref: { type: "photo", ids: best, picked: true } };
 }
 
 const ALBUM_HISTORY = earlierTurn(
@@ -1217,6 +1238,31 @@ export const BENCH_CASES: BenchCase[] = [
         $ref: { type: "album", ids: [51, 52, 53] },
       },
       list_photos: LENA_IN_ALBUMS("2025-10-03"),
+    },
+  },
+  {
+    id: "script-albums-with-person-best",
+    title: "Eine Schleife über Alben als Programm, eine Karte am Ende",
+    question: "Nimm aus jedem Album, in dem Lena vorkommt, die 5 % besten, nicht ähnlichen Fotos und leg sie ins neue Album beste Lena.",
+    scripts: true,
+    expect: [
+      { tool: "run_script", args: { code: { $contains: "collect(" } } },
+      { tool: "create_album", args: { from_collected: true } },
+    ],
+    firstTools: ["run_script", "list_persons", "list_albums"],
+    results: {
+      list_persons: { rows: [{ id: 41, name: "Max", faceCount: 318 }, { id: 42, name: "Lena", faceCount: 402 }], total: 2 },
+      list_albums: {
+        rows: [
+          { id: 51, name: "Sommerurlaub", photo_count: 60, from: "2025-07-01", to: "2025-07-20" },
+          { id: 52, name: "Gartenfest", photo_count: 20, from: "2025-06-21", to: "2025-06-21" },
+          { id: 53, name: "Herbstwanderung", photo_count: 40, from: "2025-10-03", to: "2025-10-03" },
+        ],
+        total: 3,
+        $ref: { type: "album", ids: [51, 52, 53] },
+      },
+      list_photos: PHOTOS_PER_ALBUM,
+      create_album: { proposal: "Album „beste Lena“ mit 5 Fotos anlegen", status: "proposed" },
     },
   },
   {

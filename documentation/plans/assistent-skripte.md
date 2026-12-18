@@ -169,6 +169,35 @@ these tasks; if Python is clearly better, the choice is revisited.
 - The answer shows the script collapsed under "Schritte", so the user can
   see what was done.
 
+## Seeing a program before it runs
+
+A user setting, "Programme vor dem Ausführen zeigen" (`assistant_user_pref`
+key `review_scripts`, `GET`/`PUT /assistant/settings`, menu "⋮" on the
+assistant page), turns every `run_script` call into a card: the card shows
+the purpose and the code, "Ausführen" runs it as the user at that moment
+(`scriptProposalDefinition`), and the app asks the assistant to go on like
+after any other card (`after_execute`, the plan's open steps). Off by
+default; the card exists only where a runner is set up.
+
+## State (17.12.2026)
+
+Stages 1–3 are built ahead of stage 0, on request: `script-runner/` (QuickJS
+per run in a child process with an empty environment, `--max-old-space-size`,
+a kill timer; newline-delimited JSON over TCP, the app opens every
+connection), the compose service `script_runner` (read-only, no
+capabilities, `no-new-privileges`, memory/CPU/pid limits, only on the
+internal network `scripts` with the app, optional gVisor via
+`SCRIPT_RUNNER_RUNTIME`), the image workflow with a self-test under the same
+restrictions, the app's client (`assistant/script/runner-client.ts`: own
+deadline, call budget, message size cap, cancel), the bridge
+(`assistant/script/bridge.ts`: read tools of the user's catalog only,
+`checkArguments` on every call, `collect` into the chat's collection),
+`data` on `list_photos`, `list_albums` and the generated tools, and
+`run_script` in the loop with its rules last in the system prompt
+(`SCRIPT_RULES`). The benchmark case `script-albums-with-person-best` runs
+only where a runner is set up; stage 0's twenty tasks and the GPU run are
+still open.
+
 ## Stages
 
 0. **Measure before building.** A benchmark track with a mock `api`

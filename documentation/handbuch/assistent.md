@@ -207,6 +207,29 @@ stehen Vorschläge für erste Fragen.
   Ergebnisse (Mappen, Dokumente) bestehen.
 - **Test:** –
 
+### ASS-CHT-12 Programme des Assistenten ansehen und ausführen
+
+- **Wo:** Menü „⋮“ oben auf der Seite, Eintrag „Programme vor dem
+  Ausführen zeigen“; Karte „Programm ausführen: …“ mit dem Programm
+- **Recht:** `module.assistant`; das Programm liest nur, was der Nutzer
+  selbst lesen darf
+- **Vorbedingung:** Auf dem System läuft der Skript-Runner (sonst fehlt der
+  Menüeintrag, und der Assistent schreibt keine Programme)
+- **Schritte:**
+  1. Für eine Aufgabe mit Schleife („aus jedem Album, in dem Lena ist, …“)
+     schreibt der Assistent ein kurzes Programm über seine Lesewerkzeuge.
+  2. Ist die Einstellung aus, läuft es sofort; ist sie an, zeigt eine Karte
+     das Programm und wofür es gedacht ist. „Ausführen“ startet es,
+     „Verwerfen“ beendet die Kette.
+- **Ergebnis:** Das Programm legt höchstens Fotos beiseite; geschrieben wird
+  erst mit der nächsten Karte (zum Beispiel „Album anlegen“ mit allen
+  beiseitegelegten Fotos). Nach „Ausführen“ macht der Assistent mit dem
+  Ergebnis weiter.
+- **Fehler und Grenzfälle:** Ein Programm läuft höchstens 60 Sekunden und
+  2000 Werkzeugaufrufe lang; ein Fehler steht mit Zeile auf der Karte bzw.
+  geht an den Assistenten zurück, der es korrigiert.
+- **Test:** –
+
 ---
 
 ## Abdeckung
@@ -224,3 +247,4 @@ stehen Vorschläge für erste Fragen.
 | ASS-CHT-09 | Arbeitskontext verwalten | module.assistant | – |
 | ASS-CHT-11 | Notiz anlegen, ergänzen, rückgängig | documents.upload / documents.edit | – |
 | ASS-CHT-10 | Unterhaltung wechseln oder löschen | module.assistant | – |
+| ASS-CHT-12 | Programme ansehen und ausführen | module.assistant | – |

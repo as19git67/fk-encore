@@ -17,6 +17,8 @@ import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Drawer from 'primevue/drawer'
 import Message from 'primevue/message'
+import Menu from 'primevue/menu'
+import type { MenuItem } from 'primevue/menuitem'
 import { useConfirm } from 'primevue/useconfirm'
 import PageLayout from '../components/layout/PageLayout.vue'
 import { navigatedFromHistory } from '../utils/scrollMemory'
@@ -31,11 +33,14 @@ import {
   createConversation,
   deleteConversation,
   getConversation,
+  getAssistantSettings,
   getModelGate,
   listConversations,
   newTurnId,
   setConversationContext,
+  updateAssistantSettings,
   TURN_LOST,
+  type AssistantSettings,
   type ContextItem,
   type ConversationMessage,
   type ConversationSummary,
@@ -97,6 +102,33 @@ const loaded = ref(false)
 const loadError = ref<string | null>(null)
 const sendError = ref<string | null>(null)
 const drawerOpen = ref(false)
+/** The assistant's settings; the menu shows them only where this installation runs programs. */
+const settings = ref<AssistantSettings | null>(null)
+const settingsMenu = ref<InstanceType<typeof Menu> | null>(null)
+const settingsItems = computed<MenuItem[]>(() => settings.value?.scripts_available
+  ? [{
+      label: 'Programme vor dem Ausführen zeigen',
+      icon: settings.value.review_scripts ? 'pi pi-check-square' : 'pi pi-stop',
+      command: () => { void toggleReviewScripts() },
+    }]
+  : [])
+
+async function loadSettings(): Promise<void> {
+  try {
+    settings.value = await getAssistantSettings()
+  } catch {
+    settings.value = null
+  }
+}
+
+async function toggleReviewScripts(): Promise<void> {
+  if (!settings.value) return
+  try {
+    settings.value = await updateAssistantSettings({ review_scripts: !settings.value.review_scripts })
+  } catch (err) {
+    loadError.value = err instanceof Error ? err.message : 'Die Einstellung konnte nicht gespeichert werden.'
+  }
+}
 
 const composer = ref<InstanceType<typeof AssistantComposer> | null>(null)
 
@@ -191,7 +223,7 @@ const CONTEXT_ICONS: Record<ContextItem['type'], string> = {
 
 onMounted(async () => {
   await startFromQuery()
-  await Promise.all([loadConversations(), loadConversation(activeId.value), loadGate()])
+  await Promise.all([loadConversations(), loadConversation(activeId.value), loadGate(), loadSettings()])
   loaded.value = true
   void nextTick(() => composer.value?.focus())
 })
@@ -362,6 +394,20 @@ function remove(conversation: ConversationSummary) {
         text
         @click="openConversation(null)"
       />
+    </template>
+
+    <template v-if="settingsItems.length" #menu>
+      <Button
+        icon="pi pi-ellipsis-v"
+        text
+        rounded
+        severity="secondary"
+        aria-label="Einstellungen des Assistenten"
+        aria-haspopup="true"
+        v-tooltip.bottom="'Einstellungen des Assistenten'"
+        @click="(e: Event) => settingsMenu?.toggle(e)"
+      />
+      <Menu ref="settingsMenu" :model="settingsItems" :popup="true" />
     </template>
 
     <template #notice>

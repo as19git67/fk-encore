@@ -6,6 +6,9 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { calculateDefinition, CALCULATE_NAME } from "./calculate";
+import { RUN_SCRIPT_NAME, runScriptDefinition } from "./script/run-script";
+import { startServer } from "../script-runner/src/server.mjs";
+import { tcpRunner } from "./script/runner-client";
 import { getAuthData } from "~encore/auth";
 import { sql } from "drizzle-orm";
 
@@ -281,8 +284,10 @@ describe("the cases", () => {
     expect(new Set(BENCH_CASES.map((c) => c.id)).size).toBe(BENCH_CASES.length);
     for (const c of BENCH_CASES) {
       for (const e of c.expect) {
-        // calculate is the loop's own tool, offered beside every catalog.
-        const tool = tools.get(e.tool) ?? (e.tool === CALCULATE_NAME ? calculateDefinition.function : undefined);
+        // calculate and run_script are the loop's own tools, offered beside the catalog.
+        const tool = tools.get(e.tool)
+          ?? (e.tool === CALCULATE_NAME ? calculateDefinition.function : undefined)
+          ?? (e.tool === RUN_SCRIPT_NAME && c.scripts ? runScriptDefinition.function : undefined);
         expect(tool, `${c.id}: ${e.tool}`).toBeDefined();
         for (const key of Object.keys(e.args ?? {})) {
           expect(Object.keys(tool!.parameters.properties), `${c.id}: ${e.tool}.${key}`).toContain(key.split(".")[0]);
@@ -333,6 +338,39 @@ describe("running a case", () => {
     expect(JSON.stringify(later.messages)).toContain("BV-77-0042");
     // Nothing touched a service.
     expect(clients.documents.getDocumentText).not.toHaveBeenCalled();
+  });
+
+  it("runs a program case through the script runner, collecting in memory for the card", async () => {
+    const server = await startServer({ port: 0, host: "127.0.0.1" });
+    try {
+      const address = server.address() as { port: number };
+      const c = caseById("script-albums-with-person-best");
+      const code = [
+        "const lena = (await api.list_persons({})).rows.find((p) => p.name === 'Lena');",
+        "const albums = await api.list_albums({});",
+        "for (const a of albums.rows) {",
+        "  const hit = await api.list_photos({ album_ids: [a.id], person_ids: [lena.id], limit: 1 });",
+        "  if (!hit.total) continue;",
+        "  const best = await api.list_photos({ album_ids: [a.id], group_by: 'album', per_group_percent: 5, rank_by: 'quality', direction: 'desc', distinct: true });",
+        "  await collect('photo', best.ids);",
+        "}",
+        "return { collected: (await collected('photo')).total };",
+      ].join("\n");
+      const model = scripted([
+        { tool: "run_script", args: { code, purpose: "Aus jedem Album mit Lena die besten Fotos sammeln" } },
+        { tool: "create_album", args: { name: "beste Lena", from_collected: true } },
+      ]);
+      const run = await runBenchCase(c, { chat: model, tools, user, scripts: tcpRunner({ host: "127.0.0.1", port: address.port }) });
+      expect(run.error).toBeNull();
+      const scriptResult = model.mock.calls.map((x) => (x[0] as ChatRequest).messages.at(-1)!)
+        .map((m) => String(m.content ?? "")).find((t) => t.startsWith("The program ran")) ?? "";
+      expect(scriptResult).toContain(JSON.stringify({ collected: 5 }));
+      expect(run.score.passed).toBe(true);
+      // The calls inside the program show in the trace under the program.
+      expect(run.calls.map((x) => x.tool)).toContain("run_script>list_photos");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("hands the model an empty result with its hint, then the rows, and counts the follow-up", async () => {

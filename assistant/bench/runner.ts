@@ -11,6 +11,7 @@
  * behind other work does not count.
  */
 
+import type { ScriptRunner } from "../script/runner-client";
 import { NO_ANSWER, OUT_OF_ROUNDS, runTurn, WRITE_PLAN_NAME } from "../agent";
 import type { AreaId } from "../areas/index";
 import { estimateTokens } from "../catalog";
@@ -120,6 +121,8 @@ export interface RunnerDeps {
   user: AssistantUser;
   withSlot?: <T>(fn: () => Promise<T>) => Promise<T>;
   signal?: AbortSignal;
+  /** The script runner, for the cases that offer run_script (`BenchCase.scripts`). */
+  scripts?: ScriptRunner;
 }
 
 export class BenchCancelledError extends Error {
@@ -150,6 +153,8 @@ function cannedTools(c: BenchCase, tools: ToolSpec[]): ToolSpec[] {
       const n = calls.get(tool.name) ?? 0;
       calls.set(tool.name, n + 1);
       let result: unknown = c.results[tool.name] ?? { error: "no data for this tool in the benchmark" };
+      // A result per call (a script asks the same tool album by album).
+      if (typeof result === "function") result = (result as (a: Record<string, unknown>) => unknown)(args);
       if (result && typeof result === "object" && Array.isArray((result as { $sequence?: unknown }).$sequence)) {
         const seq = (result as { $sequence: unknown[] }).$sequence;
         result = seq[Math.min(n, seq.length - 1)];
@@ -164,6 +169,8 @@ function cannedTools(c: BenchCase, tools: ToolSpec[]): ToolSpec[] {
         text: JSON.stringify(record ? rest : result),
         digest: `[benchmark result of ${tool.name}]`,
         rowCount: rows ?? 1,
+        // What a script gets from the call: the fixture's rows.
+        ...(Array.isArray(rest.rows) ? { data: rest.rows as Record<string, unknown>[] } : {}),
         hint: typeof hint === "string" ? hint : undefined,
         loosen: loosen && typeof loosen === "object" ? loosen as ToolOutcome["loosen"] : undefined,
         // The sets a real tool hands on (an album list, the albums with matches), for the loop's guards.
@@ -238,6 +245,8 @@ export async function runBenchCase(c: BenchCase, deps: RunnerDeps): Promise<Case
       routeModel: true,
       verify: verifyByDefault(),
       ...(c.continues ? { continues: c.continues } : {}),
+      // A fixture has no conversation: what a program collects lives for the case.
+      ...(c.scripts && deps.scripts ? { scripts: { runner: deps.scripts, review: false, memory: true } } : {}),
     });
     areas = result.areas;
     if (result.checks) {

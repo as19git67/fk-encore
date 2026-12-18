@@ -543,6 +543,15 @@ export const listPhotos: ToolSpec = {
         },
       ),
       digest: digestOf("list_photos", groups ? shownRows.length : count, resultIds),
+      // For a script: the rows the result stands for (the picks when it picked), with what a loop compares.
+      data: (picks && !groups ? shownRows.slice(0, rowCap) : shownRows).map((p) => ({
+        id: p.id, taken_at: p.taken_at ?? null, quality: p.ai_quality_score ?? null,
+        aesthetics: p.ai_quality_details?.clip_aesthetics ?? null,
+        ...(p.album !== undefined ? { album: p.album } : {}),
+        ...(p.person_id !== undefined ? { person_id: p.person_id } : {}),
+        ...(p.location_city ? { city: p.location_city } : {}),
+        ...(p.location_country ? { country: p.location_country } : {}),
+      })),
       ...(collectedNow !== undefined ? { collected: collectedNow } : {}),
       rowCount: groups ? shownRows.length : count,
       hint,
@@ -896,6 +905,12 @@ export const listAlbums: ToolSpec = {
       ),
       digest: digestOf("list_albums", rows.length, rows.map((a) => a.id)),
       rowCount: rows.length,
+      // A script goes through every album that matched, not only the shown ones.
+      data: rows.map((a) => ({
+        id: a.id, name: a.name, event_name: a.event_name ?? null, photo_count: a.photo_count ?? 0,
+        from: a.oldest_photo_at?.slice(0, 10) ?? null, to: a.newest_photo_at?.slice(0, 10) ?? null,
+        shared: Boolean(a.is_shared), mine: a.user_id === me,
+      })),
       // "Geh die Alben durch": list_photos(albums_from_previous_result) takes them all.
       ref: { type: "album", ids: rows.map((a) => a.id) },
       block: {
