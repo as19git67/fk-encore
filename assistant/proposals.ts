@@ -266,9 +266,9 @@ export async function setContinuation(id: number, continuation: string, steps: C
 export async function continuedCard(
   conversationId: number,
   question: string,
-): Promise<{ id: number; continuation: string; steps: ContinuationStep[] } | null> {
+): Promise<{ id: number; tool: string; continuation: string; steps: ContinuationStep[] } | null> {
   const rows = await db
-    .select({ id: assistantProposal.id, continuation: assistantProposal.continuation, steps: assistantProposal.continuation_steps })
+    .select({ id: assistantProposal.id, tool: assistantProposal.tool, continuation: assistantProposal.continuation, steps: assistantProposal.continuation_steps })
     .from(assistantProposal)
     .where(and(
       eq(assistantProposal.conversation_id, conversationId),
@@ -281,7 +281,35 @@ export async function continuedCard(
   if (!hit) return null;
   const steps = (Array.isArray(hit.steps) ? hit.steps : [])
     .filter((s): s is ContinuationStep => typeof s?.tool === "string" && typeof s?.goal === "string");
-  return { id: hit.id, continuation: hit.continuation!, steps };
+  return { id: hit.id, tool: hit.tool, continuation: hit.continuation!, steps };
+}
+
+/**
+ * Takes the program of an approved program card to run it, once: the first
+ * turn that goes on from the card gets its arguments, every later one null.
+ * The claim is a mark in the card's result, set in the same statement that
+ * checks it, so two turns racing on the card cannot both run it.
+ */
+export async function claimApprovedScript(id: number, tool: string): Promise<Record<string, unknown> | null> {
+  const rows = await db
+    .update(assistantProposal)
+    .set({ result: sql`COALESCE(${assistantProposal.result}, '{}'::jsonb) || jsonb_build_object('ran_at', now())` })
+    .where(and(
+      eq(assistantProposal.id, id),
+      eq(assistantProposal.tool, tool),
+      eq(assistantProposal.status, "executed"),
+      sql`(${assistantProposal.result} IS NULL OR NOT (${assistantProposal.result} ? 'ran_at'))`,
+    ))
+    .returning({ arguments: assistantProposal.arguments });
+  return rows[0]?.arguments ?? null;
+}
+
+/** What the program of a card did, on the card: its summary line and details replace "freigegeben". */
+export async function noteScriptRun(id: number, summary: string, details: Record<string, unknown>): Promise<void> {
+  await db
+    .update(assistantProposal)
+    .set({ result: sql`COALESCE(${assistantProposal.result}, '{}'::jsonb) || ${JSON.stringify({ summary, details })}::jsonb` })
+    .where(eq(assistantProposal.id, id));
 }
 
 function proposalBlock(row: ProposalRow): ResultBlock {

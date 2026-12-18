@@ -373,6 +373,41 @@ describe("running a case", () => {
     }
   });
 
+  it("tells a program with a person id that never matched to look the name up, and passes once it does", async () => {
+    const server = await startServer({ port: 0, host: "127.0.0.1" });
+    try {
+      const address = server.address() as { port: number };
+      const c = caseById("script-albums-of-period-with-person-best");
+      const loop = (person: string) => [
+        person,
+        "const albums = await api.list_albums({ date_from: '2025-01-01', date_to: '2026-12-31' });",
+        "for (const a of albums.rows) {",
+        "  const hit = await api.list_photos({ album_ids: [a.id], person_ids: [max], limit: 1 });",
+        "  if (!hit.total) continue;",
+        "  const best = await api.list_photos({ album_ids: [a.id], group_by: 'album', per_group_percent: 5, rank_by: 'quality', direction: 'desc', distinct: true });",
+        "  await collect('photo', best.ids);",
+        "}",
+        "return { albums: albums.rows.length };",
+      ].join("\n");
+      const guessed = loop("const max = 999;");
+      const looked = loop("const max = (await api.list_persons({})).rows.find((p) => p.name === 'Max').id;");
+      const model = scripted([
+        { tool: "run_script", args: { code: guessed, purpose: "Alben mit Max, je Album die besten Fotos sammeln" } },
+        { tool: "run_script", args: { code: looked, purpose: "Alben mit Max, je Album die besten Fotos sammeln" } },
+        { tool: "create_album", args: { name: "Beste Max", from_collected: true } },
+      ]);
+      const run = await runBenchCase(c, { chat: model, tools, user, scripts: tcpRunner({ host: "127.0.0.1", port: address.port }) });
+      expect(run.error).toBeNull();
+      const results = model.mock.calls.map((x) => String((x[0] as ChatRequest).messages.at(-1)!.content ?? ""))
+        .filter((t) => t.startsWith("The program ran"));
+      expect(results[0]).toContain("person_ids [999] returned a photo: the id is likely wrong");
+      expect(results.at(-1)).toContain("Collected: 4 new photos");
+      expect(run.score.passed).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("hands the model an empty result with its hint, then the rows, and counts the follow-up", async () => {
     const c = caseById("empty-then-loosen-period");
     const model = scripted([

@@ -27,7 +27,7 @@ import { accessSection, saysPermissionMissing, userAccess } from "./access";
 import { checkRequest, earlierResults, MAX_FAILED_CHECKS, parseVerdict, turnResults, ungroundedNudge, unverifiedNote, wrongAreaNudge, type Verdict } from "./verify";
 import { argumentError, checkArguments } from "./arguments";
 import { calculateDefinition, CALCULATE_NAME, runCalculate } from "./calculate";
-import { RUN_SCRIPT_NAME, runScriptDefinition, runUserScript, scriptArgs, scriptDigest, scriptProposalTool, scriptResultText } from "./script/run-script";
+import { RUN_SCRIPT_NAME, runScriptDefinition, runUserScript, SCRIPT_CONTINUATION, scriptArgs, scriptDigest, scriptProposalTool, scriptResultText } from "./script/run-script";
 import type { ScriptRunner } from "./script/runner-client";
 import { AREAS, AREA_IDS, areaById, homeOf, toolsOfArea, type Area, type AreaId } from "./areas/index";
 import { route, type RoutingStage } from "./router";
@@ -369,7 +369,7 @@ for (const a of albums.rows) {
   used++;
 }
 return { albums: used, of: albums.rows.length };
-Then one create_album(name = "beste Lena", from_collected = true) makes the card. A failed program comes back with its line and message: fix it and run it again. Write tools are not in api.`;
+Then one create_album(name = "beste Lena", from_collected = true) makes the card. Never write an id into a program that no tool result of this chat showed: look a person, album or account up by its name inside the program, as above. A failed program comes back with its line and message: fix it and run it again. Write tools are not in api.`;
 
 /**
  * The system prompt of a turn. The fixed part comes first, so llama-server's
@@ -643,7 +643,15 @@ export interface TurnInput {
    * Without steps (the model wrote the continuation in words) the turn
    * plans anew — the words "X, dann Y" carry no chain word the router knows.
    */
-  continues?: { steps: Array<{ tool: string; goal: string }> };
+  continues?: {
+    steps: Array<{ tool: string; goal: string }>;
+    /**
+     * The program of a program card the user approved with "Ausführen": it
+     * runs first in this turn, as if the model had called it, and the model
+     * goes on from its result. Absent for every other card.
+     */
+    script?: { proposalId: number; code: string; purpose: string };
+  };
   /**
    * Programs the model may write (`run_script`), when a script runner is set
    * up. `review`: the user's setting to see a program on a card before it
@@ -683,6 +691,8 @@ export interface TurnResult {
   continuation?: { proposalId: number; text: string; steps: Array<{ tool: string; goal: string }> };
   /** Replies llama-server could not parse and the loop asked for once more (llama.cpp issue #25072); absent when none. */
   malformedReplies?: number;
+  /** What the approved program of `continues.script` did, for its card. */
+  approvedScript?: { proposalId: number; summary: string; details: Record<string, unknown> };
 }
 
 export interface TurnChecks {
@@ -1287,6 +1297,56 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     }
   }
 
+  /** Runs a program as the user and answers its call with the result. */
+  const runScript = async (callId: string, parsed: { code: string; purpose: string }, result: (content: string) => void) => {
+    const scripts = input.scripts!;
+    const report = await runUserScript(parsed, { runner: scripts.runner, tools, ctx, signal: input.signal, memory: scripts.memory });
+    input.signal?.throwIfAborted();
+    const digest = scriptDigest(report);
+    result(scriptResultText(report));
+    digests.set(callId, digest);
+    toolResults[callId] = { digest };
+    const error = report.outcome.ok ? undefined : report.outcome.error;
+    emit({ type: "tool_result", tool: RUN_SCRIPT_NAME, rowCount: report.outcome.calls, ...(error ? { error } : {}) });
+    input.log?.({ tool: RUN_SCRIPT_NAME, arguments: { purpose: parsed.purpose, code: parsed.code, calls: report.outcome.calls }, rows: report.outcome.calls, ms: report.ms, ...(error ? { error } : {}) });
+    for (const c of report.trace) input.log?.({ tool: `${RUN_SCRIPT_NAME}>${c.tool}`, arguments: {}, rows: c.rows, ms: 0, ...(c.error ? { error: c.error } : {}) });
+    return report;
+  };
+
+  // The program the user approved on its card runs first, as the model's
+  // call of it; the model then goes on from its result to the write.
+  let approvedScript: TurnResult["approvedScript"];
+  const approved = input.continues?.script;
+  if (approved && input.scripts) {
+    input.signal?.throwIfAborted();
+    const args = { code: approved.code, purpose: approved.purpose };
+    const call = { id: `script-approved-${approved.proposalId}`, type: "function" as const, function: { name: RUN_SCRIPT_NAME, arguments: JSON.stringify(args) } };
+    lastRoundStart = messages.length;
+    messages.push({ role: "assistant", content: null, tool_calls: [call] });
+    emit({ type: "tool_start", tool: RUN_SCRIPT_NAME, arguments: args });
+    const report = await runScript(call.id, args, (content) => messages.push({
+      role: "tool",
+      tool_call_id: call.id,
+      content: `The user approved this program on its card; it ran now.\n${content}`,
+    }));
+    if (report.collected > 0 && maxRounds < loopCap) maxRounds = Math.min(loopCap, maxRounds + ROUNDS_PER_COLLECT);
+    if (plan && report.outcome.ok) {
+      const step = plan.find((st) => !st.done && st.tool === RUN_SCRIPT_NAME);
+      if (step) step.done = true;
+    }
+    approvedScript = {
+      proposalId: approved.proposalId,
+      summary: report.outcome.ok
+        ? `Programm lief: ${report.outcome.calls} Werkzeugaufrufe${report.collected ? `, ${report.collected} Fotos beiseitegelegt` : ", nichts beiseitegelegt"}`
+        : `Programm gescheitert${report.outcome.line ? ` (Zeile ${report.outcome.line})` : ""}: ${report.outcome.error}`,
+      details: {
+        ...(report.outcome.ok ? { returned: report.outcome.value.slice(0, 2000) } : {}),
+        ...(report.outcome.logs.length ? { log: report.outcome.logs.slice(0, 20) } : {}),
+        ...(report.collected ? { collected: report.collected, collection_total: report.collectionTotal } : {}),
+      },
+    };
+  }
+
   for (let round = 1; round <= maxRounds && answer === null; round++) {
     input.signal?.throwIfAborted();
     let extended = false;
@@ -1565,23 +1625,13 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
           }
           continue;
         }
-        const report = await runUserScript(parsed, { runner: input.scripts.runner, tools, ctx, signal: input.signal, memory: input.scripts.memory });
-        input.signal?.throwIfAborted();
-        const text = scriptResultText(report);
-        const digest = scriptDigest(report);
-        result(text);
-        digests.set(call.id, digest);
-        toolResults[call.id] = { digest };
+        const report = await runScript(call.id, parsed, result);
         // A program that collected is a loop at work: it keeps its rounds like a collecting call.
         if (report.collected > 0 && !extended && maxRounds < loopCap) {
           maxRounds = Math.min(loopCap, maxRounds + ROUNDS_PER_COLLECT);
           extended = true;
         }
-        const error = report.outcome.ok ? undefined : report.outcome.error;
-        if (!error) ranOk.push(name);
-        emit({ type: "tool_result", tool: name, rowCount: report.outcome.calls, ...(error ? { error } : {}) });
-        input.log?.({ tool: name, arguments: { purpose: parsed.purpose, code: parsed.code, calls: report.outcome.calls }, rows: report.outcome.calls, ms: report.ms, ...(error ? { error } : {}) });
-        for (const c of report.trace) input.log?.({ tool: `${name}>${c.tool}`, arguments: {}, rows: c.rows, ms: 0, ...(c.error ? { error: c.error } : {}) });
+        if (report.outcome.ok) ranOk.push(name);
         continue;
       }
       const key = `${name}:${canonical(args)}`;
@@ -1754,7 +1804,13 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const waiting = plan ? planContinuation(plan) : null;
   const card = [...blocks].reverse().find((b) => b.kind === "proposal");
   const cardRow = card?.rows.at(-1);
-  if (waiting && plan && cardRow && cardRow.status === "pending") {
+  if (card?.tool === RUN_SCRIPT_NAME && cardRow && cardRow.status === "pending" && !(waiting && plan)) {
+    // A program card always goes on after "Ausführen": the program runs in
+    // that turn, and the request ends there with the write it collected for.
+    const text = typeof cardRow.continuation === "string" && cardRow.continuation ? cardRow.continuation : SCRIPT_CONTINUATION;
+    cardRow.continuation = text;
+    continuation = { proposalId: Number(cardRow.proposal_id), text, steps: [] };
+  } else if (waiting && plan && cardRow && cardRow.status === "pending") {
     // The model's own `after_execute` keeps its words; the steps go along
     // either way, so the next turn follows this plan.
     const text = typeof cardRow.continuation === "string" && cardRow.continuation ? cardRow.continuation : waiting;
@@ -1774,5 +1830,6 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     ...(checks ? { checks } : {}),
     ...(malformedReplies ? { malformedReplies } : {}),
     ...(continuation ? { continuation } : {}),
+    ...(approvedScript ? { approvedScript } : {}),
   };
 }

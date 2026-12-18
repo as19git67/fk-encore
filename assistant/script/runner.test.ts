@@ -70,6 +70,25 @@ describe("the script runner", () => {
     expect(Date.now() - started).toBeLessThan(8000);
   });
 
+  it("stops an endless loop at the compute limit long before the wall time", async () => {
+    const started = Date.now();
+    const out = await runner({ code: "while (true) {}", tools: [], handler: rows, limits: { wallMs: 60_000, computeMs: 800 } });
+    expect(out.ok).toBe(false);
+    expect((out as { error: string }).error).toMatch(/computed for more than 1 s \(time waiting for tools not counted\)/);
+    expect(Date.now() - started).toBeLessThan(8000);
+  });
+
+  it("does not charge the time a tool takes to answer against the compute limit", async () => {
+    const slow: ScriptCallHandler = async () => {
+      await new Promise((r) => setTimeout(r, 400));
+      return { rows: [], total: 0 };
+    };
+    const code = "let n = 0; for (let i = 0; i < 4; i++) { await api.list_albums({}); n++; } return n;";
+    const out = await runner({ code, tools: ["list_albums"], handler: slow, limits: { wallMs: 20_000, computeMs: 1000 } });
+    // 1.6 s of waiting, far under a second of computing.
+    expect(out).toMatchObject({ ok: true, value: "4", calls: 4 });
+  });
+
   it("stops a program that eats memory", async () => {
     const out = await runner({ code: "const a = []; for (;;) a.push('x'.repeat(100000) + a.length);", tools: [], handler: rows, limits: { wallMs: 20_000 } });
     expect(out.ok).toBe(false);

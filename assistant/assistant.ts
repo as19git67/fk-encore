@@ -36,6 +36,8 @@ import {
   proposalStates,
   setContinuation,
   continuedCard,
+  claimApprovedScript,
+  noteScriptRun,
   type ProposalEdits,
   type ProposalRow,
 } from "./proposals";
@@ -493,6 +495,11 @@ async function answerQuestion(
     // Programs the assistant writes run in the script runner, when one is set up.
     const runner = configuredRunner();
     const scripts = runner ? { runner, review: (await assistantSettings(Number(user.userID))).review_scripts } : undefined;
+    // A program card the user approved: its program runs first in this turn, once.
+    const approved = continued?.tool === RUN_SCRIPT_NAME && scripts ? await claimApprovedScript(continued.id, RUN_SCRIPT_NAME) : null;
+    const approvedScript = approved && typeof approved.code === "string"
+      ? { proposalId: continued!.id, code: approved.code, purpose: typeof approved.purpose === "string" ? approved.purpose : "" }
+      : undefined;
     const result = await withAiPriority(SLOT_PRIORITY, async () => runTurn({
       user,
       history: earlier.messages,
@@ -512,7 +519,7 @@ async function answerQuestion(
       routeModel: true,
       verify: verifyByDefault(),
       ...(scripts ? { scripts } : {}),
-      ...(continued ? { continues: { steps: continued.steps } } : {}),
+      ...(continued ? { continues: { steps: continued.steps, ...(approvedScript ? { script: approvedScript } : {}) } } : {}),
       withSlot: (fn) => withAiSlot("llm", SLOT_PRIORITY, "assistant", fn, undefined, signal),
       log: (entry) => log.info("assistant tool call", {
         conversation_id: conversation.id,
@@ -528,6 +535,9 @@ async function answerQuestion(
     // The plan's steps that wait for this turn's card go with the card.
     if (result.continuation) {
       await setContinuation(result.continuation.proposalId, result.continuation.text, result.continuation.steps);
+    }
+    if (result.approvedScript) {
+      await noteScriptRun(result.approvedScript.proposalId, result.approvedScript.summary, result.approvedScript.details);
     }
     const contextUsage: ContextUsage = { ...result.context, earlierTurns, summarizedTurns: earlier.summarized };
     const messageId = await persist(conversation.id, result.transcript, result.blocks, result.toolResults, contextUsage);

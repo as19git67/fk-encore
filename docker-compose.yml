@@ -230,6 +230,8 @@ services:
       # Programs the assistant writes run there (documentation/plans/
       # assistent-skripte.md); empty switches run_script off.
       SCRIPT_RUNNER_ADDR: ${SCRIPT_RUNNER_ADDR-script_runner:7070}
+      # Wall time of one program in minutes (at most 15); its own computing stays capped at 20 s.
+      SCRIPT_RUNNER_MAX_MINUTES: ${SCRIPT_RUNNER_MAX_MINUTES:-10}
       # Per-request deadline for /classify & friends (documents/llm-client.ts).
       # The 120 s default fits a dense model held entirely in VRAM; a MoE model
       # with its experts offloaded to system RAM prefills a five-figure prompt

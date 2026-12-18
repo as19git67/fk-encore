@@ -10,16 +10,33 @@
 import net from "node:net";
 
 export interface ScriptLimits {
-  /** Wall time of a run, waiting for tools included. */
+  /** Wall time of a run, waiting for tools included: the hard end. */
   wallMs: number;
+  /** Time the program itself computes, waiting for tools not counted (the runner measures it). */
+  computeMs: number;
   /** Tool calls the app answers in one run; past it each call is refused. */
   maxCalls: number;
   /** One message from the runner (a call's arguments, the result). */
   maxMessageBytes: number;
 }
 
+/** The runner's own ceiling for the wall time (script-runner/src/limits.mjs). */
+const MAX_WALL_MINUTES = 15;
+
+/**
+ * Wall time of a run from SCRIPT_RUNNER_MAX_MINUTES (default 10, at most
+ * 15). A loop over many albums spends nearly all of it waiting for the
+ * app's tools; the program's own computing stays capped by `computeMs`.
+ */
+export function wallMsFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+  const minutes = Number(env.SCRIPT_RUNNER_MAX_MINUTES);
+  const m = Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, MAX_WALL_MINUTES) : 10;
+  return Math.round(m * 60_000);
+}
+
 export const SCRIPT_LIMITS: ScriptLimits = {
-  wallMs: 60_000,
+  wallMs: wallMsFromEnv(),
+  computeMs: 20_000,
   maxCalls: 2000,
   maxMessageBytes: 512 * 1024,
 };
@@ -83,7 +100,7 @@ function runOverTcp(address: { host: string; port: number }, run: ScriptRun): Pr
     };
     const fail = (error: string) => finish({ ok: false, error, logs: [], calls });
     // The app's own deadline, a little after the runner's, whatever the runner does.
-    const timer = setTimeout(() => fail(`the program ran longer than ${Math.round(limits.wallMs / 1000)} s`), limits.wallMs + 5000);
+    const timer = setTimeout(() => fail(`the program ran longer than ${Math.round(limits.wallMs / 1000)} s in all`), limits.wallMs + 5000);
     const onAbort = () => fail("the turn was cancelled");
     if (run.signal?.aborted) return onAbort();
     run.signal?.addEventListener("abort", onAbort, { once: true });
@@ -116,7 +133,7 @@ function runOverTcp(address: { host: string; port: number }, run: ScriptRun): Pr
     let buf = "";
     socket.setEncoding("utf8");
     socket.on("connect", () => {
-      write({ type: "run", code: run.code, tools: run.tools, limits: { wallMs: limits.wallMs, maxCalls: limits.maxCalls } });
+      write({ type: "run", code: run.code, tools: run.tools, limits: { wallMs: limits.wallMs, computeMs: limits.computeMs, maxCalls: limits.maxCalls } });
     });
     socket.on("error", (err) => fail(`the script runner is not reachable (${err.message})`));
     socket.on("close", () => fail("the script runner hung up"));

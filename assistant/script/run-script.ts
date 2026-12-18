@@ -11,12 +11,12 @@
  * like after any card.
  */
 
-import { catalogFor, toolDefinition } from "../catalog";
+import { toolDefinition } from "../catalog";
 import { collectedCount } from "../collected";
 import { str } from "../format";
 import { writeTool, type ActionResult, type PreparedAction, type ScriptPreview, type WriteToolDefinition } from "../proposals";
 import type { ToolContext, ToolSpec } from "../types";
-import { scriptBridge } from "./bridge";
+import { scriptBridge, type ScriptCallTrace } from "./bridge";
 import { configuredRunner, type ScriptOutcome, type ScriptRunner } from "./runner-client";
 
 export const RUN_SCRIPT_NAME = "run_script";
@@ -65,7 +65,9 @@ export interface ScriptRunReport {
   collected: number;
   collectionTotal: number | null;
   ms: number;
-  trace: Array<{ tool: string; rows: number; error?: string }>;
+  trace: ScriptCallTrace[];
+  /** Whether the program means to put something aside (it calls `collect`). */
+  collects: boolean;
 }
 
 /** Runs the program as the user: the user's read tools, the chat's collection. */
@@ -80,7 +82,7 @@ export async function runUserScript(
   const collectionTotal = collected > 0 && deps.ctx.conversationId !== undefined && !deps.memory
     ? await collectedCount(deps.ctx.conversationId, "photo")
     : collected > 0 ? collected : null;
-  return { outcome, collected, collectionTotal, ms: Date.now() - started, trace: bridge.calls() };
+  return { outcome, collected, collectionTotal, ms: Date.now() - started, trace: bridge.calls(), collects: /\bcollect\s*\(/.test(args.code) };
 }
 
 function cut(text: string, max: number, why: string): string {
@@ -104,7 +106,43 @@ export function scriptResultText(report: ScriptRunReport): string {
     const where = outcome.line ? ` at line ${outcome.line}` : "";
     return `error: the program failed${where}: ${outcome.error} (${calls} ran before). Fix the program and run it again, or answer with what you have.${logText(outcome.logs)}${collected}`;
   }
-  return `The program ran: ${calls}, ${(report.ms / 1000).toFixed(1)} s.\nReturned: ${cut(outcome.value, VALUE_CHARS, "return counts or ids, not whole rows")}${logText(outcome.logs)}${collected}`;
+  return `The program ran: ${calls}, ${(report.ms / 1000).toFixed(1)} s.\nReturned: ${cut(outcome.value, VALUE_CHARS, "return counts or ids, not whole rows")}${logText(outcome.logs)}${callSummary(report.trace)}${collected}${nothingCollected(report)}`;
+}
+
+/** Per tool: how often it ran and how many of those calls found something. */
+export function callSummary(trace: ScriptCallTrace[]): string {
+  const byTool = new Map<string, { calls: number; found: number; rows: number }>();
+  for (const t of trace) {
+    if (t.tool.startsWith("__")) continue;
+    const s = byTool.get(t.tool) ?? { calls: 0, found: 0, rows: 0 };
+    s.calls++;
+    if (t.rows > 0) s.found++;
+    s.rows += t.rows;
+    byTool.set(t.tool, s);
+  }
+  if (!byTool.size) return "";
+  const parts = [...byTool].map(([tool, s]) => `${tool} ${s.calls}× (${s.found} with rows, ${s.rows} rows)`);
+  return `\nCalls: ${parts.join("; ")}`;
+}
+
+/**
+ * A program that means to collect but put nothing aside: say why it may
+ * have missed, so the next round looks again instead of reporting "done".
+ * A person id that no call ever matched is the usual cause — a model that
+ * wrote an id from memory instead of looking the name up.
+ */
+export function nothingCollected(report: ScriptRunReport): string {
+  if (!report.outcome.ok || !report.collects || report.collected > 0) return "";
+  const lines = ["\nCollected nothing, so there is nothing to write yet."];
+  const withPersons = report.trace.filter((t) => t.personIds?.length && !t.error);
+  if (withPersons.length && withPersons.every((t) => t.rows === 0)) {
+    const ids = [...new Set(withPersons.flatMap((t) => t.personIds ?? []))];
+    lines.push(`None of the ${withPersons.length} calls with person_ids [${ids.join(", ")}] returned a photo: the id is likely wrong. Look the person up by name inside the program (api.list_persons) and run it again.`);
+  }
+  const hints = [...new Set(report.trace.map((t) => t.hint).filter((h): h is string => !!h))].slice(0, 2);
+  for (const h of hints) lines.push(`Hint from an empty call: ${h}`);
+  lines.push("Either fix the program and run it again, or tell the user what was searched and that nothing matched; never say the photos were added.");
+  return lines.join("\n");
 }
 
 export function scriptDigest(report: ScriptRunReport): string {
@@ -128,32 +166,32 @@ export const scriptProposalDefinition: WriteToolDefinition = {
     return {
       summary: `Programm ausführen: ${args.purpose}`,
       arguments: { code: args.code, purpose: args.purpose },
-      note: "The card shows the program; it runs only after \"Ausführen\". Pass the rest of the request as after_execute.",
+      note: "The card shows the program; after \"Ausführen\" it runs at the start of the next turn, which then goes on with the rest of the request. Do not write the rest now.",
     };
   },
-  async execute(raw, ctx): Promise<ActionResult> {
+  /**
+   * "Ausführen" approves the program; it does not run it here. It runs at
+   * the start of the turn that goes on from the card (`approvedScript` in
+   * agent.ts), inside the streamed turn: a run may take minutes, longer
+   * than one HTTP request lives, and the model goes straight on to the
+   * write the program collected for.
+   */
+  async execute(raw): Promise<ActionResult> {
     const args = scriptArgs(raw);
     if (typeof args === "string") throw new Error(args.replace(/^error: /, ""));
-    const runner = configuredRunner();
-    if (!runner) throw new Error("Auf diesem System ist kein Skript-Runner eingerichtet.");
-    const report = await runUserScript(args, { runner, tools: catalogFor(ctx.user), ctx });
-    if (!report.outcome.ok) {
-      const where = report.outcome.line ? ` (Zeile ${report.outcome.line})` : "";
-      throw new Error(`Das Programm ist gescheitert${where}: ${report.outcome.error}`);
-    }
-    return {
-      summary: `Programm lief: ${report.outcome.calls} Werkzeugaufrufe${report.collected ? `, ${report.collected} Fotos beiseitegelegt` : ""}`,
-      details: {
-        returned: cut(report.outcome.value, 2000, "cut"),
-        ...(report.outcome.logs.length ? { log: report.outcome.logs.slice(0, 20) } : {}),
-        ...(report.collected ? { collected: report.collected, collection_total: report.collectionTotal } : {}),
-      },
-    };
+    if (!configuredRunner()) throw new Error("Auf diesem System ist kein Skript-Runner eingerichtet.");
+    return { summary: "Programm freigegeben, der Assistent führt es jetzt aus" };
   },
   script(args): ScriptPreview {
     return { code: String(args.code ?? ""), purpose: String(args.purpose ?? "") };
   },
 };
+
+/**
+ * What the assistant goes on with after "Ausführen" on a program card, when
+ * the model named nothing: the program runs first, then the request ends.
+ */
+export const SCRIPT_CONTINUATION = "das freigegebene Programm ausführen und die Aufgabe abschließen";
 
 /** The card's tool: `run` stores the proposal (and registers how its card shows the program). */
 export const scriptProposalTool = writeTool(scriptProposalDefinition);

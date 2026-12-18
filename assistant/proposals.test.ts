@@ -696,7 +696,7 @@ describe("a card the rest of the question waits for", () => {
 
     expect(await continuedCard(conversation.id, "Und jetzt die Fotos?")).toBeNull();
     const question = "Die Karte ist ausgeführt: Album „Beste“ angelegt. Mach jetzt weiter: die besten aus A dazu, dann die besten aus B dazu";
-    expect(await continuedCard(conversation.id, question)).toEqual({ id: card.id, continuation: stored.continuation, steps });
+    expect(await continuedCard(conversation.id, question)).toEqual({ id: card.id, tool: "create_album", continuation: stored.continuation, steps });
 
     vi.mocked(chat).mockReset();
     vi.mocked(chat).mockResolvedValueOnce(noAreas()).mockResolvedValue(text("Gut."));
