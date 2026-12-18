@@ -11,6 +11,7 @@
 import { collections, documents, finance, photo } from "~encore/clients";
 import { bool, int, isoDate, str } from "../format";
 import { writeTool, type WriteToolDefinition } from "../proposals";
+import { clearCollected, collectedIds } from "../collected";
 import type { JsonSchema, RefType, ToolContext } from "../types";
 import { createPhotoCollage } from "./collage";
 import { createPhotoBookTool } from "./photo-book";
@@ -55,7 +56,14 @@ const PHOTO_SELECTION: Record<string, Record<string, unknown>> = {
   },
   photo_ids: { type: "array", items: { type: "integer" }, description: "explicit photo ids, instead of a filter" },
   from_previous_result: { type: "boolean", description: "the photos of the previous answer, instead of a filter or ids" },
+  from_collected: { type: "boolean", description: "the collection (list_photos collect)" },
 };
+
+/**
+ * Photos one card may take from the collection: a loop over twenty years of
+ * albums gathers thousands, and the card is the one confirmation for all.
+ */
+const MAX_COLLECTED = 20000;
 
 const FROM_PREVIOUS = (what: string) => ({
   type: "boolean",
@@ -85,6 +93,15 @@ function deDate(iso: string): string {
 
 /** The photo ids a selection points at, now. */
 async function resolvePhotos(args: Record<string, unknown>, ctx: ToolContext): Promise<number[]> {
+  if (bool(args.from_collected) === true) {
+    if (bool(args.from_previous_result) === true || ids(args.photo_ids).length || (args.photos && typeof args.photos === "object" && Object.keys(args.photos).length)) {
+      throw new Error("from_collected takes the whole collection: leave out from_previous_result, photo_ids and photos");
+    }
+    if (ctx.conversationId === undefined) throw new Error("there is no collection outside a saved conversation");
+    const collected = await collectedIds(ctx.conversationId, "photo");
+    if (!collected.length) throw new Error("the collection of this chat is empty: call list_photos with collect = true first");
+    return collected;
+  }
   if (bool(args.from_previous_result) === true) {
     // The filter would be dropped on the floor and the album would get every
     // photo of the earlier answer; the benchmark saw Gemma try exactly this
@@ -132,10 +149,20 @@ async function resolvePhotos(args: Record<string, unknown>, ctx: ToolContext): P
   return res.photos.map((p) => p.id);
 }
 
-function checkPhotoCount(photoIds: number[]): void {
+function checkPhotoCount(photoIds: number[], args: Record<string, unknown> = {}): void {
+  if (bool(args.from_collected) === true) {
+    if (photoIds.length > MAX_COLLECTED) throw new Error(`the collection holds ${photoIds.length} photos, more than ${MAX_COLLECTED} for one card; pick fewer per group`);
+    return;
+  }
   if (photoIds.length > MAX_PHOTOS) {
     throw new Error(`more than ${MAX_PHOTOS} photos match; narrow the selection first. A filter takes every photo it matches: to keep only some (the best, a few per person, month or year, no look-alikes) call list_photos with rank_by, group_by, then_by, per_group and distinct first, then pass from_previous_result = true`);
   }
+}
+
+/** After a card that took the collection ran: what it wrote leaves the collection, the next loop starts empty. */
+async function emptyCollected(args: Record<string, unknown>, photoIds: number[], ctx: ToolContext): Promise<void> {
+  if (args.from_collected !== true || ctx.conversationId === undefined) return;
+  await clearCollected(ctx.conversationId, "photo", photoIds);
 }
 
 async function addToAlbum(albumId: number, photoIds: number[]): Promise<void> {
@@ -186,9 +213,10 @@ const createAlbum: WriteToolDefinition = {
   async prepare(args, ctx) {
     const name = str(args.name);
     if (!name) throw new Error("name is required");
-    const wantsPhotos = Boolean(args.photos || ids(args.photo_ids).length || bool(args.from_previous_result));
+    const wantsPhotos = Boolean(args.photos || ids(args.photo_ids).length || bool(args.from_previous_result) || bool(args.from_collected));
     const photoIds = wantsPhotos ? await resolvePhotos(args, ctx) : [];
-    checkPhotoCount(photoIds);
+    checkPhotoCount(photoIds, args);
+    const fromCollected = bool(args.from_collected) === true || undefined;
     // A second album with the same name is never created (the service refuses
     // it); asking again fills the album that is already there.
     const existing = await ownAlbumNamed(name);
@@ -196,7 +224,7 @@ const createAlbum: WriteToolDefinition = {
       if (!photoIds.length) throw new Error(`album „${existing.name}“ already exists (id ${existing.id}); nothing to create`);
       return {
         summary: `Album „${existing.name}“ gibt es schon: ${photoIds.length} Fotos hinzufügen`,
-        arguments: { name: existing.name, album_id: existing.id, photo_ids: photoIds },
+        arguments: { name: existing.name, album_id: existing.id, photo_ids: photoIds, from_collected: fromCollected },
         count: photoIds.length,
       };
     }
@@ -204,11 +232,11 @@ const createAlbum: WriteToolDefinition = {
       summary: photoIds.length
         ? `Album „${name}“ anlegen und ${photoIds.length} Fotos hinzufügen`
         : `Leeres Album „${name}“ anlegen`,
-      arguments: { name, description: str(args.description) ?? null, photo_ids: photoIds },
+      arguments: { name, description: str(args.description) ?? null, photo_ids: photoIds, from_collected: fromCollected },
       count: photoIds.length,
     };
   },
-  async execute(args) {
+  async execute(args, ctx) {
     const name = String(args.name);
     const photoIds = ids(args.photo_ids);
     let album: AlbumRef;
@@ -230,6 +258,7 @@ const createAlbum: WriteToolDefinition = {
       }
     }
     if (photoIds.length) await addToAlbum(album.id, photoIds);
+    await emptyCollected(args, photoIds, ctx);
     return {
       summary: created
         ? `Album „${album.name}“ mit ${photoIds.length} Fotos angelegt`
@@ -259,18 +288,19 @@ const addPhotosToAlbum: WriteToolDefinition = {
     const album = albums.albums.find((a) => a.id === albumId);
     if (!album) throw new Error(`album ${albumId} not found`);
     const photoIds = await resolvePhotos(args, ctx);
-    checkPhotoCount(photoIds);
+    checkPhotoCount(photoIds, args);
     if (!photoIds.length) throw new Error("no photos match");
     return {
       summary: `${photoIds.length} Fotos zum Album „${album.name}“ hinzufügen`,
-      arguments: { album_id: albumId, album_name: album.name, photo_ids: photoIds },
+      arguments: { album_id: albumId, album_name: album.name, photo_ids: photoIds, from_collected: bool(args.from_collected) === true || undefined },
       count: photoIds.length,
     };
   },
-  async execute(args) {
+  async execute(args, ctx) {
     const albumId = Number(args.album_id);
     const photoIds = ids(args.photo_ids);
     await addToAlbum(albumId, photoIds);
+    await emptyCollected(args, photoIds, ctx);
     return {
       summary: `${photoIds.length} Fotos zum Album „${String(args.album_name)}“ hinzugefügt`,
       route: `/fotos/alben/${albumId}`,

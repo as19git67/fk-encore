@@ -5052,6 +5052,25 @@ export const assistantConversation = pgTable(
 );
 
 /**
+ * The collection of one conversation (migration 0338): what a list tool put
+ * aside with `collect` over many calls — a loop over years or albums — for
+ * one card at the end ("add the 812 collected photos to album X"). Putting
+ * aside changes nothing the user sees outside the chat, so it needs no card.
+ */
+export const assistantCollected = pgTable(
+  "assistant_collected",
+  {
+    conversation_id: integer("conversation_id")
+      .notNull()
+      .references(() => assistantConversation.id, { onDelete: "cascade" }),
+    type: text("type").$type<"photo">().notNull(),
+    item_id: integer("item_id").notNull(),
+    collected_at: timestamp("collected_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.conversation_id, table.type, table.item_id] })],
+);
+
+/**
  * One turn in the OpenAI shape the agent loop replays: `user`, `assistant`
  * (text or `tool_calls`) and `tool` (a compact result for the model).
  * `blocks` are the typed rows shown beside an answer.

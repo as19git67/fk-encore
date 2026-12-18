@@ -46,6 +46,15 @@ import { presentBlock } from "./present";
 import { AFTER_EXECUTE } from "./types";
 
 export const DEFAULT_MAX_ROUNDS = 8;
+/**
+ * A loop that collects (list_photos with collect, part after part) earns a
+ * round for every round that put something new aside, up to this many in
+ * all: twenty years one by one do not fit in eight rounds, and a loop that
+ * stops collecting stops earning.
+ */
+export const MAX_LOOP_ROUNDS = 40;
+/** Rounds one collecting round earns: a part of a loop takes up to three calls (albums of a year, which hold the person, the pick). */
+const ROUNDS_PER_COLLECT = 3;
 /** What the loop says itself when the model gave no answer; never the model's words. */
 export const NO_ANSWER = "Dazu habe ich keine Antwort gefunden.";
 export const OUT_OF_ROUNDS = "Ich konnte die Frage nicht in der vorgesehenen Zahl von Schritten beantworten.";
@@ -562,6 +571,8 @@ export interface TurnInput {
   emit?: (event: TurnEvent) => void;
   now?: Date;
   maxRounds?: number;
+  /** The ceiling a collecting loop may extend `maxRounds` to (MAX_LOOP_ROUNDS). */
+  maxLoopRounds?: number;
   /** A fixed budget in estimated tokens, the answer included; overrides the window. */
   contextTokens?: number;
   /** The model's window in real tokens, when already known; a reply that names it updates it. */
@@ -928,7 +939,8 @@ function takesAlbumScope(tool: Pick<ToolSpec, "parameters">): boolean {
  * named just these albums).
  */
 export function albumSubsetGuard(tool: Pick<ToolSpec, "name" | "parameters">, args: Record<string, unknown>, previousAlbums: readonly number[] | undefined): string | null {
-  if (!takesAlbumScope(tool) || args.albums_from_previous_result === true) return null;
+  // A collecting loop goes through the albums part by part on purpose.
+  if (!takesAlbumScope(tool) || args.albums_from_previous_result === true || args.collect === true) return null;
   const listed = new Set(previousAlbums ?? []);
   if (listed.size < 2) return null;
   const given = idsOf(args.album_ids);
@@ -978,7 +990,8 @@ export function withHint(outcome: ToolOutcome, args: Record<string, unknown>): s
 
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const now = input.now ?? new Date();
-  const maxRounds = input.maxRounds ?? DEFAULT_MAX_ROUNDS;
+  let maxRounds = input.maxRounds ?? DEFAULT_MAX_ROUNDS;
+  const loopCap = Math.max(maxRounds, input.maxLoopRounds ?? MAX_LOOP_ROUNDS);
   const fixed = input.contextTokens ?? FIXED_CONTEXT_TOKENS;
   let window = input.contextWindow ?? null;
   const currentBudget = () => fixed !== null
@@ -1244,6 +1257,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
 
   for (let round = 1; round <= maxRounds && answer === null; round++) {
     input.signal?.throwIfAborted();
+    let extended = false;
     rounds = planRounds + round;
     const last = round === maxRounds;
     const definitions = roundDefinitions();
@@ -1578,6 +1592,11 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       try {
         const outcome = await tool.run(args, ctx);
         digests.set(call.id, outcome.digest);
+        // A loop that keeps collecting keeps its rounds (MAX_LOOP_ROUNDS).
+        if ((outcome.collected ?? 0) > 0 && !extended && maxRounds < loopCap) {
+          maxRounds = Math.min(loopCap, maxRounds + ROUNDS_PER_COLLECT);
+          extended = true;
+        }
         toolResults[call.id] = { digest: outcome.digest, ref: outcome.ref };
         if (chooser) albumChoosers.add(chooser);
         for (const ref of [outcome.alsoRef, outcome.ref]) {
