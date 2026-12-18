@@ -62,7 +62,7 @@ jobs:
         # Mirror the docker-image.yml choice: pgvector/pgvector:pg18 is required
         # for migration 0027 (CREATE EXTENSION vector). encore_test isn't used
         # here — the E2E run hits the Encore app's regular database (fk_encore).
-        image: pgvector/pgvector:pg18
+        image: pgvector/pgvector:0.8.7-pg18-bookworm
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

@@ -41,6 +41,11 @@ async function ensureDatabaseExists(connectionString: string): Promise<void> {
   adminUrl.pathname = '/postgres';
   const adminPool = new Pool({ connectionString: adminUrl.toString() });
   try {
+    // Look first: CREATE DATABASE copies template1 and fails on a collation
+    // version mismatch there (a newer glibc under the same data directory)
+    // before it reports that the database already exists.
+    const existing = await adminPool.query(`SELECT 1 FROM pg_database WHERE datname = $1`, [targetDb]);
+    if (existing.rowCount) return;
     await adminPool.query(`CREATE DATABASE "${targetDb}"`);
     console.log(`[db] Created database: ${targetDb}`);
   } catch (err: any) {
