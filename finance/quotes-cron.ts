@@ -19,6 +19,7 @@ import db from "../db/database";
 import { financeAccount, financeAccountType } from "../db/schema";
 import { eq, isNull, and } from "drizzle-orm";
 import { activePositions, refreshQuotes } from "./quotes";
+import { quoteFallbacks } from "./quote-provider";
 import { refreshNews } from "./news";
 
 console.log("[boot] finance/quotes-cron.ts: all imports resolved");
@@ -72,9 +73,35 @@ async function openDepotIds(): Promise<number[]> {
   return rows.map((r) => r.id);
 }
 
+/** How long a fallback that refuses is left alone. */
+const FALLBACK_BACKOFF_MINUTES = 30;
+const fallbackBackoff = new Map<string, Date>();
+
+/**
+ * While the installed provider refuses, the next provider that does not
+ * refuse takes the tick, so prices keep coming; the installed one is
+ * tried again when its backoff ends.
+ */
+async function runFallback(now: Date): Promise<void> {
+  for (const provider of quoteFallbacks()) {
+    const until = fallbackBackoff.get(provider.name);
+    if (until && now < until) continue;
+    const stats = await refreshQuotes(await activePositions(await openDepotIds()), now, { paceMs: PACE_MS, provider });
+    if (stats.rate_limited) {
+      fallbackBackoff.set(provider.name, new Date(now.getTime() + FALLBACK_BACKOFF_MINUTES * 60_000));
+      log.warn("fallback quote provider rate limited too", { provider: provider.name, minutes: FALLBACK_BACKOFF_MINUTES });
+      continue;
+    }
+    fallbackBackoff.delete(provider.name);
+    log.info("quotes taken from the fallback provider", { provider: provider.name, points: stats.points });
+    return;
+  }
+}
+
 export async function refreshQuotesTick(now = new Date()): Promise<void> {
   if (backoffUntil && now < backoffUntil) {
-    log.info("quote refresh skipped: the provider asked to wait", { until: backoffUntil.toISOString() });
+    log.info("quote refresh: the provider asked to wait", { until: backoffUntil.toISOString(), fallbacks: quoteFallbacks().length });
+    await runFallback(now);
     return;
   }
   const stats = await refreshQuotes(await activePositions(await openDepotIds()), now, { paceMs: PACE_MS });
@@ -82,6 +109,7 @@ export async function refreshQuotesTick(now = new Date()): Promise<void> {
     const minutes = backoffMinutes(backoffStep++);
     backoffUntil = new Date(now.getTime() + minutes * 60_000);
     log.warn("quote provider rate limited; next try later", { minutes, until: backoffUntil.toISOString() });
+    await runFallback(now);
   } else {
     backoffUntil = null;
     backoffStep = 0;
@@ -92,6 +120,7 @@ export async function refreshQuotesTick(now = new Date()): Promise<void> {
 export function resetQuoteBackoff(): void {
   backoffUntil = null;
   backoffStep = 0;
+  fallbackBackoff.clear();
 }
 
 schedule({
@@ -99,7 +128,8 @@ schedule({
   description: "Fetch current prices of the securities the depots hold",
   service: "finance",
   scheduleLabel: `every ${TICK_MINUTES}m while markets trade, hourly otherwise`,
-  nextFire: (after) => nextQuoteTick(after, backoffUntil),
+  // With a fallback the cadence stays: the ticks during the backoff are the fallback's.
+  nextFire: (after) => nextQuoteTick(after, quoteFallbacks().length > 0 ? null : backoffUntil),
   run: () => refreshQuotesTick(),
 });
 

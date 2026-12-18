@@ -126,6 +126,21 @@ export function setQuoteProvider(p: QuoteProvider | null): void {
   installed = p;
 }
 
+let fallbacks: QuoteProvider[] = [];
+
+/**
+ * Providers asked in turn while the installed one turns the caller away
+ * (rate limit). Each keeps its own symbols, so the service re-resolves a
+ * security when the provider changes; an empty list means no fallback.
+ */
+export function setQuoteFallbacks(list: QuoteProvider[]): void {
+  fallbacks = [...list];
+}
+
+export function quoteFallbacks(): QuoteProvider[] {
+  return fallbacks;
+}
+
 export function quoteProvider(): QuoteProvider {
   if (!installed) throw new Error("no quote provider installed");
   return installed;

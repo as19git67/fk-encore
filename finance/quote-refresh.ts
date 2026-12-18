@@ -14,7 +14,7 @@ import { and, eq, inArray, lt, sql } from "drizzle-orm";
 
 import db from "../db/database";
 import { financeQuote, financeQuoteSymbol } from "../db/schema";
-import { QuoteRateLimitedError, quoteProvider, type HistoryRange } from "./quote-provider";
+import { QuoteRateLimitedError, quoteProvider, type HistoryRange, type QuoteProvider } from "./quote-provider";
 
 /** A security some depot holds right now, keyed as holdings key it. */
 export interface ActivePosition {
@@ -56,14 +56,14 @@ export interface RefreshStats {
 export async function refreshQuotes(
   positions: ActivePosition[],
   now = new Date(),
-  opts: { retryUnresolved?: boolean; /** Pause between two securities, so the provider sees a trickle, not a burst. */ paceMs?: number } = {},
+  opts: { retryUnresolved?: boolean; /** Ask this provider instead of the installed one (a fallback while that one refuses). */ provider?: QuoteProvider; /** Pause between two securities, so the provider sees a trickle, not a burst. */ paceMs?: number } = {},
 ): Promise<RefreshStats> {
   const stats: RefreshStats = { positions: positions.length, resolved: 0, unresolved: 0, fetched: 0, points: 0, rate_limited: false, errors: [] };
   if (positions.length === 0) {
     log.info("quote refresh: no held security with an ISIN or WKN");
     return stats;
   }
-  const provider = quoteProvider();
+  const provider = opts.provider ?? quoteProvider();
 
   const known = new Map(
     (await db.select().from(financeQuoteSymbol).where(inArray(financeQuoteSymbol.position_key, positions.map((p) => p.key))))
@@ -78,19 +78,19 @@ export async function refreshQuotes(
       let row = known.get(p.key);
       if (!row || row.provider !== provider.name) {
         // Never asked, or asked another provider: ask this one.
-        row = await resolvePosition(p, now);
+        row = await resolvePosition(p, now, undefined, provider);
       } else if (
         !row.symbol &&
         (opts.retryUnresolved || (row.failed_at && now.getTime() - Date.parse(row.failed_at) >= RESOLVE_RETRY_MS))
       ) {
-        row = await resolvePosition(p, now);
+        row = await resolvePosition(p, now, undefined, provider);
       } else if (
         row.symbol &&
         row.security_type === null &&
         (!row.resolved_at || now.getTime() - Date.parse(row.resolved_at) >= TYPE_RETRY_MS)
       ) {
         // Resolved before the type was kept: the news need it.
-        row = await resolvePosition(p, now, row);
+        row = await resolvePosition(p, now, row, provider);
       }
       if (!row.symbol) {
         stats.unresolved++;
@@ -138,8 +138,12 @@ export async function refreshQuotes(
   return stats;
 }
 
-async function resolvePosition(p: ActivePosition, now: Date, previous?: typeof financeQuoteSymbol.$inferSelect) {
-  const provider = quoteProvider();
+async function resolvePosition(
+  p: ActivePosition,
+  now: Date,
+  previous: typeof financeQuoteSymbol.$inferSelect | undefined,
+  provider: QuoteProvider,
+) {
   const found = await provider.resolve({ isin: p.isin, wkn: p.wkn, name: p.name });
   // The same symbol from the same provider keeps its loaded history.
   const sameSymbol = previous && previous.provider === provider.name && found?.symbol === previous.symbol;
