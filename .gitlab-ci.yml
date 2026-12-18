@@ -260,7 +260,7 @@ app:test:
   stage: test
   image: node:24-bookworm
   services:
-    - name: pgvector/pgvector:pg18
+    - name: pgvector/pgvector:0.8.7-pg18-bookworm
       alias: postgres
       variables:
         POSTGRES_USER: postgres
@@ -825,7 +825,7 @@ e2e:playwright:
   # instead of cancelling, but the port race is what actually matters here).
   resource_group: e2e-$CI_COMMIT_REF_SLUG
   services:
-    - name: pgvector/pgvector:pg18
+    - name: pgvector/pgvector:0.8.7-pg18-bookworm
       alias: postgres
       variables:
         POSTGRES_USER: postgres

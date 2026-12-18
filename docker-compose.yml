@@ -630,7 +630,13 @@ services:
 
   # ── PostgreSQL (shared instance for both app and embedding service) ─────────
   postgres:
-    image: pgvector/pgvector:pg18
+    # Pinned to a pgvector version and to Debian bookworm on purpose. The
+    # floating `pg18` tag moved to trixie (glibc 2.41) on 2026-12-08; a data
+    # directory initialised under bookworm (glibc 2.36) then refuses
+    # CREATE DATABASE ("collation version mismatch") and the text indexes
+    # would have to be rebuilt. Change the OS part only together with a
+    # REINDEX and ALTER DATABASE … REFRESH COLLATION VERSION on every database.
+    image: pgvector/pgvector:0.8.7-pg18-bookworm
     container_name: fk-encore-db${DEPLOY_NAME_SUFFIX:-}
     restart: unless-stopped
     # Published on loopback only: every in-stack consumer reaches this over
