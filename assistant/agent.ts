@@ -372,14 +372,14 @@ export function shownText(messages: ChatMessage[]): string {
     .join("\n");
 }
 
-export const SCRIPT_RULES = `Programs (${RUN_SCRIPT_NAME}): when a request needs a loop over many items — each album of a period, each person, each month or year — or a condition per item ("only albums Lena is in"), write one program instead of many tool calls. Its body is async JavaScript: \`await api.<read tool>({ ...the tool's own arguments })\` returns { rows, ids, total }; \`await collect("photo", ids)\` puts photos aside for the card at the end; \`log(...)\` notes progress; \`return\` counts or ids, never whole rows. Example — "aus jedem Album seit 2005, in dem Lena ist, die 5 % besten, nicht ähnlichen Fotos ins Album beste Lena":
+export const SCRIPT_RULES = `Programs (${RUN_SCRIPT_NAME}): when a request needs a loop over many items — each album of a period, each person, each month or year — or a condition per item ("only albums Lena is in"), write one program instead of many tool calls. Its body is async JavaScript: \`await api.<read tool>({ ...the tool's own arguments })\` returns { rows, ids, matched, picked } — matched is how many photos fit the filter (the album's photos, Lena's photos), picked how many the call kept after rank_by, limit, per_group_percent and distinct (= ids.length, the number to report as "die besten"); a share of one album needs group_by = "album", as below; \`await collect("photo", ids)\` puts photos aside for the card at the end; \`log(...)\` notes progress; \`return\` counts or ids, never whole rows. Example — "aus jedem Album seit 2005, in dem Lena ist, die 5 % besten, nicht ähnlichen Fotos ins Album beste Lena":
 const lena = (await api.list_persons({})).rows.find((p) => p.name === "Lena");
 if (!lena) return { error: "Lena not found" };
 const albums = await api.list_albums({ date_from: "2005-01-01" });
 let used = 0;
 for (const a of albums.rows) {
   const hit = await api.list_photos({ album_ids: [a.id], person_ids: [lena.id], limit: 1 });
-  if (!hit.total) continue;
+  if (!hit.matched) continue;
   // the pick runs over all photos of the album: Lena only chose the album
   const best = await api.list_photos({ album_ids: [a.id], group_by: "album", per_group_percent: 5, rank_by: "quality", direction: "desc", distinct: true });
   await collect("photo", best.ids);

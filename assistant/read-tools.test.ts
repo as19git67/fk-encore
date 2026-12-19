@@ -547,8 +547,17 @@ describe("list_photos", () => {
     expect(checkArguments(tool("list_transactions"), { rank_by: "amount", direction: "out" })).toEqual([expect.stringMatching(/^order is required with rank_by/)]);
     expect(checkArguments(tool("list_transactions"), { rank_by: "amount", direction: "out", order: "desc" })).toEqual([]);
     // The model's copy of the schema has no dependentRequired: llama-server's grammar builder does not know the keyword.
-    expect(tool("list_photos").parameters.dependentRequired).toEqual({ rank_by: ["direction"], person_match: ["person_ids"] });
+    expect(tool("list_photos").parameters.dependentRequired).toEqual({ rank_by: ["direction"], per_group: ["group_by"], per_group_percent: ["group_by"], then_by: ["group_by"], person_match: ["person_ids"] });
     expect(toolDefinition(tool("list_photos")).function.parameters).not.toHaveProperty("dependentRequired");
+  });
+
+  it("a share or a count per group without group_by is refused, not dropped: the tool fell back to its default 15 and a program reported the album's size as the share (2026-12-19)", () => {
+    for (const name of ["list_photos", "search_documents", "list_transactions"]) {
+      expect(checkArguments(tool(name), { per_group_percent: 1 })).toEqual([expect.stringMatching(/^group_by is required with per_group_percent — one of /)]);
+      expect(checkArguments(tool(name), { per_group: 3 })).toEqual([expect.stringMatching(/^group_by is required with per_group/)]);
+      expect(checkArguments(tool(name), { then_by: "year" })).toEqual([expect.stringMatching(/^group_by is required with then_by/)]);
+    }
+    expect(checkArguments(tool("list_photos"), { album_ids: [7], group_by: "album", per_group_percent: 1, rank_by: "quality", direction: "desc", distinct: true })).toEqual([]);
   });
 
   it("without rank_by the order is optional: 'das älteste Foto' is direction asc on the default field", async () => {

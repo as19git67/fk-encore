@@ -169,6 +169,8 @@ function cannedTools(c: BenchCase, tools: ToolSpec[]): ToolSpec[] {
         text: JSON.stringify(record ? rest : result),
         digest: `[benchmark result of ${tool.name}]`,
         rowCount: rows ?? 1,
+        // What matched before the pick, where the case says so (a program reads it apart from the picks).
+        ...(typeof rest.matched === "number" ? { matched: rest.matched } : {}),
         // What a script gets from the call: the fixture's rows.
         ...(Array.isArray(rest.rows) ? { data: rest.rows as Record<string, unknown>[] } : {}),
         hint: typeof hint === "string" ? hint : undefined,

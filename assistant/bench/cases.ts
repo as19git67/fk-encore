@@ -197,6 +197,26 @@ function photosPerAlbum(args: Record<string, unknown>, person: number, inAlbums:
 }
 
 /**
+ * A program that reports counts per album: Lena (42) is in albums 51 and
+ * 53. A call with her id finds her photos there (`matched` 12 and 4); the
+ * pick over the whole album finds 300 and 120 photos and keeps 3 and 2.
+ * A share without group_by is refused by the schema check before it runs.
+ */
+function PHOTOS_SHARE_PER_ALBUM(args: Record<string, unknown>): Record<string, unknown> {
+  const album = Array.isArray(args.album_ids) && args.album_ids.length === 1 ? Number(args.album_ids[0]) : null;
+  if (album === null) return { $error: "the benchmark answers this case album by album: pass one id in album_ids" };
+  const lena = new Map([[51, 12], [53, 4]]);
+  if (Array.isArray(args.person_ids) && args.person_ids.length) {
+    const n = args.person_ids.map(Number).includes(42) ? lena.get(album) ?? 0 : 0;
+    const ids = n ? [album * 100 + 1] : [];
+    return { rows: ids.map((id) => ({ id })), matched: n, total: n, $ref: { type: "photo", ids } };
+  }
+  const size = album === 51 ? 300 : album === 52 ? 80 : 120;
+  const best = album === 51 ? [5101, 5102, 5103] : album === 52 ? [5201] : [5301, 5302];
+  return { rows: best.map((id) => ({ id, album: String(album) })), matched: size, total: best.length, $ref: { type: "photo", ids: best, picked: true } };
+}
+
+/**
  * The person only chooses the albums (the owner's rule of 2026-12-15): a
  * ranking call inside a program that still filters on the person picks
  * among that person's photos only.
@@ -1318,6 +1338,36 @@ export const BENCH_CASES: BenchCase[] = [
       },
       list_photos: PHOTOS_PER_ALBUM_MAX,
       create_album: { proposal: "Album „Beste Max“ mit 4 Fotos anlegen", status: "proposed" },
+    },
+  },
+  {
+    // From a real failure (2026-12-19, values invented): the program asked
+    // for per_group_percent without group_by, the tool dropped the share and
+    // returned its default 15, and the program reported the album's photo
+    // count as "die besten 1 %" — more than the album held.
+    id: "script-share-per-album-counts",
+    title: "Zahl der besten 1 % je Album: Anteil nur mit group_by, gemeldet wird picked",
+    question: "Liste die Alben, in denen Lena vorkommt, mit der Zahl ihrer Fotos dort und der Zahl der 1 % besten, nicht ähnlichen Fotos des ganzen Albums.",
+    scripts: true,
+    expect: [
+      { tool: "run_script>list_photos", args: { per_group_percent: 1, group_by: "album", person_ids: { $absent: true } } },
+    ],
+    forbidAny: PICK_INSIDE_PROGRAM_BY_PERSON,
+    // The picks (3 and 2), never the album's size, stand as "die besten".
+    answerMatches: "^(?![\\s\\S]*\\b(300|120)\\b)[\\s\\S]*Sommerurlaub[\\s\\S]*\\b3\\b",
+    firstTools: ["run_script", "list_persons", "list_albums"],
+    results: {
+      list_persons: { rows: [{ id: 41, name: "Max", faceCount: 318 }, { id: 42, name: "Lena", faceCount: 402 }], total: 2 },
+      list_albums: {
+        rows: [
+          { id: 51, name: "Sommerurlaub", from: "2025-07-01", to: "2025-07-20" },
+          { id: 52, name: "Gartenfest", from: "2025-06-21", to: "2025-06-21" },
+          { id: 53, name: "Herbstwanderung", from: "2025-10-03", to: "2025-10-03" },
+        ],
+        total: 3,
+        $ref: { type: "album", ids: [51, 52, 53] },
+      },
+      list_photos: PHOTOS_SHARE_PER_ALBUM,
     },
   },
   {

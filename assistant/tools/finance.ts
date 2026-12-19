@@ -6,7 +6,7 @@
 import { finance } from "~encore/clients";
 import { bool, digestOf, int, isoDate, money, query, str, table } from "../format";
 import type { ToolSpec } from "../types";
-import { compositeKey, dateKey, groupConflicts, groupProperties, groupRowCap, keepOf, groupSummary, groupRows, parseGrouping, parseRanking, rankNote, rankProperties, rankRequires, type RankField } from "./ranking";
+import { compositeKey, dateKey, groupConflicts, groupProperties, groupRequires, groupRowCap, keepOf, groupSummary, groupRows, parseGrouping, parseRanking, rankNote, rankProperties, rankRequires, type RankField } from "./ranking";
 import { loosenAdvice, periodLabel, type LoosenAdvice, type Probe } from "./hints";
 import { knownTagNames, resolveTagNames } from "./tags";
 import { parseAmountBound, parseDirection, type TransactionCriteria } from "../../finance/transaction-conditions";
@@ -171,7 +171,7 @@ export const listTransactions: ToolSpec = {
       ...groupProperties(GROUPS),
       limit: { type: "integer", description: "rows to return, at most 50 (default 25); with group_by: groups shown" },
     },
-    dependentRequired: rankRequires("order"),
+    dependentRequired: { ...rankRequires("order"), ...groupRequires() },
     valueConflicts: groupConflicts(),
   },
   async run(args) {
