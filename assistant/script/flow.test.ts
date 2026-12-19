@@ -191,6 +191,8 @@ describe("the bridge between a program and the tools", () => {
     const albums = await bridge.handler("list_albums", {}) as { rows: Array<{ id: number }>; ids: number[]; total: number };
     expect(albums.rows.map((a) => a.id)).toEqual([51, 52, 53]);
     expect(albums.total).toBe(3);
+    // A share of one album without group_by fails at once instead of picking the default 15.
+    await expect(bridge.handler("list_photos", { album_ids: [51], rank_by: "quality", direction: "desc", per_group_percent: 1 })).rejects.toThrow("group_by is required with per_group_percent");
   });
 
   it("collects only photos, by whole ids, in a saved conversation", async () => {

@@ -26,10 +26,18 @@ export function scriptTools(tools: ToolSpec[], self: string): ToolSpec[] {
 /** What a script gets back from a tool: data, not the table the model reads. */
 export function scriptData(outcome: ToolOutcome): Record<string, unknown> {
   const rows = outcome.data ?? outcome.block?.rows ?? [];
+  const ids = outcome.ref?.ids ?? [];
+  // Two counts with one meaning each: `matched` what the filter found,
+  // `picked` what the call kept of it. `total` stays as the old name of
+  // `matched`, which programs already test ("if (!hit.total) continue").
+  const matched = outcome.matched ?? outcome.rowCount;
   return {
     rows,
-    ids: outcome.ref?.ids ?? [],
-    total: outcome.rowCount,
+    ids,
+    matched,
+    picked: outcome.ref ? ids.length : rows.length,
+    total: matched,
+    ...(outcome.matchedCapped ? { matched_at_least: true } : {}),
     ...(outcome.alsoRef ? { [`${outcome.alsoRef.type}_ids`]: outcome.alsoRef.ids } : {}),
     ...(outcome.ref?.truncated ? { truncated: true } : {}),
     // A tool without rows of its own (a sum, a report) is read as text.

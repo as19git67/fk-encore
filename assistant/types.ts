@@ -124,6 +124,16 @@ export interface ToolOutcome {
   digest: string;
   block?: ResultBlock;
   rowCount: number;
+  /**
+   * How many rows matched the filter before the call picked (a ranking, a
+   * share, look-alikes left out), where that differs from `rowCount`. A
+   * program reads it as `matched`, apart from `picked`: one `total` that
+   * meant the picks when grouped and every match when not was read as
+   * "the best 1 %" and came out larger than the album (2026-12-19).
+   */
+  matched?: number;
+  /** `matched` is a lower bound: the read stopped at its cap. */
+  matchedCapped?: boolean;
   /** The set a follow-up may refer to with `from_previous_result`. */
   ref?: ResultRef;
   /**

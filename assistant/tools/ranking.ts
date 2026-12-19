@@ -92,6 +92,17 @@ export function rankRequires(orderKey = ORDER_KEY): Record<string, string[]> {
   return { rank_by: [orderKey] };
 }
 
+/**
+ * `per_group`, `per_group_percent` and `then_by` only mean something under
+ * a `group_by`. Without it the tool dropped them without a word: "die 1 %
+ * besten" of one album came back as the default 15 of a ranking, and a
+ * program read the album's photo count as the number of picks (2026-12-19).
+ * A share of one album is `group_by = "album"` with that album.
+ */
+export function groupRequires(): Record<string, string[]> {
+  return { per_group: ["group_by"], per_group_percent: ["group_by"], then_by: ["group_by"] };
+}
+
 /** `group_by` and `per_group` for a tool's parameters, from its group table. */
 /** How a list tool's summary names its groups: from the same table as group_by, so a new unit shows in both. */
 export function groupSummary<G extends string>(groups: Record<G, string>): string {
@@ -113,7 +124,7 @@ export function groupProperties<G extends string>(groups: Record<G, string>): Re
       description: "a second group inside each group_by ('je Person und Jahr' = group_by person, then_by year); never the same as group_by",
     },
     per_group: { type: "integer", description: `rows per group, 1 (default) to ${PER_GROUP_MAX}` },
-    per_group_percent: { type: "integer", description: "instead of per_group: this percent of each group's own rows, at least 1 per group ('die 5 % besten je Album' = per_group_percent 5); 1 to 100" },
+    per_group_percent: { type: "integer", description: "instead of per_group: this percent of each group's own rows, at least 1 per group ('die 5 % besten je Album' = per_group_percent 5); 1 to 100; only with group_by (one album: group_by album)" },
   };
 }
 

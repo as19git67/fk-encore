@@ -8,7 +8,7 @@ import { bool, digestOf, int, isoDate, query, str, table } from "../format";
 import type { ToolSpec } from "../types";
 import { collect } from "../collected";
 import { similarPairs, thinSimilar } from "../../photo/photo-book-subjects";
-import { compositeKey, dateKey, groupConflicts, groupProperties, groupRowCap, keepOf, groupSummary, isDateUnit, groupRows, parseGrouping, parseRanking, rankNote, rankProperties, rankRequires, type RankField } from "./ranking";
+import { compositeKey, dateKey, groupConflicts, groupProperties, groupRequires, groupRowCap, keepOf, groupSummary, isDateUnit, groupRows, parseGrouping, parseRanking, rankNote, rankProperties, rankRequires, type RankField } from "./ranking";
 import { loosenAdvice, periodLabel, type LoosenAdvice, type Probe, type ProbeCount } from "./hints";
 
 const PHOTOS = ["module.photos", "photos.view"];
@@ -332,7 +332,7 @@ export const listPhotos: ToolSpec = {
       collect: { type: "boolean", description: "add the picks to this chat's collection (no card); grows over calls" },
       hidden: HIDDEN_PARAM,
     },
-    dependentRequired: { ...rankRequires(), ...PERSON_FILTER_REQUIRES },
+    dependentRequired: { ...rankRequires(), ...groupRequires(), ...PERSON_FILTER_REQUIRES },
     dependentExcludes: { albums_from_previous_result: { from_previous_result: ALBUMS_NOT_PHOTOS } },
     valueConflicts: [
       ...groupConflicts(),
@@ -554,6 +554,8 @@ export const listPhotos: ToolSpec = {
       })),
       ...(collectedNow !== undefined ? { collected: collectedNow } : {}),
       rowCount: groups ? shownRows.length : count,
+      matched: count,
+      ...(capped ? { matchedCapped: true } : {}),
       hint,
       loosen: advice?.loosen,
       ref: { type: "photo", ids: resultIds, ...(truncated ? { truncated: true } : {}), ...(picks ? { picked: true } : {}) },

@@ -302,7 +302,9 @@ describe("the cases", () => {
     for (const c of BENCH_CASES) {
       for (const e of c.expect) {
         // calculate and run_script are the loop's own tools, offered beside the catalog.
-        const tool = tools.get(e.tool)
+        // A call a program made (`run_script>list_photos`) names the inner tool.
+        const inner = c.scripts && e.tool.startsWith(`${RUN_SCRIPT_NAME}>`) ? tools.get(e.tool.slice(RUN_SCRIPT_NAME.length + 1)) : undefined;
+        const tool = inner ?? tools.get(e.tool)
           ?? (e.tool === CALCULATE_NAME ? calculateDefinition.function : undefined)
           ?? (e.tool === RUN_SCRIPT_NAME && c.scripts ? runScriptDefinition.function : undefined);
         expect(tool, `${c.id}: ${e.tool}`).toBeDefined();
