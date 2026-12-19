@@ -14,7 +14,7 @@ import { and, eq, inArray, lt, sql } from "drizzle-orm";
 
 import db from "../db/database";
 import { financeQuote, financeQuoteSymbol } from "../db/schema";
-import { QuoteRateLimitedError, quoteProvider, type HistoryRange, type QuoteProvider } from "./quote-provider";
+import { QuoteRateLimitedError, quoteFallbacks, quoteProvider, type HistoryRange, type QuoteProvider } from "./quote-provider";
 
 /** A security some depot holds right now, keyed as holdings key it. */
 export interface ActivePosition {
@@ -46,6 +46,8 @@ export interface RefreshStats {
   /** The provider turned us away; the rest of the tick was skipped. */
   rate_limited: boolean;
   errors: string[];
+  /** The fallback provider that took over because the installed one refused. */
+  fallback?: string;
 }
 
 /**
@@ -135,6 +137,27 @@ export async function refreshQuotes(
     errors: stats.errors.length,
     rate_limited: stats.rate_limited,
   });
+  return stats;
+}
+
+/**
+ * `refreshQuotes` with the installed provider, and while that one turns
+ * the caller away, with the first fallback that does not. For a refresh
+ * asked by hand; the scheduler keeps its own backoff (`quotes-cron.ts`).
+ */
+export async function refreshQuotesWithFallback(
+  positions: ActivePosition[],
+  now = new Date(),
+  opts: Parameters<typeof refreshQuotes>[2] = {},
+): Promise<RefreshStats> {
+  const stats = await refreshQuotes(positions, now, opts);
+  if (!stats.rate_limited) return stats;
+  for (const provider of quoteFallbacks()) {
+    const again = await refreshQuotes(positions, now, { ...opts, provider });
+    if (again.rate_limited) continue;
+    log.info("quotes taken from the fallback provider", { provider: provider.name, points: again.points });
+    return { ...again, fallback: provider.name };
+  }
   return stats;
 }
 
