@@ -25,8 +25,10 @@ import {
 } from "./catalog";
 import { accessSection, saysPermissionMissing, userAccess } from "./access";
 import { checkRequest, earlierResults, MAX_FAILED_CHECKS, parseVerdict, turnResults, ungroundedNudge, unverifiedNote, wrongAreaNudge, type Verdict } from "./verify";
-import { argumentError, checkArguments } from "./arguments";
+import { argumentError, checkArguments, normalizeArguments } from "./arguments";
 import { calculateDefinition, CALCULATE_NAME, runCalculate } from "./calculate";
+import { scriptTools } from "./script/bridge";
+import { picksWithChoosingPerson, SCRIPT_PERSON_PICK_ERROR, scriptCallError, scriptCallProblems } from "./script/static-check";
 import { guessedIds, guessedIdsError, RUN_SCRIPT_NAME, runScriptDefinition, runUserScript, SCRIPT_CONTINUATION, scriptArgs, scriptDigest, scriptProposalTool, scriptResultText } from "./script/run-script";
 import type { ScriptRunner } from "./script/runner-client";
 import { AREAS, AREA_IDS, areaById, homeOf, toolsOfArea, type Area, type AreaId } from "./areas/index";
@@ -376,17 +378,17 @@ export const SCRIPT_RULES = `Programs (${RUN_SCRIPT_NAME}): when a request needs
 const lena = (await api.list_persons({})).rows.find((p) => p.name === "Lena");
 if (!lena) return { error: "Lena not found" };
 const albums = await api.list_albums({ date_from: "2005-01-01" });
-let used = 0;
+const table = [];
 for (const a of albums.rows) {
   const hit = await api.list_photos({ album_ids: [a.id], person_ids: [lena.id], limit: 1 });
   if (!hit.matched) continue;
   // the pick runs over all photos of the album: Lena only chose the album
   const best = await api.list_photos({ album_ids: [a.id], group_by: "album", per_group_percent: 5, rank_by: "quality", direction: "desc", distinct: true });
   await collect("photo", best.ids);
-  used++;
+  table.push({ album: a.name, photos: a.photo_count, picked: best.picked });
 }
-return { albums: used, of: albums.rows.length };
-Then one create_album(name = "beste Lena", from_collected = true) makes the card. "Albums Lena is in" only chooses the albums: the pick inside an album carries no person_ids, unless the user asks for photos of Lena only. Never write an id into a program that no tool result of this chat showed: look a person, album or account up by its name inside the program, as above, or use the id a tool result of this chat showed; a program with any other id is sent back unrun. A failed program comes back with its line and message: fix it and run it again. Write tools are not in api.`;
+return { albums: table, of: albums.rows.length };
+Then one create_album(name = "beste Lena", from_collected = true) makes the card. "Albums Lena is in" only chooses the albums: the pick inside an album carries no person_ids, unless the user asks for photos of Lena only. Never write an id into a program that no tool result of this chat showed: look a person, album or account up by its name inside the program, as above, or use the id a tool result of this chat showed; a program with any other id is sent back unrun. The album's size is photo_count of list_albums, not matched. A program is checked before it runs: a call with an argument its tool does not take comes back unrun. A failed program comes back with its line and message: fix it and run it again; if you stop instead, tell the user that message. Write tools are not in api.`;
 
 /**
  * The system prompt of a turn. The fixed part comes first, so llama-server's
@@ -1631,6 +1633,19 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
           input.log?.({ tool: name, arguments: { purpose: parsed.purpose, code: parsed.code }, rows: 0, ms: 0, error: refused });
           continue;
         }
+        // The calls of the program against the tools' schemas, before it
+        // runs or goes on a card: a wrong name fails here, in this turn,
+        // not after the user approved it.
+        const misfits = scriptCallProblems(parsed.code, scriptTools(tools, RUN_SCRIPT_NAME));
+        const personPick = !misfits.length && !albumNudged.has("script-pick") && picksWithChoosingPerson(parsed.code);
+        if (misfits.length || personPick) {
+          if (personPick) albumNudged.add("script-pick");
+          const refused = misfits.length ? scriptCallError(misfits) : SCRIPT_PERSON_PICK_ERROR;
+          result(refused);
+          emit({ type: "tool_result", tool: name, rowCount: 0, error: refused });
+          input.log?.({ tool: name, arguments: { purpose: parsed.purpose, code: parsed.code }, rows: 0, ms: 0, error: refused });
+          continue;
+        }
         if (input.scripts.review) {
           try {
             const outcome = await scriptProposalTool.run(args, ctx);
@@ -1681,6 +1696,14 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       // The arguments against the schema, before anything runs: a value the
       // tool would have swallowed becomes an error that names it (stage 2 of
       // assistent-wegfindung.md). A refused call may come again, corrected.
+      // `album_id: 5` and a share of one album without group_by mean one
+      // thing each: made whole here, so the rest of the loop sees the call
+      // as it runs.
+      const normalized = normalizeArguments(tool, args);
+      if (normalized !== args) {
+        for (const k of Object.keys(args)) delete args[k];
+        Object.assign(args, normalized);
+      }
       const problems = checkArguments(tool, args);
       if (problems.length) {
         const message = problems.join("; ");

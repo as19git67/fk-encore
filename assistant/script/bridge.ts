@@ -7,7 +7,7 @@
  * out of its sandbox can ask for no more than a model's tool call can.
  */
 
-import { checkArguments } from "../arguments";
+import { checkArguments, normalizeArguments } from "../arguments";
 import { collect, collectedCount, type CollectedType } from "../collected";
 import type { ToolContext, ToolOutcome, ToolSpec } from "../types";
 import type { ScriptCallHandler } from "./runner-client";
@@ -113,6 +113,7 @@ export function scriptBridge(tools: ToolSpec[], ctx: ToolContext, self: string, 
       }
       const tool = offered.get(name);
       if (!tool) throw new Error(`${name} is not a read tool here`);
+      args = normalizeArguments(tool, args);
       const problems = checkArguments(tool, args);
       if (problems.length) throw new Error(`${name}: ${problems.join("; ")}`);
       const outcome = await tool.run(args, ctx);

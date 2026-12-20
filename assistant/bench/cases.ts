@@ -200,7 +200,8 @@ function photosPerAlbum(args: Record<string, unknown>, person: number, inAlbums:
  * A program that reports counts per album: Lena (42) is in albums 51 and
  * 53. A call with her id finds her photos there (`matched` 12 and 4); the
  * pick over the whole album finds 300 and 120 photos and keeps 3 and 2.
- * A share without group_by is refused by the schema check before it runs.
+ * A share of one album without group_by groups by that album before it
+ * runs (normalizeArguments); over several albums it is refused.
  */
 function PHOTOS_SHARE_PER_ALBUM(args: Record<string, unknown>): Record<string, unknown> {
   const album = Array.isArray(args.album_ids) && args.album_ids.length === 1 ? Number(args.album_ids[0]) : null;
@@ -1413,6 +1414,37 @@ export const BENCH_CASES: BenchCase[] = [
         $ref: { type: "album", ids: [51, 52, 53] },
       },
       list_photos: PHOTOS_SIZE_AND_SHARE,
+    },
+  },
+  {
+    // From a real failure (2026-12-20, values invented): the program wrote
+    // album_id instead of album_ids, a share per album without group_by and
+    // kept the person in the pick; it went on a card, failed after
+    // "Ausführen", and the second program kept every slip. Now the program
+    // is read before it runs: the calls that reach the tool are whole.
+    id: "script-albums-with-person-share-table",
+    title: "Alben mit einer Person, je Album die besten 1 % als Tabelle: Programm wird vor dem Lauf geprüft",
+    question: "Welche Alben aus 2025 und 2026 zeigen Lena mindestens einmal? Wähle in jedem davon die besten 1 % der Fotos ohne ähnliche aus und zeig mir je Album, wie viele Fotos es hat und wie viele ausgewählt sind.",
+    scripts: true,
+    expect: [
+      { tool: "run_script>list_photos", args: { per_group_percent: 1, group_by: "album", person_ids: { $absent: true } } },
+    ],
+    forbidAny: PICK_INSIDE_PROGRAM_BY_PERSON,
+    // Each album's size (photo_count) and its picks on its line.
+    answerMatches: "^(?=[\\s\\S]*Sommerurlaub[^\\n]*\\b300\\b)(?=[\\s\\S]*Sommerurlaub[^\\n]*\\b3\\b)(?=[\\s\\S]*Herbstwanderung[^\\n]*\\b120\\b)",
+    firstTools: ["run_script", "list_persons", "list_albums"],
+    results: {
+      list_persons: { rows: [{ id: 41, name: "Max", faceCount: 318 }, { id: 42, name: "Lena", faceCount: 402 }], total: 2 },
+      list_albums: {
+        rows: [
+          { id: 51, name: "Sommerurlaub", photo_count: 300, from: "2025-07-01", to: "2025-07-20" },
+          { id: 52, name: "Gartenfest", photo_count: 80, from: "2025-06-21", to: "2025-06-21" },
+          { id: 53, name: "Herbstwanderung", photo_count: 120, from: "2026-10-03", to: "2026-10-03" },
+        ],
+        total: 3,
+        $ref: { type: "album", ids: [51, 52, 53] },
+      },
+      list_photos: PHOTOS_SHARE_PER_ALBUM,
     },
   },
   {
