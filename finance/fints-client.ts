@@ -486,6 +486,7 @@ export async function runSynchronize(
       );
       const c = factory(config);
       const bpdResponse = await c.synchronize();
+      throwOnTransportFailure(bpdResponse);
       const mapped = mapResponse(bpdResponse, c.config.bankingInformation);
       mapped.client = c;
       return mapped;
@@ -775,6 +776,7 @@ export async function probeTanMethods(
       const client = factory(config);
 
       const response = await client.synchronize();
+      throwOnTransportFailure(response);
       // If the first sync itself demands a TAN, hand that back — the
       // caller (UI) has to tell the user to remove the TAN lock on
       // their account before the probe can go through. Rare in
@@ -1182,10 +1184,7 @@ async function fetchOneAccount(
         },
       };
     } else if (stmtResp.success === false) {
-      const first = stmtResp.bankAnswers.find((a) => a.code !== 0);
-      snapshot.errors.push(
-        `statements-error:${first?.code ?? "unknown"} ${first?.text ?? ""}`.trim(),
-      );
+      snapshot.errors.push(failureText("statements-error", stmtResp));
       return { snapshot };
     } else if (useCreditCardPath) {
       const ccStmt = stmtResp as typeof stmtResp & {
@@ -1237,10 +1236,7 @@ async function fetchOneAccount(
     if (balResp.requiresTan) {
       snapshot.errors.push("balance-tan-required");
     } else if (balResp.success === false) {
-      const first = balResp.bankAnswers.find((a) => a.code !== 0);
-      snapshot.errors.push(
-        `balance-error:${first?.code ?? "unknown"} ${first?.text ?? ""}`.trim(),
-      );
+      snapshot.errors.push(failureText("balance-error", balResp));
     } else if (balResp.balance) {
       snapshot.balance = {
         asOf: toIsoDate(balResp.balance.date),
@@ -1337,10 +1333,7 @@ async function fetchDepotPortfolioInner(
       };
     }
     if (resp.success === false) {
-      const first = resp.bankAnswers.find((a) => a.code !== 0);
-      snapshot.errors.push(
-        `portfolio-error:${first?.code ?? "unknown"} ${first?.text ?? ""}`.trim(),
-      );
+      snapshot.errors.push(failureText("portfolio-error", resp));
       return { snapshot };
     }
 
@@ -1517,10 +1510,7 @@ export async function resumeFetchAfterTan(
     };
   }
   if (!stmtResp.success) {
-    const first = stmtResp.bankAnswers.find((a) => a.code !== 0);
-    snapshot.errors.push(
-      `statements-error:${first?.code ?? "unknown"} ${first?.text ?? ""}`.trim(),
-    );
+    snapshot.errors.push(failureText("statements-error", stmtResp));
   } else if (isCCResume) {
     const ccStmt = stmtResp as typeof stmtResp & {
       statements?: Array<{
@@ -1560,10 +1550,7 @@ export async function resumeFetchAfterTan(
     if (balResp.requiresTan) {
       snapshot.errors.push("balance-tan-required");
     } else if (balResp.success === false) {
-      const first = balResp.bankAnswers.find((a) => a.code !== 0);
-      snapshot.errors.push(
-        `balance-error:${first?.code ?? "unknown"} ${first?.text ?? ""}`.trim(),
-      );
+      snapshot.errors.push(failureText("balance-error", balResp));
     } else if (balResp.balance) {
       snapshot.balance = {
         asOf: toIsoDate(balResp.balance.date),
@@ -1854,6 +1841,7 @@ function mapResponse(
     tanMediaName?: string;
     tanPhoto?: { mimeType: string; image: Uint8Array };
     bankAnswers: BankAnswer[];
+    error?: { message: string };
   },
   bankingInformation: BankingInformation,
 ): DialogResult {
@@ -1877,14 +1865,60 @@ function mapResponse(
       bankingInformation: bankingInformation as unknown as Record<string, unknown>,
     };
   }
+  if (isTransportFailure(response)) {
+    return {
+      state: "error",
+      errorCode: "transport",
+      errorMessage: `FinTS transport error: ${response.error.message}`,
+    };
+  }
   // success=false: pick the first non-zero bank answer as the error
   const first = response.bankAnswers.find((a) => a.code !== 0)
     ?? response.bankAnswers[0];
   return {
     state: "error",
     errorCode: first ? String(first.code) : "unknown",
-    errorMessage: first?.text ?? "FinTS dialog failed",
+    errorMessage: first?.text ?? response.error?.message ?? "FinTS dialog failed",
   };
+}
+
+/** What a failed lib-fints response says about itself. */
+interface FailedResponse {
+  bankAnswers: BankAnswer[];
+  error?: { message: string };
+}
+
+/**
+ * Since lib-fints 1.6 a failed exchange with the bank (network error,
+ * timeout, HTTP error status, a reply that is no FinTS message) no
+ * longer throws: the dialog ends and the response carries `error` and
+ * no bank answer. A reply that arrived but could not be processed (a
+ * statement that does not parse) also carries `error`, but with the
+ * bank's answers, and is not a transport failure.
+ */
+function isTransportFailure<T extends FailedResponse>(
+  response: T,
+): response is T & { error: { message: string } } {
+  return response.error !== undefined && response.bankAnswers.length === 0;
+}
+
+/** Thrown for a transport failure inside a retry-wrapped step, so the retry runs as it did when lib-fints threw. */
+export class FintsTransportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FintsTransportError";
+  }
+}
+
+function throwOnTransportFailure(response: FailedResponse): void {
+  if (isTransportFailure(response)) throw new FintsTransportError(response.error.message);
+}
+
+/** The line a failed statement, balance or portfolio request leaves in `snapshot.errors`. */
+function failureText(prefix: string, response: FailedResponse): string {
+  if (isTransportFailure(response)) return `${prefix}:transport ${response.error.message}`;
+  const first = response.bankAnswers.find((a) => a.code !== 0);
+  return `${prefix}:${first?.code ?? "unknown"} ${first?.text ?? response.error?.message ?? ""}`.trim();
 }
 
 /**

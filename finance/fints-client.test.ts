@@ -412,6 +412,70 @@ describe("fints-client — retry behaviour", () => {
   });
 });
 
+// lib-fints 1.6+ no longer throws on a failed exchange with the bank: the
+// dialog ends and the response carries `error` without a bank answer.
+const transportFailure = (message: string) =>
+  ({ success: false, requiresTan: false, bankAnswers: [], error: { message } }) as any;
+
+describe("fints-client — transport failures reported in the response (lib-fints 1.6+)", () => {
+  it("retries a failed exchange like a thrown one, then reports it as transport", async () => {
+    const id = await insertBankcontact();
+    const sleep = vi.fn(async (_ms: number) => {});
+    const c = mockClient({ success: true, requiresTan: false });
+    (c.synchronize as any).mockResolvedValue(transportFailure("The operation was aborted due to timeout"));
+
+    const result = await runSynchronize(id, { clientFactory: () => c, sleep });
+
+    expect(result.state).toBe("error");
+    expect(result.errorCode).toBe("transport");
+    expect(result.errorMessage).toContain("3 attempts");
+    expect(result.errorMessage).toContain("timeout");
+    expect(c.synchronize).toHaveBeenCalledTimes(3);
+    expect(sleep).toHaveBeenCalledTimes(2);
+  });
+
+  it("goes on after a failed exchange when the next attempt succeeds", async () => {
+    const id = await insertBankcontact();
+    const c = mockClient({ success: true, requiresTan: false });
+    (c.synchronize as any).mockResolvedValueOnce(transportFailure("fetch failed"));
+
+    const result = await runSynchronize(id, { clientFactory: () => c, sleep: async () => {} });
+
+    expect(result.state).toBe("idle");
+  });
+
+  it("does not retry an answer of the bank that could not be processed", async () => {
+    const id = await insertBankcontact();
+    const sleep = vi.fn(async (_ms: number) => {});
+    const c = mockClient({ success: true, requiresTan: false });
+    (c.synchronize as any).mockResolvedValue({
+      success: false,
+      requiresTan: false,
+      bankAnswers: [{ code: 9050, text: "Teilweise fehlerhaft" }],
+      error: { message: "could not parse" },
+    });
+
+    const result = await runSynchronize(id, { clientFactory: () => c, sleep });
+
+    expect(result.errorCode).toBe("9050");
+    expect(c.synchronize).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("retries a failed exchange while probing the TAN methods", async () => {
+    const id = await insertBankcontact();
+    const sleep = vi.fn(async (_ms: number) => {});
+    const c = mockClient({ success: true, requiresTan: false });
+    (c.synchronize as any).mockResolvedValue(transportFailure("fetch failed"));
+
+    const result = await probeTanMethods(id, { clientFactory: () => c, sleep });
+
+    expect(result.state).toBe("error");
+    expect(result.errorCode).toBe("transport");
+    expect(c.synchronize).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe("fints-client — bankcontact loading", () => {
   it("throws when the bankcontact id does not exist", async () => {
     await expect(
@@ -1280,6 +1344,18 @@ describe("runFetchAccounts — mid-flight TAN and bank errors", () => {
     );
     const r = await runFetchAccounts(c);
     expect(r.accounts[0].errors[0]).toMatch(/statements-error:9050/);
+  });
+
+  it("names a failed exchange with the bank as transport, with its reason", async () => {
+    const c = clientWith(
+      [{ accountNumber: "1", accountType: "CheckingAccount", currency: "EUR" }],
+      {
+        getAccountStatements: vi.fn(async () => ({ ...transportFailure("fetch failed"), statements: [] })),
+        getAccountBalance: vi.fn(async () => transportFailure("fetch failed")),
+      },
+    );
+    const r = await runFetchAccounts(c);
+    expect(r.accounts[0].errors[0]).toBe("statements-error:transport fetch failed");
   });
 
   it("swallows a thrown exception from getAccountBalance and keeps going", async () => {
