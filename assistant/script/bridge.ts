@@ -28,15 +28,18 @@ export function scriptData(outcome: ToolOutcome): Record<string, unknown> {
   const rows = outcome.data ?? outcome.block?.rows ?? [];
   const ids = outcome.ref?.ids ?? [];
   // Two counts with one meaning each: `matched` what the filter found,
-  // `picked` what the call kept of it. `total` stays as the old name of
-  // `matched`, which programs already test ("if (!hit.total) continue").
+  // `picked` what the call kept of it. `total`, the name programs reach for
+  // first ("if (!hit.total) continue", "best.total"), is what came back —
+  // the picks. As the album's size it reported "die besten 1 %" as every
+  // photo of the album (2026-12-19).
   const matched = outcome.matched ?? outcome.rowCount;
+  const picked = outcome.ref ? ids.length : rows.length;
   return {
     rows,
     ids,
     matched,
-    picked: outcome.ref ? ids.length : rows.length,
-    total: matched,
+    picked,
+    total: picked,
     ...(outcome.matchedCapped ? { matched_at_least: true } : {}),
     ...(outcome.alsoRef ? { [`${outcome.alsoRef.type}_ids`]: outcome.alsoRef.ids } : {}),
     ...(outcome.ref?.truncated ? { truncated: true } : {}),

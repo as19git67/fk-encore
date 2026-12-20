@@ -12,6 +12,7 @@ vi.mock("~encore/clients", async () => (await import("./clients.test-helper")).c
 import { clients, resetClients } from "./clients.test-helper";
 import { checkArguments } from "./arguments";
 import { HAND_TOOLS, toolDefinition } from "./catalog";
+import { scriptData } from "./script/bridge";
 import type { ToolContext } from "./types";
 
 const PERMS = ["module.finance", "finance.view", "module.photos", "photos.view", "module.documents", "documents.view", "module.assistant"];
@@ -492,6 +493,20 @@ describe("list_photos", () => {
 
     const many = Array.from({ length: 300 }, (_, i) => 100 + i);
     await expect(tool("list_photos").run({ album_ids: many, group_by: "album", per_group_percent: 5 }, ctx())).resolves.toBeDefined();
+  });
+
+  it("per_group_percent 1 is 1 %: one album, ranked, look-alikes left out, keeps 1 % of the album, and a program's total says the picks (2026-12-19)", async () => {
+    clients.photo.listAlbums.mockResolvedValue({ albums: [{ id: 7, name: "Beispielalbum" }] });
+    clients.photo.listPhotos.mockImplementation(async (req: { limit?: number }) => ({
+      photos: Array.from({ length: 450 }, (_, i) => ({ id: 1000 + i, taken_at: `2025-07-${String(1 + (i % 28)).padStart(2, "0")}T10:00:00Z`, ai_quality_score: 1 - i / 1000 })).slice(0, req.limit),
+    }));
+    const out = await tool("list_photos").run({ album_ids: [7], rank_by: "quality", direction: "desc", group_by: "album", per_group_percent: 1, distinct: true }, ctx());
+    // 1 % of 450 rounds up to 5; no look-alike pairs in the mocked service.
+    expect(out.ref?.ids).toEqual([1000, 1001, 1002, 1003, 1004]);
+    expect(scriptData(out)).toMatchObject({ matched: 450, picked: 5, total: 5 });
+    // A share written as a fraction is refused with the range, not cut to a whole number.
+    expect(checkArguments(tool("list_photos"), { album_ids: [7], group_by: "album", per_group_percent: 0.01 })).toEqual(["per_group_percent must be at least 1 (1 to 100); got 0.01"]);
+    expect(checkArguments(tool("list_photos"), { album_ids: [7], group_by: "album", per_group_percent: 150 })).toEqual(["per_group_percent must be at most 100 (1 to 100); got 150"]);
   });
 
   it("lists albums of a period and of a given list of names, and says which names it did not find", async () => {
