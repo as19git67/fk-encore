@@ -210,6 +210,21 @@ streamed turn, and the model goes on from its result to the write with
 (`noteScriptRun`). Off by default; the card exists only where a runner is
 set up.
 
+Before a program runs or goes on its card, the app reads its calls
+(`assistant/script/static-check.ts`). Every `api.<tool>({ … })` with an
+object literal is held against that tool's schema by name: an unknown tool,
+an unknown argument or an argument missing that another needs
+(`dependentRequired`) sends the program back unrun, naming the line. A
+program that finds the albums with `person_ids` and then picks inside each
+album with the same `person_ids` is sent back once (the person only chooses
+the albums). Two slips with one meaning are made whole instead, in the
+bridge and in the loop alike (`normalizeArguments`): `album_id` is
+`album_ids`, and a share over exactly one album without `group_by` groups
+by that album. Why: on 2026-12-20 a program with `album_id` and a share
+without `group_by` went on a card, failed on its first call after
+"Ausführen", and the second program on the next card kept both slips; the
+user approved twice and got nothing.
+
 ## State (17.12.2026)
 
 Stages 1–3 are built ahead of stage 0, on request: `script-runner/` (QuickJS

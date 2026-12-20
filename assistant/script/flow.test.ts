@@ -120,6 +120,30 @@ describe("run_script in a turn", () => {
     expect(clients.photo.batchUpdateAlbumPhotos).not.toHaveBeenCalled();
   });
 
+  it("with the setting on, a program that picks among the choosing person's photos comes back before any card (2026-12-20)", async () => {
+    await updateAssistantSettings({ review_scripts: true });
+    const conversation = await createConversation({});
+    const picking = PROGRAM
+      .replace("album_ids: [a.id], person_ids: [lena.id], limit: 1", "album_id: a.id, person_ids: [lena.id]")
+      .replace("album_ids: [a.id], group_by: 'album', per_group: 1", "album_id: a.id, person_ids: [lena.id], per_group_percent: 1");
+    let refusal = "";
+    vi.mocked(chat)
+      .mockResolvedValueOnce(toolCall("run_script", { code: picking, purpose: "Aus jedem Album mit Lena das beste Foto" }))
+      .mockImplementationOnce(async (req: ChatRequest) => {
+        refusal = (req.messages[req.messages.length - 1] as { content: string }).content;
+        return toolCall("run_script", { code: PROGRAM, purpose: "Aus jedem Album mit Lena das beste Foto" });
+      })
+      .mockResolvedValueOnce(text("Das Programm steht auf der Karte."));
+
+    const res = await ask({ id: conversation.id, message: "Aus jedem Album, in dem Lena ist, das beste Foto ins Album beste Lena." });
+
+    expect(refusal).toMatch(/^error: the program was not run: it finds the albums with person_ids/);
+    const cards = res.blocks.filter((b) => b.kind === "proposal");
+    // Only the fixed program reaches a card.
+    expect(cards).toHaveLength(1);
+    expect(JSON.stringify(cards[0])).not.toContain("album_id:");
+  });
+
   it("with the setting on, shows the program on a card; Ausführen approves it and the next turn runs it and writes", async () => {
     expect(await getAssistantSettings()).toEqual({ review_scripts: false, scripts_available: true });
     expect(await updateAssistantSettings({ review_scripts: true })).toEqual({ review_scripts: true, scripts_available: true });
@@ -191,8 +215,11 @@ describe("the bridge between a program and the tools", () => {
     const albums = await bridge.handler("list_albums", {}) as { rows: Array<{ id: number }>; ids: number[]; total: number };
     expect(albums.rows.map((a) => a.id)).toEqual([51, 52, 53]);
     expect(albums.total).toBe(3);
-    // A share of one album without group_by fails at once instead of picking the default 15.
-    await expect(bridge.handler("list_photos", { album_ids: [51], rank_by: "quality", direction: "desc", per_group_percent: 1 })).rejects.toThrow("group_by is required with per_group_percent");
+    // A share over several albums without group_by fails at once instead of picking the default 15;
+    // a share of one album is grouped by it (2026-12-20), and album_id stands for album_ids.
+    await expect(bridge.handler("list_photos", { album_ids: [51, 52], rank_by: "quality", direction: "desc", per_group_percent: 1 })).rejects.toThrow("group_by is required with per_group_percent");
+    await expect(bridge.handler("list_photos", { album_id: 51, rank_by: "quality", direction: "desc", per_group_percent: 1 })).resolves.toMatchObject({ picked: expect.any(Number) });
+    expect(bridge.calls().at(-1)?.args).toMatchObject({ album_ids: [51], group_by: "album" });
   });
 
   it("collects only photos, by whole ids, in a saved conversation", async () => {

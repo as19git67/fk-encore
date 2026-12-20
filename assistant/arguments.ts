@@ -144,6 +144,62 @@ function checkDate(name: string, value: string): string | null {
 }
 
 /**
+ * The plural list an unknown singular argument stands for: `album_id` when
+ * the tool takes `album_ids`. Undefined when there is none, or when the
+ * singular is an argument of its own.
+ */
+export function pluralOf(name: string, properties: Record<string, Record<string, unknown>>): string | undefined {
+  if (name in properties || !/_id$/.test(name)) return undefined;
+  const plural = `${name}s`;
+  return properties[plural]?.type === "array" ? plural : undefined;
+}
+
+/** The group unit a list of exactly one id stands for: `album_ids: [5]` is one album. */
+const SINGLE_ID_GROUP = /^(\w+)_ids$/;
+
+/**
+ * Two slips with one meaning, made whole before the check instead of
+ * refused (2026-12-20: a program wrote `album_id: a.id` and a share per
+ * album without group_by, failed, and the second program kept both):
+ * - `album_id: 5` where the tool takes `album_ids` is `album_ids: [5]`;
+ * - `per_group_percent` (or `per_group`, `then_by`) without `group_by` on a
+ *   call over exactly one album (person, …) groups by that unit: one album
+ *   is one group, so "die 1 % besten in diesem Album" means just that.
+ * Returns a new object when something changed; everything else stays for
+ * `checkArguments` to judge.
+ */
+export function normalizeArguments(tool: Pick<ToolSpec, "parameters">, args: Record<string, unknown>): Record<string, unknown> {
+  const properties = tool.parameters.properties ?? {};
+  let out = args;
+  const change = (patch: Record<string, unknown>, drop?: string) => {
+    if (out === args) out = { ...args };
+    if (drop) delete out[drop];
+    Object.assign(out, patch);
+  };
+  for (const [name, value] of Object.entries(args)) {
+    const plural = pluralOf(name, properties);
+    if (!plural || value === undefined || value === null) continue;
+    const list = Array.isArray(value) ? value : [value];
+    const merged = Array.isArray(out[plural]) ? [...(out[plural] as unknown[]), ...list] : list;
+    change({ [plural]: [...new Set(merged)] }, name);
+  }
+  const groupBy = properties.group_by;
+  const units = Array.isArray(groupBy?.enum) ? (groupBy!.enum as unknown[]).map(String) : [];
+  const grouped = ["per_group", "per_group_percent", "then_by"].some((n) => isSet(out[n]));
+  if (units.length && grouped && !isSet(out.group_by)) {
+    for (const [name, value] of Object.entries(out)) {
+      const unit = SINGLE_ID_GROUP.exec(name)?.[1];
+      if (!unit || !units.includes(unit) || !Array.isArray(value) || value.length !== 1) continue;
+      // then_by on that same unit would repeat it; leave that to the check.
+      if (out.then_by === unit) continue;
+      change({ group_by: unit });
+      break;
+    }
+  }
+  return out;
+}
+
+/**
  * What is wrong with `args` for this tool: unknown arguments (with the name
  * most likely meant), missing required ones, wrong types, values outside an
  * enum, dates that are not days. Empty when the call may run.
