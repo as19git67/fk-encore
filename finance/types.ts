@@ -173,6 +173,13 @@ export interface FetchResult {
    */
   bankAccountKinds?: Array<{ accountNumber: string; accountKind: string }>;
   /**
+   * Linked account numbers the bank did not list for this login (not in
+   * the UPD). Nothing is fetched for them, so the sync names them instead
+   * of reporting "ok" — e.g. an account held by power of attorney that the
+   * bank does not offer over FinTS, or one closed at the bank.
+   */
+  notReported?: string[];
+  /**
    * Set when the per-account fetch hit a coupled-TAN (photoTAN,
    * chipTAN, …) that needs UI input. The caller's job: persist a
    * tan_session row with this info + the loop state, return
