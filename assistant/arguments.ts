@@ -63,6 +63,11 @@ function numeric(value: unknown): boolean {
   return typeof value === "number" ? Number.isFinite(value) : typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value));
 }
 
+/** " (1 to 100)" where both bounds are known. */
+function range(schema: Record<string, unknown>): string {
+  return typeof schema.minimum === "number" && typeof schema.maximum === "number" ? ` (${schema.minimum} to ${schema.maximum})` : "";
+}
+
 /** The problem with one value, or null. */
 function checkValue(name: string, schema: Record<string, unknown>, value: unknown): string | null {
   if (value === null) return null;
@@ -75,6 +80,9 @@ function checkValue(name: string, schema: Record<string, unknown>, value: unknow
     case "integer":
     case "number":
       if (!numeric(value)) return `${name} must be a ${type}; got ${show(value)}`;
+      // Out of range before "whole number": 0.01 for "1 %" is a share written as a fraction.
+      if (typeof schema.minimum === "number" && Number(value) < schema.minimum) return `${name} must be at least ${schema.minimum}${range(schema)}; got ${show(value)}`;
+      if (typeof schema.maximum === "number" && Number(value) > schema.maximum) return `${name} must be at most ${schema.maximum}${range(schema)}; got ${show(value)}`;
       if (type === "integer" && !Number.isInteger(Number(value))) return `${name} must be a whole number; got ${show(value)}`;
       return null;
     case "boolean":

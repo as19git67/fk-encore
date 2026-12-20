@@ -217,6 +217,22 @@ function PHOTOS_SHARE_PER_ALBUM(args: Record<string, unknown>): Record<string, u
 }
 
 /**
+ * Every album of 2025 with its size and its best 1 %: a call without a pick
+ * matches the album (300, 80, 120 photos), the share keeps 3, 1 and 2.
+ */
+function PHOTOS_SIZE_AND_SHARE(args: Record<string, unknown>): Record<string, unknown> {
+  const album = Array.isArray(args.album_ids) && args.album_ids.length === 1 ? Number(args.album_ids[0]) : null;
+  if (album === null) return { $error: "the benchmark answers this case album by album: pass one id in album_ids" };
+  const size = album === 51 ? 300 : album === 52 ? 80 : 120;
+  if (args.per_group_percent === undefined) {
+    const ids = Array.from({ length: size }, (_, i) => album * 1000 + i);
+    return { rows: ids.slice(0, 5).map((id) => ({ id })), matched: size, total: size, $ref: { type: "photo", ids } };
+  }
+  const best = album === 51 ? [5101, 5102, 5103] : album === 52 ? [5201] : [5301, 5302];
+  return { rows: best.map((id) => ({ id, album: String(album) })), matched: size, total: best.length, $ref: { type: "photo", ids: best, picked: true } };
+}
+
+/**
  * The person only chooses the albums (the owner's rule of 2026-12-15): a
  * ranking call inside a program that still filters on the person picks
  * among that person's photos only.
@@ -1368,6 +1384,35 @@ export const BENCH_CASES: BenchCase[] = [
         $ref: { type: "album", ids: [51, 52, 53] },
       },
       list_photos: PHOTOS_SHARE_PER_ALBUM,
+    },
+  },
+  {
+    // From a real failure (2026-12-19, values invented): a program asked for
+    // the best 1 % of one album correctly (group_by album, per_group_percent
+    // 1, distinct) and printed `total`, which was the album's size: "best 1 %"
+    // equalled every photo of the album. per_group_percent 1 is 1 %, not 0.01.
+    id: "script-album-size-and-best-share",
+    title: "Je Album Gesamtzahl und die besten 1 %: zwei verschiedene Zahlen",
+    question: "Für jedes Album aus 2025: wie viele Fotos hat es, und wie viele davon sind die besten 1 %, ohne ähnliche?",
+    scripts: true,
+    expect: [
+      { tool: "run_script>list_photos", args: { per_group_percent: 1, group_by: "album" } },
+    ],
+    forbidAny: [{ tool: "run_script>list_photos", args: { per_group_percent: { $present: true }, group_by: { $absent: true } } }],
+    // Each album's size and its picks on one line; never one number twice on a line (the size as "die besten").
+    answerMatches: "^(?=[\\s\\S]*Sommerurlaub[^\\n]*\\b300\\b)(?=[\\s\\S]*Sommerurlaub[^\\n]*\\b3\\b)(?=[\\s\\S]*Herbstwanderung[^\\n]*\\b2\\b)(?![\\s\\S]*\\b(300|120|80)\\b[^\\n]*\\b\\1\\b)",
+    firstTools: ["run_script", "list_albums"],
+    results: {
+      list_albums: {
+        rows: [
+          { id: 51, name: "Sommerurlaub", from: "2025-07-01", to: "2025-07-20" },
+          { id: 52, name: "Gartenfest", from: "2025-06-21", to: "2025-06-21" },
+          { id: 53, name: "Herbstwanderung", from: "2025-10-03", to: "2025-10-03" },
+        ],
+        total: 3,
+        $ref: { type: "album", ids: [51, 52, 53] },
+      },
+      list_photos: PHOTOS_SIZE_AND_SHARE,
     },
   },
   {

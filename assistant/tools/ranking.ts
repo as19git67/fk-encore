@@ -124,7 +124,7 @@ export function groupProperties<G extends string>(groups: Record<G, string>): Re
       description: "a second group inside each group_by ('je Person und Jahr' = group_by person, then_by year); never the same as group_by",
     },
     per_group: { type: "integer", description: `rows per group, 1 (default) to ${PER_GROUP_MAX}` },
-    per_group_percent: { type: "integer", description: "instead of per_group: this percent of each group's own rows, at least 1 per group ('die 5 % besten je Album' = per_group_percent 5); 1 to 100; only with group_by (one album: group_by album)" },
+    per_group_percent: { type: "integer", minimum: 1, maximum: 100, description: "instead of per_group: a percent of each group's rows, at least 1 ('die 5 % besten je Album' = 5); only with group_by (one album: group_by album)" },
   };
 }
 
