@@ -8,7 +8,14 @@ struct MessageView: View {
     let opener: RowOpener
 
     var body: some View {
-        if message.isUser {
+        if message.isUser, let note = ProposalEffects.continuationNote(message.content) {
+            // A question the app asked itself after a card ran: a status
+            // line, not words the user wrote.
+            Label(note, systemImage: "arrowshape.turn.up.left")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+        } else if message.isUser {
             HStack {
                 Spacer(minLength: 40)
                 Text(message.content)
