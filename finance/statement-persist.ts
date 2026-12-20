@@ -105,6 +105,10 @@ export async function persistFetchResult(
   const entries: SnapshotEntry[] = [];
   const claimedIds = new Set<number>();
 
+  for (const accountNumber of result.notReported ?? []) {
+    stats.errors.push(`account ${accountNumber}: not-reported-by-bank`);
+  }
+
   for (const snapshot of result.accounts) {
     stats.accounts_seen++;
 

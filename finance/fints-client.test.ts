@@ -1615,6 +1615,47 @@ describe("runFetchAccounts — linked-only filter", () => {
     expect(c.getAccountBalance).toHaveBeenCalledTimes(2);
   });
 
+  it("names linked accounts the bank does not list and marks the sync partial", async () => {
+    // A power-of-attorney account can be linked in fk-encore while the
+    // bank leaves it out of the UPD for this login. Nothing is fetched
+    // for it, which used to end as "ok" with 0 new bookings.
+    const c = clientWith([
+      { accountNumber: "LISTED", accountType: "SavingsAccount", currency: "EUR" },
+    ], {
+      getAccountStatements: vi.fn(async () => stmtResp([])),
+      getAccountBalance: vi.fn(async () =>
+        balResp({ date: new Date(), currency: "EUR", balance: 1 }),
+      ),
+    });
+
+    const r = await runFetchAccounts(c, {
+      linkedAccountNumbers: new Set(["LISTED", "MISSING"]),
+    });
+
+    expect(r.accounts.map((a) => a.accountNumber)).toEqual(["LISTED"]);
+    expect(r.notReported).toEqual(["MISSING"]);
+    expect(r.partial).toBe(true);
+    expect(c.getAccountStatements).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports nothing missing when every linked account is listed", async () => {
+    const c = clientWith([
+      { accountNumber: "LISTED", accountType: "SavingsAccount", currency: "EUR" },
+    ], {
+      getAccountStatements: vi.fn(async () => stmtResp([])),
+      getAccountBalance: vi.fn(async () =>
+        balResp({ date: new Date(), currency: "EUR", balance: 1 }),
+      ),
+    });
+
+    const r = await runFetchAccounts(c, {
+      linkedAccountNumbers: new Set(["LISTED"]),
+    });
+
+    expect(r.notReported).toBeUndefined();
+    expect(r.partial).toBe(false);
+  });
+
   it("falls back to all-accounts when linkedAccountNumbers is omitted", async () => {
     const c = clientWith([
       { accountNumber: "A", accountType: "CheckingAccount", currency: "EUR" },

@@ -220,6 +220,18 @@ describe("persistFetchResult — matching linked accounts", () => {
   });
 });
 
+describe("persistFetchResult — linked accounts the bank does not list", () => {
+  it("adds one error line per account the bank left out", async () => {
+    const bcId = await insertBankcontact();
+    const stats = await persistFetchResult(bcId, {
+      accounts: [],
+      partial: true,
+      notReported: ["9999999999"],
+    });
+    expect(stats.errors).toEqual(["account 9999999999: not-reported-by-bank"]);
+  });
+});
+
 describe("persistFetchResult — resume batch after a TAN pause", () => {
   // comdirect: giro and Visa share one bank-side number. The user linked
   // the giro (bank reports it as "sonstige") as kind giro, the Visa as

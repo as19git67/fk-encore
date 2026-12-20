@@ -411,7 +411,16 @@ function parseSyncError(raw: string): ParsedSyncError {
   const m = raw.match(/^account\s+([^:]+):\s*(.*)$/)
   const account = m?.[1]?.trim() ?? '?'
   const detail = m?.[2]?.trim() ?? raw
-  if (detail === 'balance-tan-required' || detail === 'statements-tan-required-no-ref') {
+  if (detail === 'not-reported-by-bank') {
+    return {
+      account,
+      kind: 'other',
+      description:
+        'Die Bank meldet dieses Konto unter diesem Zugang nicht. Umsätze und Saldo werden dafür nicht abgerufen. '
+        + 'Bei einem Vollmachtskonto bietet die Bank es über FinTS womöglich nicht an; ist das Konto aufgelöst, schließe es hier.',
+    }
+  }
+    if (detail === 'balance-tan-required' || detail === 'statements-tan-required-no-ref') {
     return { account, kind: 'tan', description: 'Bank verlangte eine TAN, die nicht abgefragt werden konnte.' }
   }
   const sm = detail.match(/^statements-(error|exception):(.+)$/)

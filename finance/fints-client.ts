@@ -933,6 +933,22 @@ export async function runFetchAccounts(
     dedupedAccounts.push(account);
   }
 
+  // A linked account the bank does not list cannot be fetched: lib-fints
+  // only queries accounts of the UPD. Without this the sync reported
+  // "ok" and the account silently stopped getting bookings.
+  const reported = new Set(accounts.map((a) => a.accountNumber));
+  const notReported = opts.linkedAccountNumbers
+    ? [...opts.linkedAccountNumbers].filter((n) => !reported.has(n)).sort()
+    : [];
+  if (notReported.length > 0) {
+    partial = true;
+    console.warn(
+      `[fints] ${notReported.length} linked account(s) not reported by the ` +
+        `bank for this login, nothing fetched for them: ${notReported.join(", ")}`,
+    );
+  }
+  const notReportedField = notReported.length > 0 ? { notReported } : {};
+
   for (let i = 0; i < dedupedAccounts.length; i++) {
     const account = dedupedAccounts[i];
     const fetch = opts.linkedAccountNumbers
@@ -959,6 +975,7 @@ export async function runFetchAccounts(
         accounts: snapshots,
         partial: true,
         bankAccountKinds: bankAccountKinds(client, accounts),
+        ...notReportedField,
         pendingTan: {
           ...r.pendingTan,
           accountNumber: account.accountNumber,
@@ -973,6 +990,7 @@ export async function runFetchAccounts(
     accounts: snapshots,
     partial,
     bankAccountKinds: bankAccountKinds(client, accounts),
+    ...notReportedField,
   };
 }
 
