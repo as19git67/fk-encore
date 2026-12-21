@@ -13,7 +13,7 @@ import { checkArguments, normalizeArguments } from "../arguments";
 import { allTools, HAND_TOOLS } from "../catalog";
 import { scriptTools } from "./bridge";
 import { RUN_SCRIPT_NAME } from "./run-script";
-import { picksWithChoosingPerson, scriptCallError, scriptCallProblems, scriptCalls } from "./static-check";
+import { personPickInProgram, picksWithChoosingPerson, scriptCallError, scriptCallProblems, scriptCalls, scriptPersonPickError } from "./static-check";
 
 const tools = scriptTools(allTools(), RUN_SCRIPT_NAME);
 const listPhotos = HAND_TOOLS.find((t) => t.name === "list_photos")!;
@@ -51,6 +51,24 @@ for (const a of albums.rows) {
   table.push({ album: a.name, photos: a.photo_count, picked: best.picked });
 }
 return table;`;
+
+/** The shape of a later failure (2026-12-21, invented name): the person ranked in the same call that walks the albums. */
+const MERGED = `const maxId = 41;
+const albums = await api.list_albums({ date_from: "2025-01-01", date_to: "2026-12-31" });
+for (const album of albums.rows) {
+  const photoData = await api.list_photos({
+    album_ids: [album.id],
+    person_ids: [maxId],
+    person_match: "any",
+    rank_by: "quality",
+    direction: "desc",
+    group_by: "album",
+    per_group_percent: 1,
+    distinct: true,
+  });
+  if (photoData.picked > 0) await collect("photo", photoData.ids);
+}
+return {};`;
 
 describe("the calls of a program", () => {
   it("reads each api call with its literal keys and line", () => {
@@ -91,6 +109,19 @@ describe("the calls of a program", () => {
     expect(picksWithChoosingPerson(FIXED)).toBe(false);
     // The failing program's names were fine once made whole; the person in the pick is what is left.
     expect(scriptCallProblems(FAILED, tools)).toEqual([]);
+    expect(personPickInProgram(FAILED)).toBe("kept");
+  });
+
+  it("refuses a program that ranks with the person in the call that walks the albums, and says how to choose them first", () => {
+    expect(scriptCallProblems(MERGED, tools)).toEqual([]);
+    expect(personPickInProgram(MERGED)).toBe("merged");
+    expect(scriptPersonPickError("merged")).toMatch(/never chooses the albums/);
+    expect(scriptPersonPickError("merged")).toMatch(/limit: 1/);
+    // Best photos of a person over all her photos, no album walked: left alone.
+    expect(personPickInProgram("await api.list_photos({ person_ids: [41], rank_by: \"quality\", direction: \"desc\", limit: 10 });")).toBeNull();
+    // The fixed program, with a floor in its pick, is fine.
+    expect(personPickInProgram(FIXED.replace("distinct: true", "distinct: true, quality_min: 70"))).toBeNull();
+    expect(scriptCallProblems(FIXED.replace("distinct: true", "distinct: true, quality_min: 70, aesthetics_min: 60"), tools)).toEqual([]);
   });
 });
 

@@ -612,6 +612,12 @@ describe("photo metadata", () => {
     expect(out.block?.route).toBeUndefined();
   });
 
+  it("list_photos passes a floor on the aesthetics score to the service", async () => {
+    clients.photo.listPhotos.mockResolvedValue({ photos: [{ id: 5, taken_at: "2022-08-14T10:00:00Z", ai_quality_score: 0.8, ai_quality_details: { clip_aesthetics: 0.7 } }] });
+    await tool("list_photos").run({ aesthetics_min: 65, quality_min: 70, rank_by: "quality", direction: "desc" }, ctx());
+    expect(clients.photo.listPhotos).toHaveBeenCalledWith(expect.objectContaining({ aestheticMin: 65, qualityMin: 70 }));
+  });
+
   it("photo_details gathers what each service knows and leaves out what it may not see", async () => {
     clients.photo.getPhotoDetailsBatch.mockResolvedValue({ photos: [{
       id: 7, filename: "a.jpg", original_name: "IMG_0001.JPG", mime_type: "image/jpeg", size: 2_400_000, taken_at: "2023-04-02T09:15:00Z",

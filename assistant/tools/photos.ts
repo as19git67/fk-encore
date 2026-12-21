@@ -202,7 +202,7 @@ function excerpt(text: string | undefined, max = 60): string | undefined {
 interface PhotoFilter {
   favorite?: boolean; dateFrom?: string; dateTo?: string; personIds?: string; personMode?: string; personMatch?: string; withoutPersonIds?: string;
   locationText?: string; hasDescription?: boolean; text?: string; keyword?: string; sight?: string;
-  orientation?: string; mediaTypes?: string; hasGps?: boolean; qualityMin?: number; albumIds?: string;
+  orientation?: string; mediaTypes?: string; hasGps?: boolean; qualityMin?: number; aestheticMin?: number; albumIds?: string;
 }
 
 /** Photos a probe reads at most; past it the hint says "200+". */
@@ -238,6 +238,7 @@ async function emptyPhotosHint(filter: PhotoFilter, hidden: HiddenChoice, previo
   if (filter.hasGps !== undefined) probes.push({ label: `has_gps ${filter.hasGps}`, args: ["has_gps"], count: without({ hasGps: undefined }) });
   if (filter.hasDescription !== undefined) probes.push({ label: `has_description ${filter.hasDescription}`, args: ["has_description"], count: without({ hasDescription: undefined }) });
   if (filter.qualityMin !== undefined) probes.push({ label: `quality_min ${filter.qualityMin}`, args: ["quality_min"], count: without({ qualityMin: undefined }) });
+  if (filter.aestheticMin !== undefined) probes.push({ label: `aesthetics_min ${filter.aestheticMin}`, args: ["aesthetics_min"], count: without({ aestheticMin: undefined }) });
   if (!probes.length) return loosenAdvice("photos", []);
   if (hidden === "exclude") probes.push({ label: "hidden photos left out (hidden include instead)", args: ["hidden"], count: () => photoCount(filter, "include"), recommend: false });
   return loosenAdvice("photos", probes);
@@ -323,7 +324,8 @@ export const listPhotos: ToolSpec = {
       orientation: { type: "string", enum: [...ORIENTATIONS] },
       media_type: { type: "string", enum: [...MEDIA_TYPES] },
       has_gps: { type: "boolean" },
-      quality_min: { type: "integer", description: "0–100" },
+      quality_min: { type: "integer", description: "0–100, 'nur wenn gut genug'" },
+      aesthetics_min: { type: "integer" },
       ...rankProperties(RANK_FIELDS, "taken_at"),
       ...groupProperties(GROUPS),
       limit: { type: "integer", description: "at most 60 (default 15); with group_by: groups shown" },
@@ -359,6 +361,7 @@ export const listPhotos: ToolSpec = {
     const mediaType = oneOf(args.media_type, MEDIA_TYPES);
     const hasGps = bool(args.has_gps);
     const qualityMin = int(args.quality_min, { min: 0, max: 100 });
+    const aestheticMin = int(args.aesthetics_min, { min: 0, max: 100 });
     const ranking = parseRanking(args, RANK_FIELDS, "taken_at");
     if (ranking.field === "person_face" && personIds.length === 0) throw new Error("rank_by person_face needs person_ids (ids from list_persons)");
     const grouping = parseGrouping(args, GROUPS);
@@ -392,6 +395,7 @@ export const listPhotos: ToolSpec = {
       mediaTypes: mediaType,
       hasGps,
       qualityMin,
+      aestheticMin,
     };
     const serverFilter = Object.values(filter).some((v) => v !== undefined);
 
@@ -523,7 +527,7 @@ export const listPhotos: ToolSpec = {
     }
     const countText = capped ? `more than ${PHOTO_COUNT_CAP}` : String(count);
     // The gallery knows neither a place by name, the text filters, nor "the previous result".
-    const galleryCanShow = !previous && !albumIds.length && !withoutPersonIds.length && personMatch !== "all" && !placeTerm && hasDescription === undefined && !text && !keyword && !sight && !orientation;
+    const galleryCanShow = !previous && aestheticMin === undefined && !albumIds.length && !withoutPersonIds.length && personMatch !== "all" && !placeTerm && hasDescription === undefined && !text && !keyword && !sight && !orientation;
     // The gallery sorts by date, quality and aesthetics; a grouped result is no gallery page.
     const gallerySort = ranking.field === "quality" ? "ai_quality_score" : ranking.field === "aesthetics" ? "aesthetics" : ranking.field === "taken_at" ? undefined : null;
     const route = galleryCanShow && !groups && gallerySort !== null ? `/fotos/galerie${query({
