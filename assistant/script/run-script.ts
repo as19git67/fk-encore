@@ -33,7 +33,7 @@ const PARAMETERS = {
     code: {
       type: "string",
       maxLength: MAX_SCRIPT_CHARS,
-      description: "JavaScript, the body of an async function. `await api.<read tool>(args)` → { rows, ids, matched, picked } (matched: how many fit the filter; picked: how many the call kept, = ids.length); `await collect(\"photo\", ids)`; `log(...)`; `return` a small value (counts, ids).",
+      description: "JavaScript, the body of an async function. `await api.<read tool>(args)` → { rows, ids, matched, picked } (matched: how many fit the filter; picked: how many the call kept, = ids.length); `await collect(\"photo\", ids)`; `log(...)`; `return` a small value (counts, ids). rows carry quality and aesthetics (0–1). A cap over all ('höchstens N insgesamt'): gather the rows of every pick, sort by the ranked field, collect the first N ids once at the end.",
     },
     purpose: { type: "string", maxLength: MAX_PURPOSE_CHARS, description: "what the program does, one short German sentence for the user" },
   },

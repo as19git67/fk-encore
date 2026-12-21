@@ -164,19 +164,37 @@ export function scriptCallProblems(code: string, tools: ToolSpec[]): string[] {
 }
 
 /**
- * "Albums Lena is in → the best of each album": the program finds the
- * albums with person_ids and then picks inside each album with the same
- * person_ids, so it picks among her photos only (2026-12-20, as in the
- * single calls of `personPickGuard`). True when a program has a list_photos
- * call that only tests for the person and another that ranks with her.
+ * How a program picks among the photos of the person who should only choose
+ * the albums ("Albums Lena is in → the best of each album"), or null:
+ *
+ * - `kept`: it finds the albums with person_ids and then picks inside each
+ *   album with the same person_ids (2026-12-20, as in the single calls of
+ *   `personPickGuard`).
+ * - `merged`: it never chooses the albums at all. It walks an album list and
+ *   ranks inside each album with person_ids in the same call (2026-12-21):
+ *   the albums are not narrowed to those with the person, they only lose
+ *   every photo without her.
+ *
+ * Both are refused once: the user may want photos showing that person.
  */
+export function personPickInProgram(code: string): "kept" | "merged" | null {
+  const calls = scriptCalls(code);
+  const photos = calls.filter((c) => c.tool === "list_photos" && c.keys);
+  const has = (c: ScriptCall, ...keys: string[]) => keys.some((k) => c.keys!.has(k));
+  const ranks = (c: ScriptCall) => has(c, "rank_by", "per_group_percent", "per_group", "distinct");
+  const inAlbums = (c: ScriptCall) => has(c, "album_ids", "album_id", "albums_from_previous_result") || c.keys!.get("group_by")?.replace(/["'`]/g, "") === "album";
+  const withPerson = photos.filter((c) => has(c, "person_ids", "person_id"));
+  const choosers = withPerson.filter((c) => !ranks(c) && has(c, "album_ids", "album_id"));
+  const pickers = withPerson.filter((c) => ranks(c) && (inAlbums(c) || has(c, "group_by")));
+  if (!pickers.length) return null;
+  if (choosers.length) return "kept";
+  const walksAlbums = calls.some((c) => c.tool === "list_albums");
+  return walksAlbums && pickers.some(inAlbums) ? "merged" : null;
+}
+
+/** True when a program picks among the choosing person's photos either way. */
 export function picksWithChoosingPerson(code: string): boolean {
-  const photos = scriptCalls(code).filter((c) => c.tool === "list_photos" && c.keys);
-  const ranks = (c: ScriptCall) => ["rank_by", "per_group_percent", "per_group", "distinct"].some((k) => c.keys!.has(k));
-  const withPerson = photos.filter((c) => c.keys!.has("person_ids") || c.keys!.has("person_id"));
-  const choosers = withPerson.filter((c) => !ranks(c) && (c.keys!.has("album_ids") || c.keys!.has("album_id")));
-  const pickers = withPerson.filter((c) => ranks(c) && (c.keys!.has("album_ids") || c.keys!.has("album_id") || c.keys!.has("group_by")));
-  return choosers.length > 0 && pickers.length > 0;
+  return personPickInProgram(code) !== null;
 }
 
 /** What the model reads back for a program whose calls do not fit. */
@@ -186,3 +204,14 @@ export function scriptCallError(problems: string[]): string {
 
 /** What the model reads back, once, for a program that picks among the choosing person's photos. */
 export const SCRIPT_PERSON_PICK_ERROR = "error: the program was not run: it finds the albums with person_ids and then picks the best photos of each album with the same person_ids, so it would pick only among that person's photos. \"Albums Lena is in\" only chooses the albums: the pick inside an album runs over all of its photos, without person_ids. Drop person_ids from the call that ranks and call run_script again. Only if the user asked for photos showing that person, send the program unchanged.";
+
+/**
+ * What the model reads back, once, for a program that ranks with the person
+ * in the same call that goes through the albums: the albums were never chosen.
+ */
+export const SCRIPT_PERSON_MERGED_ERROR = "error: the program was not run: it goes through the albums and ranks inside each album with person_ids in the same call, so it picks only among that person's photos and never chooses the albums. \"Albums Lena is in\" takes two calls per album: first list_photos({ album_ids: [a.id], person_ids: [her id], limit: 1 }) and skip the album when matched is 0; then the pick over all of the album's photos, without person_ids (group_by: \"album\", the share or count, rank_by, direction, distinct, and quality_min or aesthetics_min when the user wants only good photos). Fix the program and call run_script again. Only if the user asked for photos showing that person, send the program unchanged.";
+
+/** The error for a person pick of a program, by how it picks. */
+export function scriptPersonPickError(kind: "kept" | "merged"): string {
+  return kind === "merged" ? SCRIPT_PERSON_MERGED_ERROR : SCRIPT_PERSON_PICK_ERROR;
+}

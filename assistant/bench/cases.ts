@@ -218,6 +218,31 @@ function PHOTOS_SHARE_PER_ALBUM(args: Record<string, unknown>): Record<string, u
 }
 
 /**
+ * A pick with a floor: Lena (42) is in albums 51 and 53. A call with her id
+ * finds one photo there. The pick over a whole album keeps its best; with
+ * quality_min or aesthetics_min album 53 has none at the floor and gives
+ * nothing. Rows carry their quality, so a program can cap the total.
+ */
+function PHOTOS_FLOOR_PER_ALBUM(args: Record<string, unknown>): Record<string, unknown> {
+  const album = Array.isArray(args.album_ids) && args.album_ids.length === 1 ? Number(args.album_ids[0]) : null;
+  if (album === null) return { $error: "the benchmark answers this case album by album: pass one id in album_ids" };
+  if (Array.isArray(args.person_ids) && args.person_ids.length) {
+    const hit = args.person_ids.map(Number).includes(42) && (album === 51 || album === 53);
+    const ids = hit ? [album * 100 + 1] : [];
+    return { rows: ids.map((id) => ({ id })), matched: ids.length, total: ids.length, $ref: { type: "photo", ids } };
+  }
+  const floor = args.quality_min !== undefined || args.aesthetics_min !== undefined;
+  const all: Record<number, Array<{ id: number; quality: number }>> = {
+    51: [{ id: 5101, quality: 0.91 }, { id: 5102, quality: 0.86 }, { id: 5103, quality: 0.82 }],
+    52: [{ id: 5201, quality: 0.88 }],
+    53: floor ? [] : [{ id: 5301, quality: 0.41 }, { id: 5302, quality: 0.38 }],
+  };
+  const best = all[album] ?? [];
+  const ids = best.map((r) => r.id);
+  return { rows: best.map((r) => ({ ...r, album: String(album) })), matched: best.length, total: best.length, $ref: { type: "photo", ids, picked: true } };
+}
+
+/**
  * Every album of 2025 with its size and its best 1 %: a call without a pick
  * matches the album (300, 80, 120 photos), the share keeps 3, 1 and 2.
  */
@@ -1445,6 +1470,42 @@ export const BENCH_CASES: BenchCase[] = [
         $ref: { type: "album", ids: [51, 52, 53] },
       },
       list_photos: PHOTOS_SHARE_PER_ALBUM,
+    },
+  },
+  {
+    // From a real request (2026-12-21, values invented): albums with a
+    // person, the best share of each, but only photos good enough — an album
+    // whose photos all fall below gives none — and a cap over all albums.
+    // The first program ranked with the person in the same call that went
+    // through the albums: it never chose the albums, it picked her photos.
+    id: "script-albums-with-person-floor-and-cap",
+    title: "Alben mit einer Person, je Album die besten nur ab einer Qualität, höchstens N insgesamt",
+    question: "Nimm aus jedem Album von 2025, in dem Lena mindestens einmal vorkommt, die 1 % besten, nicht ähnlichen Fotos, aber nur Fotos mit einer Qualität von mindestens 70; insgesamt höchstens 20 Fotos. Leg sie ins neue Album Beste Lena.",
+    scripts: true,
+    expect: [
+      {
+        tool: "run_script>list_photos",
+        args: { group_by: "album", quality_min: { $present: true }, person_ids: { $absent: true } },
+        anyOf: [{ group_by: "album", aesthetics_min: { $present: true }, person_ids: { $absent: true } }],
+      },
+      { tool: "run_script", args: { code: { $contains: "sort" } } },
+      { tool: "create_album", args: { from_collected: true } },
+    ],
+    forbidAny: PICK_INSIDE_PROGRAM_BY_PERSON,
+    firstTools: ["run_script", "list_persons", "list_albums"],
+    results: {
+      list_persons: { rows: [{ id: 41, name: "Max", faceCount: 318 }, { id: 42, name: "Lena", faceCount: 402 }], total: 2 },
+      list_albums: {
+        rows: [
+          { id: 51, name: "Sommerurlaub", photo_count: 300, from: "2025-07-01", to: "2025-07-20" },
+          { id: 52, name: "Gartenfest", photo_count: 80, from: "2025-06-21", to: "2025-06-21" },
+          { id: 53, name: "Herbstwanderung", photo_count: 120, from: "2025-10-03", to: "2025-10-03" },
+        ],
+        total: 3,
+        $ref: { type: "album", ids: [51, 52, 53] },
+      },
+      list_photos: PHOTOS_FLOOR_PER_ALBUM,
+      create_album: { proposal: "Album „Beste Lena“ mit 3 Fotos anlegen", status: "proposed" },
     },
   },
   {

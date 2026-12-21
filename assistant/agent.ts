@@ -28,7 +28,7 @@ import { checkRequest, earlierResults, MAX_FAILED_CHECKS, parseVerdict, turnResu
 import { argumentError, checkArguments, normalizeArguments } from "./arguments";
 import { calculateDefinition, CALCULATE_NAME, runCalculate } from "./calculate";
 import { scriptTools } from "./script/bridge";
-import { picksWithChoosingPerson, SCRIPT_PERSON_PICK_ERROR, scriptCallError, scriptCallProblems } from "./script/static-check";
+import { personPickInProgram, scriptCallError, scriptCallProblems, scriptPersonPickError } from "./script/static-check";
 import { guessedIds, guessedIdsError, RUN_SCRIPT_NAME, runScriptDefinition, runUserScript, SCRIPT_CONTINUATION, scriptArgs, scriptDigest, scriptProposalTool, scriptResultText } from "./script/run-script";
 import type { ScriptRunner } from "./script/runner-client";
 import { AREAS, AREA_IDS, areaById, homeOf, toolsOfArea, type Area, type AreaId } from "./areas/index";
@@ -1637,10 +1637,10 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         // runs or goes on a card: a wrong name fails here, in this turn,
         // not after the user approved it.
         const misfits = scriptCallProblems(parsed.code, scriptTools(tools, RUN_SCRIPT_NAME));
-        const personPick = !misfits.length && !albumNudged.has("script-pick") && picksWithChoosingPerson(parsed.code);
+        const personPick = !misfits.length && !albumNudged.has("script-pick") ? personPickInProgram(parsed.code) : null;
         if (misfits.length || personPick) {
           if (personPick) albumNudged.add("script-pick");
-          const refused = misfits.length ? scriptCallError(misfits) : SCRIPT_PERSON_PICK_ERROR;
+          const refused = misfits.length ? scriptCallError(misfits) : scriptPersonPickError(personPick!);
           result(refused);
           emit({ type: "tool_result", tool: name, rowCount: 0, error: refused });
           input.log?.({ tool: name, arguments: { purpose: parsed.purpose, code: parsed.code }, rows: 0, ms: 0, error: refused });
