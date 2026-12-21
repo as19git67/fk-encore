@@ -54,6 +54,7 @@ import { useAtLeast } from '../composables/useBreakpoint'
 import { applyEvent, emptyTurn, suggestedQuestions, type LiveTurn, type TurnDraft } from '../utils/assistantTurn'
 import { latestUsage } from '../utils/contextUsage'
 import { CONTINUE_AFTER_PROPOSAL } from '../utils/proposalEffects'
+import { continuationNote } from '../utils/continuationNote'
 
 /** How long the server usually needs to name a new conversation. */
 const TITLE_RELOAD_MS = 8000
@@ -312,7 +313,7 @@ async function send(question: string) {
       // The turn may still finish on the server and be stored; what is
       // stored so far shows, and the question stays in the field.
       sendError.value = sendErrorText(e)
-      if (!draft.value) draft.value = question
+      if (!draft.value && !continuationNote(question)) draft.value = question
       if (activeId.value === conversationId) {
         openedBySend = null
         await loadConversation(conversationId)
@@ -325,7 +326,7 @@ async function send(question: string) {
     if (gate.value?.state === 'blocked') sendError.value = gate.value.message
     else if (!(e instanceof ApiError && e.code === 'canceled')) sendError.value = sendErrorText(e)
     // The question stays in the field, so asking again is one key away.
-    if (!draft.value) draft.value = question
+    if (!draft.value && !continuationNote(question)) draft.value = question
     messages.value = messages.value.filter((m) => m.id >= 0)
   } finally {
     live.value = null
@@ -337,14 +338,20 @@ async function send(question: string) {
     scrollToEnd()
     void nextTick(() => composer.value?.focus())
   }
+  // A continuation that waited for this answer goes on, in its own conversation.
+  const next = queuedContinuation
+  queuedContinuation = null
+  if (next && next.conversationId === activeId.value) void send(next.message)
 }
 
 // A card the assistant said it would go on after (create the folder, then
 // its PDF): once it ran, the page asks the rest of the question. While an
-// answer is still coming, the question waits in the field instead.
+// answer is still coming, the question waits until it ended — never in the
+// question field, where the app's own sentence read like the user's.
+let queuedContinuation: { conversationId: number | null; message: string } | null = null
 provide(CONTINUE_AFTER_PROPOSAL, (message: string) => {
   if (busy.value) {
-    if (!draft.value) draft.value = message
+    queuedContinuation = { conversationId: activeId.value, message }
     return
   }
   void send(message)

@@ -89,4 +89,15 @@ final class ProposalTests: XCTestCase {
             "Die Karte ist ausgeführt: Album „Sommer“ angelegt. Mach jetzt weiter: die Fotos taggen"
         )
     }
+
+    func testTheContinuationQuestionShowsAsAStatusLine() {
+        let question = ProposalEffects.continuationQuestion(summary: "Album „Sommer“ angelegt", continuation: "die Fotos taggen")
+        XCTAssertEqual(ProposalEffects.continuationNote(question), "Weiter nach „Ausführen“: die Fotos taggen")
+        let program = ProposalEffects.continuationQuestion(
+            summary: "Programm freigegeben, der Assistent führt es jetzt aus",
+            continuation: "das freigegebene Programm ausführen und die Aufgabe abschließen"
+        )
+        XCTAssertEqual(ProposalEffects.continuationNote(program), "Programm freigegeben – der Assistent führt es aus")
+        XCTAssertNil(ProposalEffects.continuationNote("Mach jetzt weiter: die Fotos taggen"))
+    }
 }

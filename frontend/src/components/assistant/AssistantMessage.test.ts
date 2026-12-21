@@ -332,4 +332,17 @@ describe('feedback under an answer', () => {
     createApp({ render: () => h(AssistantMessage, { role: 'user', content: 'Frage', messageId: 7 }) }).use(PrimeVue).component('RouterLink', RouterLink).mount(el)
     expect(el.querySelector('button[aria-label="Antwort war hilfreich"]')).toBeNull()
   })
+
+  it('shows the question the app asked after a card as a status line, not as a bubble', async () => {
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    createApp({ render: () => h(AssistantMessage, {
+      role: 'user',
+      content: 'Die Karte ist ausgeführt: Programm freigegeben, der Assistent führt es jetzt aus. Mach jetzt weiter: das freigegebene Programm ausführen und die Aufgabe abschließen',
+    }) }).use(PrimeVue).component('RouterLink', RouterLink).mount(el)
+    await nextTick()
+    expect(el.querySelector('.bubble')).toBeNull()
+    expect(el.querySelector('.note')?.textContent).toContain('Programm freigegeben – der Assistent führt es aus')
+    expect(el.textContent).not.toContain('Mach jetzt weiter')
+  })
 })

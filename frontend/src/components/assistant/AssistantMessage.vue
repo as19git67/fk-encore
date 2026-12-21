@@ -14,6 +14,7 @@ import ScrollX from '../layout/ScrollX.vue'
 import AssistantBlock from './AssistantBlock.vue'
 import AssistantInlines from './AssistantInlines.vue'
 import ProposalCard from './ProposalCard.vue'
+import { continuationNote } from '../../utils/continuationNote'
 
 const props = withDefaults(defineProps<{
   role: 'user' | 'assistant'
@@ -40,6 +41,10 @@ const emit = defineEmits<{ keep: [content: string] }>()
 
 // The assistant's bold, lists and code are rendered; the user's own text is
 // shown as typed.
+// A question the app asked itself after a card ran shows as a status line,
+// not as words the user wrote.
+const note = computed(() => (props.role === 'user' ? continuationNote(props.content) : null))
+
 const rendered = computed(() => (props.role === 'assistant' ? parseBlocks(props.content) : []))
 
 // An answer's link to an item ("[die Stromrechnung](dokument:123)") is its
@@ -182,7 +187,14 @@ const thinking = computed(() => props.pending && !props.content && props.steps.e
 </script>
 
 <template>
-  <article :class="['message', `message--${role}`]" :aria-busy="pending || undefined">
+  <article v-if="note" class="message message--note">
+    <h3 class="visually-hidden">Fortsetzung</h3>
+    <p class="note">
+      <i class="pi pi-reply" aria-hidden="true" />
+      <span>{{ note }}</span>
+    </p>
+  </article>
+  <article v-else :class="['message', `message--${role}`]" :aria-busy="pending || undefined">
     <h3 class="visually-hidden">{{ role === 'user' ? 'Deine Frage' : 'Antwort des Assistenten' }}</h3>
 
     <ol v-if="drafts.length && pending" class="drafts" aria-label="Bisher geschrieben">
@@ -363,6 +375,20 @@ const thinking = computed(() => props.pending && !props.content && props.steps.e
 
 .message--user {
   align-items: flex-end;
+}
+
+.message--note {
+  align-items: center;
+}
+
+.note {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  max-width: min(42rem, 100%);
+  margin: 0;
+  color: var(--p-text-muted-color);
+  font-size: var(--text-sm);
 }
 
 .bubble {

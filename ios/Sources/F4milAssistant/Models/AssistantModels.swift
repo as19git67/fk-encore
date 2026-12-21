@@ -531,4 +531,22 @@ public enum ProposalEffects {
         while let last = trimmed.last, last == "." || last.isWhitespace { trimmed.removeLast() }
         return "Die Karte ist ausgeführt: \(trimmed). Mach jetzt weiter: \(continuation)"
     }
+
+    /// The continuation of a program card (`SCRIPT_CONTINUATION` on the server).
+    static let scriptContinuation = "das freigegebene Programm ausführen und die Aufgabe abschließen"
+
+    /// What the chat shows in place of a question the app asked itself after
+    /// a card ran (`continuationNote` on the web): the sentence goes to the
+    /// model as it is, but to the user it read like an instruction they never
+    /// gave. Nil for a question the user wrote.
+    public static func continuationNote(_ question: String) -> String? {
+        let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.hasPrefix("Die Karte ist ausgeführt"),
+              let marker = text.range(of: ". Mach jetzt weiter: ") else { return nil }
+        var next = String(text[marker.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        while let last = next.last, last == "." || last.isWhitespace { next.removeLast() }
+        guard !next.isEmpty else { return nil }
+        if next == scriptContinuation { return "Programm freigegeben – der Assistent führt es aus" }
+        return "Weiter nach „Ausführen“: \(next)"
+    }
 }
