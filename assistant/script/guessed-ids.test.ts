@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { shownText } from "../agent";
 import type { ChatMessage } from "../types";
-import { guessedIds, guessedIdsError } from "./run-script";
+import { guessedArgumentIds, guessedArgumentIdsError, guessedIds, guessedIdsError } from "./run-script";
 
 const SHOWN = '{"rows":[{"id":41,"name":"Max"},{"id":42,"name":"Lena"}]} albums 51, 52, 53';
 
@@ -35,5 +35,17 @@ describe("ids a program writes that nobody showed the model", () => {
     expect(guessedIds("await api.list_photos({ person_ids: [999] });", seen)).toEqual([999]);
     expect(guessedIds("await api.list_photos({ person_ids: [41] });", seen)).toEqual([]);
     expect(guessedIdsError([999])).toContain("the id 999");
+  });
+});
+
+describe("ids a tool call passes that nobody showed the model", () => {
+  it("names an album id that no result showed, also inside a filter object", () => {
+    expect(guessedArgumentIds({ album_ids: [5807], rank_by: "aesthetics", direction: "desc", limit: 20 }, SHOWN)).toEqual([5807]);
+    expect(guessedArgumentIds({ album_id: 77, photos: { person_ids: [41, 999] } }, SHOWN)).toEqual([77, 999]);
+    expect(guessedArgumentIdsError("list_photos", [5807])).toContain("list_photos was not run");
+  });
+
+  it("lets shown ids and numbers that are no ids through", () => {
+    expect(guessedArgumentIds({ album_ids: [51, 52], person_ids: [42], limit: 20, per_group: 5, year: 2025 }, SHOWN)).toEqual([]);
   });
 });

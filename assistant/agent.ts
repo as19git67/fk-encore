@@ -29,7 +29,7 @@ import { argumentError, checkArguments, normalizeArguments } from "./arguments";
 import { calculateDefinition, CALCULATE_NAME, runCalculate } from "./calculate";
 import { scriptTools } from "./script/bridge";
 import { personPickInProgram, scriptCallError, scriptCallProblems, scriptPersonPickError } from "./script/static-check";
-import { guessedIds, guessedIdsError, RUN_SCRIPT_NAME, runScriptDefinition, runUserScript, SCRIPT_CONTINUATION, scriptArgs, scriptDigest, scriptProposalTool, scriptResultText } from "./script/run-script";
+import { guessedArgumentIds, guessedArgumentIdsError, guessedIds, guessedIdsError, RUN_SCRIPT_NAME, runScriptDefinition, runUserScript, SCRIPT_CONTINUATION, scriptArgs, scriptDigest, scriptProposalTool, scriptResultText } from "./script/run-script";
 import type { ScriptRunner } from "./script/runner-client";
 import { AREAS, AREA_IDS, areaById, homeOf, toolsOfArea, type Area, type AreaId } from "./areas/index";
 import { route, type RoutingStage } from "./router";
@@ -106,10 +106,11 @@ export function budgetForWindow(window: number): number {
 /**
  * Up to this size every schema goes along with every request; past it the
  * model gets the one-line catalog and fetches schemas with describe_tools.
- * The full catalog of a user with every module is about 13,800 tokens (64
+ * The full catalog of a user with every module is about 15,000 tokens (68
  * tools, ranking and grouping on the three list tools, the photo book, the
- * person filters of the photo tools, the three note tools and the eleven
- * house tools plus create_meter included); the budget leaves room for a few more before a round goes to
+ * person filters of the photo tools, the three note tools, the eleven
+ * house tools plus create_meter, and list_albums by place and month
+ * included); the budget leaves room for a few more before a round goes to
  * fetching — and only a turn with every area in play sends the full
  * catalog, since the router (assistent-wegfindung.md) offers the areas'
  * tools. A deployment with a small
@@ -117,7 +118,7 @@ export function budgetForWindow(window: number): number {
  * ASSISTANT_CONTEXT_TOKENS along with the model's window, since the
  * schemas count against that budget on every round.
  */
-const DEFAULT_SCHEMA_BUDGET = Number.parseInt(process.env.ASSISTANT_SCHEMA_BUDGET_TOKENS ?? "15000", 10);
+const DEFAULT_SCHEMA_BUDGET = Number.parseInt(process.env.ASSISTANT_SCHEMA_BUDGET_TOKENS ?? "16000", 10);
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -1088,6 +1089,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   };
   const firstTools = inPlay();
   const deferred = estimateTokens(firstTools.map(toolDefinition)) > (input.schemaBudgetTokens ?? DEFAULT_SCHEMA_BUDGET);
+  if (process.env.DBG) console.error("DBG schema", estimateTokens(firstTools.map(toolDefinition)), firstTools.length);
   const offered = new Map<string, ToolSpec>(deferred ? [] : firstTools.map((t) => [t.name, t]));
   /** Areas with a tool for this user that are not in play yet. */
   const switchable = (): AreaId[] => AREA_IDS.filter((id) => !active.has(id) && tools.some((t) => toolsOfArea(areaById(id)!).includes(t.name)));
@@ -1710,6 +1712,16 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         result(argumentError(name, problems));
         emit({ type: "tool_result", tool: name, rowCount: 0, error: message });
         input.log?.({ tool: name, arguments: args, rows: 0, ms: 0, error: message });
+        continue;
+      }
+      // An id no result showed is a guess: it reads something else, or
+      // nothing, and the answer then speaks of the wrong album or person.
+      const guessedArgs = guessedArgumentIds(args, shownText(messages));
+      if (guessedArgs.length) {
+        const refused = guessedArgumentIdsError(name, guessedArgs);
+        result(refused);
+        emit({ type: "tool_result", tool: name, rowCount: 0, error: refused });
+        input.log?.({ tool: name, arguments: args, rows: 0, ms: 0, error: refused });
         continue;
       }
       // The next call after an empty result, held to that result's advice.

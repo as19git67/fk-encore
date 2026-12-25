@@ -851,7 +851,7 @@ export const listRecaps: ToolSpec = {
 export const listAlbums: ToolSpec = {
   name: "list_albums",
   kind: "read",
-  summary: "Photo albums with event name, photo period, count and whether they are shared; optionally only those with an event, in a year or period, from a list of names, or shared. For who an album is shared with use list_album_shares.",
+  summary: "Photo albums with event name, photo period, count and whether they are shared; optionally only those with an event, in a year, period or month, from a list of names, or shared. For who an album is shared with use list_album_shares.",
   permissions: ["module.photos"],
   source: "hand",
   parameters: {
@@ -860,10 +860,12 @@ export const listAlbums: ToolSpec = {
       year: { type: "integer", description: "only albums whose photos fall in this year" },
       date_from: { type: "string", description: "only albums with photos on or after, YYYY-MM-DD" },
       date_to: { type: "string", description: "only albums with photos on or before, YYYY-MM-DD" },
-      names: { type: "array", items: { type: "string" }, description: "a given list of album names; each matches its album by name, case ignored, else by a part of the name" },
+      names: { type: "array", items: { type: "string" }, description: "a given list of album names; exact name first, else a part of it" },
       has_event: { type: "boolean", description: "only albums with an event name (trips, parties)" },
       shared: { type: "boolean", description: "true: only albums shared with other users or by a public link; false: only unshared ones" },
       q: { type: "string", description: "text in name or event" },
+      place: { type: "string", description: "taken there" },
+      month: { type: "integer", description: "1–12, any year" },
       limit: { type: "integer", description: "rows to return, at most 100 (default 30)" },
     },
   },
@@ -876,11 +878,16 @@ export const listAlbums: ToolSpec = {
     const dateFrom = isoDate(args.date_from);
     const dateTo = isoDate(args.date_to);
     const names = Array.isArray(args.names) ? args.names.map((n) => str(n)).filter((n): n is string => !!n) : [];
+    const placeTerm = str(args.place);
+    const month = int(args.month, { min: 1, max: 12 });
     const me = Number(ctx.user.userID);
     const res = await (photo.listAlbums()) as unknown as { albums: Album[] };
     const named = names.length ? albumsByNames(res.albums, names) : undefined;
+    const there = placeTerm ? await albumsWithPhotosIn(placeTerm, { from: dateFrom, to: dateTo }) : undefined;
     const rows = res.albums.filter((a) => {
       if (named && !named.ids.has(a.id)) return false;
+      if (there && !there.counts.has(a.id)) return false;
+      if (month !== undefined && !periodHoldsMonth(a.oldest_photo_at, a.newest_photo_at, month)) return false;
       if (dateFrom || dateTo) {
         // The album's photo period overlaps the asked one.
         const from = a.oldest_photo_at?.slice(0, 10);
@@ -899,15 +906,23 @@ export const listAlbums: ToolSpec = {
       }
       return true;
     });
+    // Most photos there first: the album of that trip, not one with a stray photo.
+    if (there) rows.sort((a, b) => (there.counts.get(b.id) ?? 0) - (there.counts.get(a.id) ?? 0));
     const shown = rows.slice(0, limit);
+    const notes = [
+      named?.missing.length ? `No album found for: ${named.missing.map((n) => JSON.stringify(n)).join(", ")}.` : undefined,
+      there?.capped ? `Only the newest ${LIST_ENDPOINT_MAX} photos taken in ${JSON.stringify(placeTerm)} were looked at: narrow with date_from/date_to.` : undefined,
+      !rows.length && q && !placeTerm ? `No album name or event holds ${JSON.stringify(str(args.q))}. Albums are often named after a city or an event: for photos taken in a country or region use place instead of q.` : undefined,
+    ].filter(Boolean).join(" ");
     return {
       text: table(
-        ["id", "name", "event", "from", "to", "photos", "shared", "owner"],
+        ["id", "name", "event", "from", "to", "photos", ...(there ? ["photos there"] : []), "shared", "owner"],
         shown.map((a) => [
           a.id, a.name, a.event_name, a.oldest_photo_at?.slice(0, 10), a.newest_photo_at?.slice(0, 10), a.photo_count,
+          ...(there ? [there.counts.get(a.id) ?? 0] : []),
           a.is_shared ? "yes" : "no", a.user_id === me ? "me" : "another user",
         ]),
-        { total: rows.length, cap: limit, note: named?.missing.length ? `No album found for: ${named.missing.map((n) => JSON.stringify(n)).join(", ")}.` : undefined },
+        { total: rows.length, cap: limit, note: notes || undefined },
       ),
       digest: digestOf("list_albums", rows.length, rows.map((a) => a.id)),
       rowCount: rows.length,
@@ -931,6 +946,41 @@ export const listAlbums: ToolSpec = {
     };
   },
 };
+
+/** Photo ids per request to `/photos/albums`, short enough for a query string. */
+const ALBUM_LOOKUP_BATCH = 400;
+
+/**
+ * The albums holding photos taken in a place, with how many each holds: the
+ * place is matched on the server (other names, outline), the albums of those
+ * photos are the user's own and those shared with them.
+ */
+async function albumsWithPhotosIn(place: string, period: { from?: string; to?: string }): Promise<{ counts: Map<number, number>; capped: boolean }> {
+  const res = (await photo.listPhotos({ locationText: place, dateFrom: period.from, dateTo: period.to, limit: LIST_ENDPOINT_MAX })) as unknown as { photos: Array<{ id: number }> };
+  const ids = res.photos.map((p) => p.id);
+  const counts = new Map<number, number>();
+  for (let i = 0; i < ids.length; i += ALBUM_LOOKUP_BATCH) {
+    const part = (await photo.getPhotosAlbums({ ids: ids.slice(i, i + ALBUM_LOOKUP_BATCH).join(",") })) as unknown as { results: Array<{ photoId: number; albumIds: number[] }> };
+    for (const r of part.results) for (const a of r.albumIds) counts.set(a, (counts.get(a) ?? 0) + 1);
+  }
+  return { counts, capped: ids.length >= LIST_ENDPOINT_MAX };
+}
+
+/** Whether a photo period (dates as ISO text) holds a day of the month (1–12), in any year. */
+export function periodHoldsMonth(oldest: string | null | undefined, newest: string | null | undefined, month: number): boolean {
+  const from = oldest?.slice(0, 7);
+  const to = newest?.slice(0, 7) ?? from;
+  if (!from || !to) return false;
+  let [y, m] = from.split("-").map(Number);
+  const [ty, tm] = to.split("-").map(Number);
+  // Twelve steps reach every month; a longer period holds them all.
+  for (let i = 0; i < 12 && (y < ty || (y === ty && m <= tm)); i++) {
+    if (m === month) return true;
+    m += 1;
+    if (m > 12) { m = 1; y += 1; }
+  }
+  return (ty - Number(from.slice(0, 4))) * 12 + (tm - Number(from.slice(5, 7))) >= 12;
+}
 
 /**
  * The albums of a given list of names: an album named exactly so (case

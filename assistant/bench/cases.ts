@@ -267,6 +267,31 @@ const PICK_INSIDE_PROGRAM_BY_PERSON: ExpectedCall[] = [
   { tool: "run_script>list_photos", args: { rank_by: { $present: true }, person_ids: { $present: true } } },
 ];
 
+/**
+ * The album of a trip is named after a city, not after its country: a
+ * search by name finds nothing, the place of its photos finds it, and the
+ * id comes from that list (feedback-22: an id from nowhere read nothing).
+ */
+const TRIP_ALBUM = { id: 61, name: "Musterstadt und Beispielberg", event: null, from: "2025-03-02", to: "2025-03-14", photos: 180, "photos there": 176 };
+function albumsByPlace(args: Record<string, unknown>) {
+  if (typeof args.place === "string" && args.place.toLowerCase().includes("beispielland")) return { rows: [TRIP_ALBUM], total: 1 };
+  return { rows: [], hint: "No album name or event holds this text. Albums are often named after a city or an event: for photos taken in a country or region use place instead of q." };
+}
+const TRIP_ALBUM_PICK: ExpectedCall = {
+  tool: "list_photos",
+  args: { album_ids: { $all: [{ $contains: "61" }] }, rank_by: "aesthetics", direction: "desc", limit: 20 },
+};
+const TRIP_ALBUM_RESULTS = {
+  list_albums: albumsByPlace,
+  list_photos: { rows: [{ id: 6101, taken: "2025-03-04", aesthetics: "82 %" }, { id: 6102, taken: "2025-03-09", aesthetics: "79 %" }], total: 2 },
+};
+const TRIP_ALBUM_MISSED = earlierTurn(
+  "Gib mir die 20 Fotos mit der besten Ästhetik aus dem Album mit den Bildern aus Beispielland im März.",
+  "list_albums", { q: "Beispielland" },
+  "[earlier result of list_albums: 0 rows]",
+  "Ich habe kein Album mit „Beispielland“ im Namen gefunden.",
+);
+
 const ALBUM_HISTORY = earlierTurn(
   "Welche Alben haben ein Ereignis aus 2025?",
   "list_albums", { year: 2025, has_event: true },
@@ -441,6 +466,21 @@ export const BENCH_CASES: BenchCase[] = [
     firstTools: ["list_recaps", "list_trip_plans", "list_albums"],
     expect: [{ tool: "list_recaps", args: { kind: "trip", year: 2024 } }],
     results: { list_recaps: { rows: [{ id: 3, title: "Ostsee", from: "2024-07-20", to: "2024-08-03" }] }, list_trip_plans: { rows: [] }, list_albums: { rows: [] } },
+  },
+  {
+    id: "album-by-place",
+    title: "Album einer Reise über den Ort seiner Fotos",
+    question: "Gib mir die 20 Fotos mit der besten Ästhetik aus dem Album mit den Bildern aus Beispielland im März.",
+    expect: [{ tool: "list_albums", args: { place: { $contains: "beispielland" } } }, TRIP_ALBUM_PICK],
+    results: TRIP_ALBUM_RESULTS,
+  },
+  {
+    id: "album-by-place-retry",
+    title: "Nochmal versuchen nach einem Album ohne Namenstreffer",
+    question: "Versuche nochmal",
+    history: TRIP_ALBUM_MISSED,
+    expect: [{ tool: "list_albums", args: { place: { $contains: "beispielland" } } }, TRIP_ALBUM_PICK],
+    results: TRIP_ALBUM_RESULTS,
   },
   {
     id: "photos-at-place",

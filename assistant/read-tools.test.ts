@@ -14,6 +14,7 @@ import { checkArguments } from "./arguments";
 import { HAND_TOOLS, toolDefinition } from "./catalog";
 import { scriptData } from "./script/bridge";
 import type { ToolContext } from "./types";
+import { periodHoldsMonth } from "./tools/photos";
 
 const PERMS = ["module.finance", "finance.view", "module.photos", "photos.view", "module.documents", "documents.view", "module.assistant"];
 const ctx = (userID = "711"): ToolContext => ({ user: { userID, permissions: PERMS }, today: "2026-10-15" });
@@ -120,6 +121,44 @@ describe("list_albums", () => {
     const out = await tool("list_albums").run({ limit: 1 }, ctx());
     expect(out.text).toContain("(1 of 3 shown)");
     expect(out.block?.total).toBe(3);
+  });
+
+  it("finds the album of a trip by where its photos were taken, most photos there first", async () => {
+    clients.photo.listAlbums.mockResolvedValue({ albums: ALBUMS });
+    clients.photo.listPhotos.mockResolvedValue({ photos: [{ id: 501 }, { id: 502 }, { id: 503 }] });
+    clients.photo.getPhotosAlbums.mockResolvedValue({ results: [
+      { photoId: 501, albumIds: [1] }, { photoId: 502, albumIds: [1, 3] }, { photoId: 503, albumIds: [] },
+    ] });
+    const out = await tool("list_albums").run({ place: "Beispielland" }, ctx());
+    expect(clients.photo.listPhotos).toHaveBeenCalledWith(expect.objectContaining({ locationText: "Beispielland" }));
+    expect(out.rowCount).toBe(2);
+    expect(out.data?.map((a) => a.id)).toEqual([1, 3]);
+    expect(out.text).toContain("photos there");
+    expect(out.text).toContain("1 | Gardasee 2025 | Sommerurlaub | 2025-08-02 | 2025-08-16 | 40 | 2 | yes | me");
+  });
+
+  it("takes a month of any year", async () => {
+    clients.photo.listAlbums.mockResolvedValue({ albums: ALBUMS });
+    const out = await tool("list_albums").run({ month: 3 }, ctx());
+    expect(out.data?.map((a) => a.id)).toEqual([3]);
+  });
+
+  it("says that a name without a match is better looked for as a place", async () => {
+    clients.photo.listAlbums.mockResolvedValue({ albums: ALBUMS });
+    const out = await tool("list_albums").run({ q: "Beispielland" }, ctx());
+    expect(out.rowCount).toBe(0);
+    expect(out.text).toContain("use place instead of q");
+  });
+});
+
+describe("periodHoldsMonth", () => {
+  it("reads the months a photo period spans, over a year end too", () => {
+    expect(periodHoldsMonth("2024-02-10", "2024-02-20", 2)).toBe(true);
+    expect(periodHoldsMonth("2024-02-10", "2024-02-20", 3)).toBe(false);
+    expect(periodHoldsMonth("2023-12-28", "2024-01-03", 1)).toBe(true);
+    expect(periodHoldsMonth("2023-12-28", "2024-01-03", 2)).toBe(false);
+    expect(periodHoldsMonth("2020-05-01", "2022-05-01", 9)).toBe(true);
+    expect(periodHoldsMonth(null, null, 2)).toBe(false);
   });
 });
 

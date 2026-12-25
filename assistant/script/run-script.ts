@@ -85,7 +85,40 @@ export function guessedIds(code: string, seen: string): number[] {
       if (held) add(held[1]);
     }
   }
-  return [...found].filter((id) => !new RegExp(`(?<![\\d.])${id}(?!\\d|\\.\\d)`).test(seen)).sort((a, b) => a - b);
+  return [...found].filter((id) => !shows(seen, id)).sort((a, b) => a - b);
+}
+
+/** Whether a text the model was shown holds the number as a whole number. */
+function shows(seen: string, id: number): boolean {
+  return new RegExp(`(?<![\\d.])${id}(?!\\d|\\.\\d)`).test(seen);
+}
+
+/**
+ * The ids a tool call passes (`album_ids: [52]`, `person_id: 41`, also inside
+ * a filter object) that no text the model was shown holds: the same guess as
+ * in a program, made in a plain call (feedback-22: an album id from nowhere
+ * read an album that was not the one asked for, and nothing came back).
+ */
+export function guessedArgumentIds(args: Record<string, unknown>, seen: string): number[] {
+  const found = new Set<number>();
+  const visit = (value: unknown, key: string) => {
+    if (Array.isArray(value)) {
+      if (/_ids$/.test(key)) for (const v of value) if (Number.isInteger(v) && (v as number) > 0) found.add(v as number);
+      return;
+    }
+    if (value && typeof value === "object") {
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) visit(v, k);
+      return;
+    }
+    if (/_id$/.test(key) && Number.isInteger(value) && (value as number) > 0) found.add(value as number);
+  };
+  visit(args, "");
+  return [...found].filter((id) => !shows(seen, id)).sort((a, b) => a - b);
+}
+
+/** What the model reads back when a call names ids nobody showed it. */
+export function guessedArgumentIdsError(tool: string, ids: number[]): string {
+  return `error: ${tool} was not run: it names ${ids.length === 1 ? "the id" : "the ids"} ${ids.join(", ")}, which no tool result of this chat showed. Never guess an id: look the person, album or account up first (list_persons, list_albums …) and use the id that result shows; when the lookup finds nothing, try another way to find it (list_albums by place or month) or say so.`;
 }
 
 /** What the model reads back when its program names ids nobody showed it. */
