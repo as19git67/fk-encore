@@ -699,6 +699,23 @@ export async function fetchCollectionExportFile(run: ExportRun): Promise<File> {
   return new File([blob], run.filename ?? 'export', { type: run.mime_type ?? blob.type })
 }
 
+/** At most this many photos per ZIP (`MAX_DOWNLOAD_PHOTOS` in collections/photo-download.ts). */
+export const MAX_DOWNLOAD_PHOTOS = 500
+
+/** The stored files of these photos as one ZIP, for a set that is no collection (an assistant answer). */
+export async function downloadPhotosZip(ids: number[]): Promise<File> {
+  const token = localStorage.getItem('auth_token')
+  const res = await fetch(`${API_BASE_URL}/collections/photo-download`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ ids: ids.slice(0, MAX_DOWNLOAD_PHOTOS) }),
+  })
+  if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`)
+  const blob = await res.blob()
+  const name = /filename\*=UTF-8''([^;]+)/.exec(res.headers.get('Content-Disposition') ?? '')?.[1]
+  return new File([blob], name ? decodeURIComponent(name) : 'Fotos.zip', { type: 'application/zip' })
+}
+
 // ─── Sending (#1548, stage 7) ──────────────────────────────────────────────
 
 export interface ExportEntry {

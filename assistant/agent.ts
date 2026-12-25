@@ -46,7 +46,7 @@ import type {
   ToolSpec,
   TurnEvent,
 } from "./types";
-import { presentBlock } from "./present";
+import { presentBlock, withResultIds } from "./present";
 import { AFTER_EXECUTE } from "./types";
 
 export const DEFAULT_MAX_ROUNDS = 8;
@@ -1801,7 +1801,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         }
         // Every row carries how it reads, so a client without a renderer per
         // kind (the iOS app) shows the same list as the web app.
-        const block = outcome.block ? presentBlock(outcome.block) : undefined;
+        const block = outcome.block ? withResultIds(presentBlock(outcome.block), outcome.ref) : undefined;
         if (block) {
           // A repeated search replaces its earlier block: the model searched
           // again because the first rows did not fit, and showing both put

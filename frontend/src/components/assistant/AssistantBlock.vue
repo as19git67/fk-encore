@@ -12,11 +12,12 @@ import type { ResultBlock } from '../../api/assistant'
 import { getThumbUrl } from '../../api/gallery'
 import { getPhotoDetailsBatch } from '../../api/photos'
 import { anchorKey, saveListAnchor } from '../../utils/listAnchor'
-import { PHOTO_IDS_QUERY_KEY, pinnedPhotoIdsQuery } from '../../utils/photoIdsQuery'
 import Button from 'primevue/button'
 import Tag from 'primevue/tag'
 import DocumentThumbnail from '../DocumentThumbnail.vue'
 import AssistantChart from './AssistantChart.vue'
+import AssistantBlockActions from './AssistantBlockActions.vue'
+import AssistantPhotoViewer from './AssistantPhotoViewer.vue'
 import { formatCurrency, formatIsoDate } from '../../utils/financeFormat'
 
 const props = withDefaults(defineProps<{
@@ -45,15 +46,9 @@ const props = withDefaults(defineProps<{
   picked?: number[]
 }>(), { limit: 8, initiallyOpen: false, anchorScope: undefined, picked: () => [] })
 
-const open = ref(props.initiallyOpen)
+// Photos are what such an answer is about: their thumbnails show at once.
+const open = ref(props.initiallyOpen || props.block.kind === 'photos')
 const bodyId = useId()
-
-/**
- * A photo opens in the gallery with the answer's photos as the grid, so
- * previous/next in the viewer move through the answer, not the library.
- */
-const photoSetQuery = computed(() => pinnedPhotoIdsQuery(
-  [...new Set([...props.picked, ...props.block.rows.map((r) => num(r.id))])].filter((id) => id > 0)))
 
 /** The marker a row carries so `PageLayout` finds it again on the way back. */
 function anchorFor(r: Row): string | undefined {
@@ -165,14 +160,62 @@ const picksOnly = computed(() => pickedRows.value.length > 0 && !allHits.value)
 const title = computed(() => (picksOnly.value && props.block.kind === 'photos'
   ? pickedRows.value.length === 1 ? 'Ausgewähltes Foto' : 'Ausgewählte Fotos'
   : TITLES[props.block.kind] ?? 'Ergebnis'))
-const cap = computed(() => (props.block.kind === 'photos' ? Math.max(props.limit, 12) : props.limit))
-const shown = computed<Row[]>(() => {
-  if (picksOnly.value) return pickedRows.value
-  if (!pickedRows.value.length) return props.block.rows.slice(0, cap.value)
-  // The picks lead, the hits follow without repeating them.
-  const rest = props.block.rows.filter((r) => !pickedIds.value.has(num(r.id)))
-  return [...pickedRows.value, ...rest].slice(0, Math.max(cap.value, pickedRows.value.length))
+/**
+ * Photos show in pages of thumbnails ("Weitere zeigen"): enough to look at
+ * the answer, few enough that a long result does not load hundreds of
+ * images at once. The block holds up to `PHOTO_BLOCK_ROWS` (present.ts).
+ */
+const PHOTO_PAGE = 60
+const photoPages = ref(1)
+const cap = computed(() => (props.block.kind === 'photos' ? PHOTO_PAGE * photoPages.value : props.limit))
+/** Rows the block holds beyond the ones shown: a click shows them. */
+const morePhotos = computed(() => (props.block.kind === 'photos' && !picksOnly.value
+  ? Math.max(0, props.block.rows.length - shown.value.length)
+  : 0))
+
+/**
+ * What the actions work on: the picks the answer named, else every hit the
+ * tool returned (`ids`, beyond the rows shown), else the rows.
+ */
+const actionKind = computed<'photos' | 'documents' | null>(() => (props.block.kind === 'photos'
+  ? 'photos'
+  : props.block.kind === 'documents' || props.block.kind === 'document' ? 'documents' : null))
+const actionIds = computed<number[]>(() => {
+  if (picksOnly.value) return pickedRows.value.map((r) => num(r.id)).filter((id) => id > 0)
+  const ids = props.block.ids?.length ? props.block.ids : props.block.rows.map((r) => num(r.id))
+  return [...new Set(ids)].filter((id) => id > 0)
 })
+/** Every row in the order shown: the picks lead, the hits follow without repeating them. */
+const ordered = computed<Row[]>(() => {
+  if (picksOnly.value) return pickedRows.value
+  if (!pickedRows.value.length) return props.block.rows
+  return [...pickedRows.value, ...props.block.rows.filter((r) => !pickedIds.value.has(num(r.id)))]
+})
+const shown = computed<Row[]>(() => ordered.value.slice(0, picksOnly.value ? undefined : Math.max(cap.value, pickedRows.value.length)))
+
+/**
+ * Photos the reader took out before an action runs (the tick on a
+ * thumbnail). The actions work on the rest; switching between the picks and
+ * all hits starts over.
+ */
+const deselected = ref(new Set<number>())
+watch(picksOnly, () => { deselected.value = new Set() })
+function toggleDeselected(id: number) {
+  const next = new Set(deselected.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  deselected.value = next
+}
+const selectedIds = computed(() => actionIds.value.filter((id) => !deselected.value.has(id)))
+
+/** The full-screen view: the photo tapped, walking the photos in the list's order. */
+const viewerAt = ref<number | null>(null)
+const viewerIds = computed(() => ordered.value.map((r) => num(r.id)).filter((id) => id > 0))
+function openViewer(r: Row) {
+  remember(r)
+  const at = viewerIds.value.indexOf(num(r.id))
+  if (at >= 0) viewerAt.value = at
+}
 const total = computed(() => props.block.total ?? props.block.rows.length)
 const more = computed(() => (picksOnly.value ? 0 : Math.max(0, total.value - shown.value.length)))
 
@@ -341,19 +384,28 @@ const analysisGroups = computed(() =>
       </li>
     </ul>
 
-    <!-- Photos -->
+    <!-- Photos: a tap shows the photo full screen, the tick takes it out of the actions -->
     <ul v-else-if="block.kind === 'photos'" :class="['photos', { 'photos--picks': picksOnly }]">
-      <li v-for="r in shown" :key="str(r.id)">
-        <RouterLink
+      <li v-for="r in shown" :key="str(r.id)" :class="['photo-cell', { 'photo-cell--out': deselected.has(num(r.id)) }]">
+        <button
+          type="button"
           :class="['photo', 'scroll-anchor', { 'photo--picked': !picksOnly && pickedIds.has(num(r.id)) }]"
-          :to="{ name: 'fotos-gallery', query: { photoId: str(r.id), [PHOTO_IDS_QUERY_KEY]: photoSetQuery } }"
           :data-anchor="anchorFor(r)"
-          @click="remember(r)"
-          :aria-label="`${pickedIds.has(num(r.id)) ? 'Ausgewähltes Foto' : 'Foto'} ${date(r.taken_at) || str(r.id)} öffnen`"
+          :aria-label="`${pickedIds.has(num(r.id)) ? 'Ausgewähltes Foto' : 'Foto'} ${date(r.taken_at) || str(r.id)} groß ansehen`"
+          @click="openViewer(r)"
         >
           <img v-if="r.filename" :src="getThumbUrl(str(r.filename), 240)" alt="" loading="lazy" />
           <i v-else class="pi pi-image" aria-hidden="true" />
-        </RouterLink>
+        </button>
+        <button
+          type="button"
+          class="photo-tick"
+          :aria-pressed="!deselected.has(num(r.id))"
+          :aria-label="deselected.has(num(r.id)) ? 'Foto wieder mitnehmen' : 'Foto abwählen'"
+          @click="toggleDeselected(num(r.id))"
+        >
+          <i :class="['pi', deselected.has(num(r.id)) ? 'pi-circle' : 'pi-check-circle']" aria-hidden="true" />
+        </button>
       </li>
     </ul>
 
@@ -596,6 +648,19 @@ const analysisGroups = computed(() =>
       </li>
     </ul>
 
+    <p v-if="deselected.size" class="block-deselected" role="status">
+      {{ deselected.size }} abgewählt
+      <Button label="Alle wieder mitnehmen" text size="small" @click="deselected = new Set()" />
+    </p>
+    <AssistantBlockActions v-if="actionKind" :kind="actionKind" :ids="selectedIds" />
+    <AssistantPhotoViewer
+      v-if="viewerAt !== null"
+      :ids="viewerIds"
+      :start="viewerAt"
+      :seed="ordered"
+      @close="viewerAt = null"
+    />
+
     <footer v-if="more > 0 || block.route || pickedRows.length" class="block-foot">
       <Button
         v-if="pickedRows.length"
@@ -604,6 +669,13 @@ const analysisGroups = computed(() =>
         size="small"
         :aria-expanded="allHits"
         @click="allHits = !allHits"
+      />
+      <Button
+        v-if="morePhotos > 0"
+        :label="`Weitere ${Math.min(morePhotos, PHOTO_PAGE)} zeigen`"
+        text
+        size="small"
+        @click="photoPages++"
       />
       <span v-if="more > 0" class="row-sub">{{ more }} weitere</span>
       <RouterLink v-if="block.route" class="open-list" :to="block.route">
@@ -811,8 +883,54 @@ a.row:focus-visible,
   gap: var(--space-1);
 }
 
+.photo-cell {
+  position: relative;
+}
+
+/* A photo taken out of the actions stays in place, faded, its tick empty. */
+.photo-cell--out .photo {
+  opacity: 0.4;
+}
+
+.photo-tick {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff; /* audit-ok: white tick on the dark chip over a photo, in both themes */
+  font-size: var(--text-base);
+  cursor: pointer;
+  outline-offset: var(--focus-ring-offset-inset);
+}
+
+.photo-tick:focus-visible {
+  outline: var(--focus-ring);
+}
+
+.block-deselected {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0 var(--space-3);
+  color: var(--p-text-muted-color);
+  font-size: var(--text-sm);
+}
+
 .photo {
   display: flex;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  cursor: zoom-in;
   align-items: center;
   justify-content: center;
   aspect-ratio: 1;

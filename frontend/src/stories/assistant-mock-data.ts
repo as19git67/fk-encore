@@ -3,6 +3,7 @@
  * as the server sends them. Names, places and numbers are made up.
  */
 import type { ConversationDetail, ResultBlock } from '../api/assistant'
+import { MOCK_PHOTOS } from './mock-data'
 
 export const TRANSACTIONS_BLOCK: ResultBlock = {
   kind: 'transactions',
@@ -43,7 +44,9 @@ export const PHOTOS_BLOCK: ResultBlock = {
   tool: 'list_photos',
   total: 143,
   route: '/fotos/galerie?favorite=true&dateFrom=2025-01-01&dateTo=2025-12-31',
-  rows: Array.from({ length: 16 }, (_, i) => ({ id: 1200 + i, filename: null, taken_at: `2025-0${(i % 9) + 1}-15T10:00:00Z` })),
+  // The library's mock photos, so the thumbnails and the full-screen view show pictures.
+  rows: MOCK_PHOTOS.map((p) => ({ id: p.id, filename: p.filename, taken_at: p.taken_at ?? null })),
+  ids: Array.from({ length: 143 }, (_, i) => MOCK_PHOTOS[i]?.id ?? 1200 + i),
 }
 
 export const RECAPS_BLOCK: ResultBlock = {

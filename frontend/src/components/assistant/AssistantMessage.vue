@@ -139,6 +139,18 @@ const named = computed(() => {
   return out
 })
 
+/**
+ * An answer that names photos without a photo list of its own — a program
+ * (`run_script`) went through them and returns no rows — still shows them as
+ * thumbnails: an empty list the named photos fill (`AssistantBlock` loads a
+ * pick it does not hold by id).
+ */
+const namedPhotosBlock = computed<ResultBlock | null>(() => {
+  const ids = named.value.get('photo') ?? []
+  if (!ids.length || props.blocks.some((b) => b.kind === 'photos' && b.rows.length > 0)) return null
+  return { kind: 'photos', tool: 'answer', rows: [], total: ids.length }
+})
+
 /** The last photo list of the answer: the search the picked photos came from. */
 const lastPhotos = computed(() => props.blocks.filter((b) => b.rows.length > 0).map((b) => b.kind).lastIndexOf('photos'))
 
@@ -146,6 +158,7 @@ const lastPhotos = computed(() => props.blocks.filter((b) => b.rows.length > 0).
 function picksOf(b: ResultBlock): number[] {
   const kind = LINKED_KIND[b.kind]
   const ids = kind ? named.value.get(kind) ?? [] : []
+  if (b === namedPhotosBlock.value) return ids
   // A named photo may lie beyond the first hits the last photo list holds;
   // that list loads it by id.
   if (b.kind === 'photos' && props.blocks.filter((x) => x.rows.length > 0).indexOf(b) === lastPhotos.value) return ids
@@ -168,6 +181,7 @@ const shownBlocks = computed(() => {
   const narrowing = named.value.size > 0
   const blocks = props.blocks.filter((b) =>
     (b.kind === 'analysis' || b.rows.length > 0) && (!props.pending || b.kind === 'proposal'))
+  if (namedPhotosBlock.value) blocks.push(namedPhotosBlock.value)
   if (!narrowing) return blocks
   return blocks.filter((b) => !LINKED_KIND[b.kind] || picksOf(b).length > 0)
 })

@@ -43,6 +43,8 @@ export interface ResultBlock {
   /** A line under the title: the account and its balance of a booking list. */
   subtitle?: string
   chart?: BlockChart
+  /** Photos and documents: every id the result stands for, beyond the rows shown; the actions work on these. */
+  ids?: number[]
 }
 
 export interface ConversationSummary {

@@ -99,6 +99,34 @@ stehen Vorschläge für erste Fragen.
 - **Fehler und Grenzfälle:** keine
 - **Test:** –
 
+### ASS-CHT-13 Mit den Fotos oder Dokumenten einer Antwort weitermachen
+
+- **Wo:** Foto- oder Dokumentliste der Antwort und ihre Aktionszeile
+  („20 Fotos: Album · Ablegen · Diashow · Herunterladen · ⋮ Teilen,
+  In der Galerie, Fotobuch gestalten, Collage erstellen, Als Favorit
+  markieren, Ausblenden“; bei Dokumenten „Ablegen“)
+- **Recht:** `module.assistant`; „Album“ nur mit `photos.upload`, Favorit
+  und Ausblenden nur mit `photos.delete`
+- **Vorbedingung:** Antwort mit Foto- oder Dokumentliste. Fotolisten stehen
+  offen als Kacheln, 60 je Seite, „Weitere 60 zeigen“ lädt die nächsten.
+  Nennt die Antwort Fotos, die keine Liste hat (ein Programm ging sie
+  durch), lädt sie diese als Kacheln nach.
+- **Schritte:**
+  1. Kachel antippen: das Foto steht im Vollbild, Pfeile und Wischen gehen
+     durch die Fotos der Liste; dort auch Favorit, Ausblenden, Teilen und
+     „In der Galerie öffnen“.
+  2. Häkchen auf einer Kachel nimmt das Foto aus den Aktionen,
+     „Alle wieder mitnehmen“ setzt zurück.
+  3. Aktion wählen, im Dialog Album, Basket oder Sammelmappe wählen.
+- **Ergebnis:** Die Aktion gilt für die Fotos, die die Antwort nennt, sonst
+  für alle Treffer der Liste (bis 2000), ohne die abgewählten. „Diashow“
+  spielt sie im Vollbild ab, „Herunterladen“ gibt eine ZIP-Datei der
+  Originale (bis 500), „In der Galerie“ öffnet bis 500 als Raster.
+- **Fehler und Grenzfälle:** Collage nur mit 2 bis 9 Fotos, Teilen mit
+  höchstens 30. Favorit und Ausblenden laufen Foto für Foto und halten beim
+  ersten Fehler an; die Zeile sagt, wie viele durch sind.
+- **Test:** –
+
 ### ASS-CHT-05 Antwort kopieren oder als Textdokument speichern
 
 - **Wo:** „Beitrag kopieren“, „Als Textdokument speichern“ unter der
@@ -252,3 +280,4 @@ stehen Vorschläge für erste Fragen.
 | ASS-CHT-11 | Notiz anlegen, ergänzen, rückgängig | documents.upload / documents.edit | – |
 | ASS-CHT-10 | Unterhaltung wechseln oder löschen | module.assistant | – |
 | ASS-CHT-12 | Programme ansehen und ausführen | module.assistant | – |
+| ASS-CHT-13 | Mit Fotos oder Dokumenten einer Antwort weitermachen | module.assistant, photos.upload für „Album“ | – |

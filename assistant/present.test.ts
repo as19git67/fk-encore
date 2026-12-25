@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { BLOCK_TITLES, displayOf, formatDate, formatMoney, presentBlock } from "./present";
+import { BLOCK_IDS, BLOCK_TITLES, displayOf, formatDate, formatMoney, presentBlock, withResultIds } from "./present";
 import type { ResultBlock } from "./types";
 
 describe("formatting", () => {
@@ -83,5 +83,24 @@ describe("presentBlock", () => {
     for (const kind of ["accounts", "transactions", "photos", "documents", "positions", "euer", "proposal", "table"]) {
       expect(BLOCK_TITLES[kind]).toBeTruthy();
     }
+  });
+});
+
+describe("withResultIds", () => {
+  const photos: ResultBlock = { kind: "photos", tool: "list_photos", rows: [{ id: 1 }, { id: 2 }], total: 3000 };
+
+  it("gives a photo or document block every id of its result, for the client's actions", () => {
+    const many = Array.from({ length: 3000 }, (_, i) => i + 1);
+    expect(withResultIds(photos, { type: "photo", ids: many }).ids).toHaveLength(BLOCK_IDS);
+    expect(withResultIds(photos, { type: "photo", ids: [2, 9, 2] }).ids).toEqual([2, 9]);
+    const docs: ResultBlock = { kind: "documents", tool: "search_documents", rows: [{ id: 5 }] };
+    expect(withResultIds(docs, { type: "document", ids: [5, 6] }).ids).toEqual([5, 6]);
+  });
+
+  it("leaves a block alone whose result is of another kind", () => {
+    expect(withResultIds(photos, { type: "album", ids: [7] }).ids).toBeUndefined();
+    expect(withResultIds(photos, undefined).ids).toBeUndefined();
+    const tx: ResultBlock = { kind: "transactions", tool: "list_transactions", rows: [] };
+    expect(withResultIds(tx, { type: "transaction", ids: [1] }).ids).toBeUndefined();
   });
 });

@@ -247,7 +247,7 @@ const exportDocuments: Exporter = async (ctx) => {
 
 // ─── Photos and albums ──────────────────────────────────────────────────────
 
-interface PhotoRow {
+export interface PhotoRow {
   id: number;
   filename: string;
   external_path: string | null;
@@ -316,7 +316,8 @@ export async function photoFile(
   }
 }
 
-async function loadPhotoRows(userId: number, ids: number[]): Promise<Map<number, PhotoRow>> {
+/** The photos among `ids` the user may see, by id. */
+export async function loadPhotoRows(userId: number, ids: number[]): Promise<Map<number, PhotoRow>> {
   if (ids.length === 0) return new Map();
   const rows = await dbAll<PhotoRow>(
     db

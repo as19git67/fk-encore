@@ -17,7 +17,7 @@
  */
 
 import { chartOf } from "./charts";
-import type { ResultBlock } from "./types";
+import type { ResultBlock, ResultRef } from "./types";
 
 type Row = Record<string, unknown>;
 
@@ -378,6 +378,23 @@ function clean(d: RowDisplay): RowDisplay {
   if (d.route) out.route = d.route;
   if (d.thumbnail) out.thumbnail = d.thumbnail;
   return out;
+}
+
+/** How many photo rows a block carries: the client shows them as thumbnails, a page at a time. */
+export const PHOTO_BLOCK_ROWS = 300;
+/** How many ids a block carries for the client's actions on the whole result. */
+export const BLOCK_IDS = 2000;
+
+const REF_OF_KIND: Partial<Record<string, ResultRef["type"]>> = { photos: "photo", documents: "document", document: "document" };
+
+/**
+ * The block with the ids of the result it shows, when the result is of the
+ * block's kind: a list of 20 picks stands for the 20, a plain list for every
+ * hit, also those beyond the rows the block holds.
+ */
+export function withResultIds(block: ResultBlock, ref: ResultRef | undefined): ResultBlock {
+  if (!ref || REF_OF_KIND[block.kind] !== ref.type || !ref.ids.length) return block;
+  return { ...block, ids: [...new Set(ref.ids)].slice(0, BLOCK_IDS) };
 }
 
 /** The block with a `display` on every row and a `title` of its own. */

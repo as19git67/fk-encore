@@ -110,6 +110,11 @@ const props = withDefaults(defineProps<{
    * (see utils/slideshowInterval). 0 (default) disables the slideshow.
    */
   autoAdvanceMs?: number
+  /**
+   * Start the slideshow as soon as the overlay opens ("Diashow" on a set of
+   * photos); needs `autoAdvanceMs` > 0. Without it the user presses play.
+   */
+  startPlaying?: boolean
 }>(), {
   // Vue 3 coerces a Boolean prop that the parent didn't pass to `false`
   // (NOT `undefined`), which collapses `props.showDetailsButton !== false`
@@ -119,6 +124,7 @@ const props = withDefaults(defineProps<{
   // pass `:show-details-button="false"` explicitly.
   showDetailsButton: true,
   autoAdvanceMs: 0,
+  startPlaying: false,
   currentIndex: 0,
   totalCount: 0,
   markDayChanges: false,
@@ -857,6 +863,7 @@ function scheduleIdleAdvance() {
 function togglePlay() {
   playing.value = !playing.value
 }
+onMounted(() => { if (props.startPlaying && canSlideshow.value) playing.value = true })
 
 /** Apply a chosen slideshow interval and persist it (per browser). */
 function selectInterval(ms: number) {

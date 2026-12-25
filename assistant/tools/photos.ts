@@ -8,6 +8,7 @@ import { bool, digestOf, int, isoDate, query, str, table } from "../format";
 import type { ToolSpec } from "../types";
 import { collect } from "../collected";
 import { similarPairs, thinSimilar } from "../../photo/photo-book-subjects";
+import { PHOTO_BLOCK_ROWS } from "../present";
 import { compositeKey, dateKey, groupConflicts, groupProperties, groupRequires, groupRowCap, keepOf, groupSummary, isDateUnit, groupRows, parseGrouping, parseRanking, rankNote, rankProperties, rankRequires, type RankField } from "./ranking";
 import { loosenAdvice, periodLabel, type LoosenAdvice, type Probe, type ProbeCount } from "./hints";
 
@@ -571,7 +572,7 @@ export const listPhotos: ToolSpec = {
         total: groups ? shownRows.length : count,
         // The filename is what a thumbnail URL is built from.
         // Picked from a ranking, the list shows the picks and no row beyond them.
-        rows: shownRows.slice(0, picks && !groups ? rowCap : Math.max(rowCap, 12)).map((p) => ({ id: p.id, filename: p.filename ?? null, taken_at: p.taken_at ?? null })),
+        rows: shownRows.slice(0, picks && !groups ? rowCap : Math.max(rowCap, PHOTO_BLOCK_ROWS)).map((p) => ({ id: p.id, filename: p.filename ?? null, taken_at: p.taken_at ?? null })),
         route,
       },
     };
@@ -794,7 +795,7 @@ export const searchPhotos: ToolSpec = {
         kind: "photos",
         tool: "search_photos",
         total: rows.length,
-        rows: rows.slice(0, 60).map((r) => ({ id: r.photoId, filename: r.filename ?? null, taken_at: r.taken_at ?? null })),
+        rows: rows.slice(0, PHOTO_BLOCK_ROWS).map((r) => ({ id: r.photoId, filename: r.filename ?? null, taken_at: r.taken_at ?? null })),
         route: `/fotos/galerie${query({ q, hiddenMode: hidden === "exclude" ? undefined : hidden })}`,
       },
     };
