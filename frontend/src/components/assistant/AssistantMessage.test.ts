@@ -8,6 +8,9 @@ vi.mock('./ProposalCard.vue', () => ({ default: defineComponent({ render: () => 
 vi.mock('./AssistantBlockActions.vue', () => ({
   default: defineComponent({ props: ['kind', 'ids'], render() { return h('div', { class: 'actions-stub', 'data-kind': this.kind, 'data-ids': (this.ids as number[]).join(',') }) } }),
 }))
+vi.mock('./AssistantPhotoViewer.vue', () => ({
+  default: defineComponent({ props: ['ids', 'start'], render() { return h('div', { class: 'viewer-stub', 'data-ids': (this.ids as number[]).join(','), 'data-start': String(this.start) }) } }),
+}))
 vi.mock('../DocumentThumbnail.vue', () => ({ default: defineComponent({ render: () => h('span') }) }))
 vi.mock('../../api/gallery', () => ({ getThumbUrl: (name: string) => `/thumb/${name}` }))
 const getPhotoDetailsBatch = vi.hoisted(() => vi.fn())
@@ -169,20 +172,40 @@ describe('AssistantMessage', () => {
 })
 
 describe('AssistantMessage photos', () => {
-  it('opens a photo in the gallery with the answer\'s photos as the grid', async () => {
+  it('shows a tapped photo full screen, walking the answer\'s photos', async () => {
     const photos = { kind: 'photos', tool: 'search_photos', rows: [{ id: 3, filename: 'a.jpg' }, { id: 9, filename: 'b.jpg' }, { id: 27, filename: 'c.jpg' }] } as ResultBlock
     const el = mount([photos], 5)
     await openAll(el)
-    const links = [...el.querySelectorAll<HTMLElement>('a.photo')]
-    expect(links).toHaveLength(3)
-    expect(JSON.parse(links[1]!.dataset.to!)).toEqual({ name: 'fotos-gallery', query: { photoId: '9', ids: '3,9,27' } })
-    expect(links[1]!.dataset.anchor).toBe('photos@m5-0:9')
+    const thumbs = [...el.querySelectorAll<HTMLButtonElement>('button.photo')]
+    expect(thumbs).toHaveLength(3)
+    expect(thumbs[1]!.dataset.anchor).toBe('photos@m5-0:9')
+    expect(el.querySelector('.viewer-stub')).toBeNull()
+    thumbs[1]!.click()
+    await nextTick()
+    const viewer = el.querySelector<HTMLElement>('.viewer-stub')!
+    expect(viewer.dataset.ids).toBe('3,9,27')
+    expect(viewer.dataset.start).toBe('1')
+  })
+
+  it('takes a deselected photo out of the actions, and puts it back', async () => {
+    const photos = { kind: 'photos', tool: 'search_photos', rows: [{ id: 3, filename: 'a.jpg' }, { id: 9, filename: 'b.jpg' }, { id: 27, filename: 'c.jpg' }] } as ResultBlock
+    const el = mount([photos], 5)
+    await nextTick()
+    const ticks = [...el.querySelectorAll<HTMLButtonElement>('button.photo-tick')]
+    ticks[1]!.click()
+    await nextTick()
+    expect(el.querySelector<HTMLElement>('.actions-stub')!.dataset.ids).toBe('3,27')
+    expect(ticks[1]!.getAttribute('aria-pressed')).toBe('false')
+    expect(el.textContent).toContain('1 abgewählt')
+    ;[...el.querySelectorAll<HTMLButtonElement>('.block-deselected button')][0]!.click()
+    await nextTick()
+    expect(el.querySelector<HTMLElement>('.actions-stub')!.dataset.ids).toBe('3,9,27')
   })
 })
 
 describe('AssistantMessage picked photos', () => {
   const hits = { kind: 'photos', tool: 'list_photos', total: 500, rows: [{ id: 3, filename: 'a.jpg' }, { id: 9, filename: 'b.jpg' }, { id: 27, filename: 'c.jpg' }] } as ResultBlock
-  const thumbs = (el: HTMLElement) => [...el.querySelectorAll<HTMLImageElement>('a.photo img')].map((i) => i.getAttribute('src'))
+  const thumbs = (el: HTMLElement) => [...el.querySelectorAll<HTMLImageElement>('.photo img')].map((i) => i.getAttribute('src'))
 
   it('shows the photo the answer picked instead of the hits, the hits one click away', async () => {
     const el = mount([hits], 5, 'Das beste Foto ist das Bild mit der ID 9.')
@@ -197,7 +220,7 @@ describe('AssistantMessage picked photos', () => {
     all.click()
     await nextTick()
     expect(thumbs(el)).toEqual(['/thumb/b.jpg', '/thumb/a.jpg', '/thumb/c.jpg'])
-    expect(el.querySelector('a.photo--picked img')?.getAttribute('src')).toBe('/thumb/b.jpg')
+    expect(el.querySelector('.photo--picked img')?.getAttribute('src')).toBe('/thumb/b.jpg')
     expect(el.textContent).toContain('497 weitere')
   })
 
@@ -208,8 +231,9 @@ describe('AssistantMessage picked photos', () => {
     await vi.waitFor(() => expect(thumbs(el)).toEqual(['/thumb/z.jpg', '/thumb/a.jpg']))
     expect(getPhotoDetailsBatch).toHaveBeenCalledWith([42])
     expect(el.querySelector('.block-title')?.textContent).toBe('Ausgewählte Fotos')
-    const link = el.querySelector<HTMLElement>('a.photo')!
-    expect(JSON.parse(link.dataset.to!).query.ids).toBe('42,3,9,27')
+    el.querySelector<HTMLButtonElement>('button.photo')!.click()
+    await nextTick()
+    expect(el.querySelector<HTMLElement>('.viewer-stub')!.dataset.ids).toBe('42,3')
   })
 
   it('keeps the hits when the answer names no photo', async () => {
@@ -222,7 +246,7 @@ describe('AssistantMessage picked photos', () => {
 })
 
 describe('AssistantMessage photo thumbnails and actions', () => {
-  const thumbs = (el: HTMLElement) => el.querySelectorAll('a.photo img').length
+  const thumbs = (el: HTMLElement) => el.querySelectorAll('.photo img').length
   const many = (n: number): ResultBlock => ({
     kind: 'photos', tool: 'list_photos', total: 900, ids: Array.from({ length: 900 }, (_, i) => i + 1),
     rows: Array.from({ length: n }, (_, i) => ({ id: i + 1, filename: `f${i + 1}.jpg` })),
