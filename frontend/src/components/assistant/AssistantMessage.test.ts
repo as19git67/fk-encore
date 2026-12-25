@@ -5,6 +5,9 @@ import AssistantMessage from './AssistantMessage.vue'
 import type { ResultBlock } from '../../api/assistant'
 
 vi.mock('./ProposalCard.vue', () => ({ default: defineComponent({ render: () => h('div', { class: 'proposal-stub' }) }) }))
+vi.mock('./AssistantBlockActions.vue', () => ({
+  default: defineComponent({ props: ['kind', 'ids'], render() { return h('div', { class: 'actions-stub', 'data-kind': this.kind, 'data-ids': (this.ids as number[]).join(',') }) } }),
+}))
 vi.mock('../DocumentThumbnail.vue', () => ({ default: defineComponent({ render: () => h('span') }) }))
 vi.mock('../../api/gallery', () => ({ getThumbUrl: (name: string) => `/thumb/${name}` }))
 const getPhotoDetailsBatch = vi.hoisted(() => vi.fn())
@@ -215,6 +218,50 @@ describe('AssistantMessage picked photos', () => {
     await openAll(el)
     expect(thumbs(el)).toEqual(['/thumb/a.jpg', '/thumb/b.jpg', '/thumb/c.jpg'])
     expect(el.querySelector('.block-title')?.textContent).toBe('Fotos')
+  })
+})
+
+describe('AssistantMessage photo thumbnails and actions', () => {
+  const thumbs = (el: HTMLElement) => el.querySelectorAll('a.photo img').length
+  const many = (n: number): ResultBlock => ({
+    kind: 'photos', tool: 'list_photos', total: 900, ids: Array.from({ length: 900 }, (_, i) => i + 1),
+    rows: Array.from({ length: n }, (_, i) => ({ id: i + 1, filename: `f${i + 1}.jpg` })),
+  }) as ResultBlock
+
+  it('shows a photo list open, as thumbnails a page at a time', async () => {
+    const el = mount([many(150)], 5, 'Hier sind die Treffer.')
+    await nextTick()
+    expect(el.querySelector('button.block-toggle')?.getAttribute('aria-expanded')).toBe('true')
+    expect(thumbs(el)).toBe(60)
+    const more = [...el.querySelectorAll<HTMLButtonElement>('.block-foot button')].find((b) => b.textContent?.includes('Weitere 60 zeigen'))!
+    more.click()
+    await nextTick()
+    expect(thumbs(el)).toBe(120)
+    expect(el.textContent).toContain('Weitere 30 zeigen')
+  })
+
+  it('offers the actions on the whole result, or on the photos the answer picked', async () => {
+    const el = mount([many(3)], 5, 'Hier sind die Treffer.')
+    await nextTick()
+    expect(el.querySelector<HTMLElement>('.actions-stub')!.dataset.ids!.split(',')).toHaveLength(900)
+
+    const picked = mount([many(3)], 6, 'Am schönsten sind Foto 2 und Foto 3.')
+    await vi.waitFor(() => expect(picked.querySelector<HTMLElement>('.actions-stub')?.dataset.ids).toBe('2,3'))
+  })
+
+  it('offers "Ablegen" for documents too', async () => {
+    const el = mount([docs('search_documents', [1, 2])], 5)
+    await openAll(el)
+    expect(el.querySelector<HTMLElement>('.actions-stub')?.dataset.kind).toBe('documents')
+    expect(el.querySelector<HTMLElement>('.actions-stub')?.dataset.ids).toBe('1,2')
+  })
+
+  it('shows the photos an answer names without a list of its own (a program went through them)', async () => {
+    getPhotoDetailsBatch.mockResolvedValueOnce({ photos: [{ id: 42, filename: 'z.jpg' }, { id: 7, filename: 'y.jpg' }] })
+    const el = mount([], 5, 'Die besten sind Foto 42 und Foto 7.')
+    await vi.waitFor(() => expect(thumbs(el)).toBe(2))
+    expect(getPhotoDetailsBatch).toHaveBeenCalledWith([42, 7])
+    expect(el.querySelector('.block-title')?.textContent).toBe('Ausgewählte Fotos')
   })
 })
 

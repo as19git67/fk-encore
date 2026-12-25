@@ -92,6 +92,12 @@ export interface ResultBlock {
   title?: string;
   /** A chart of the rows, derived by the server (`charts.ts`); never written by the model. */
   chart?: BlockChart;
+  /**
+   * Photos and documents: every id the result stands for (`ResultRef.ids`,
+   * at most `BLOCK_IDS`), beyond the rows shown, so the client's actions
+   * ("Album", "Ablegen") work on the whole result (`withResultIds`).
+   */
+  ids?: number[];
 }
 
 /** The kinds of objects a later tool can take over from an earlier result. */

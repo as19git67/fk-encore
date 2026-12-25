@@ -17,6 +17,7 @@ import Button from 'primevue/button'
 import Tag from 'primevue/tag'
 import DocumentThumbnail from '../DocumentThumbnail.vue'
 import AssistantChart from './AssistantChart.vue'
+import AssistantBlockActions from './AssistantBlockActions.vue'
 import { formatCurrency, formatIsoDate } from '../../utils/financeFormat'
 
 const props = withDefaults(defineProps<{
@@ -45,7 +46,8 @@ const props = withDefaults(defineProps<{
   picked?: number[]
 }>(), { limit: 8, initiallyOpen: false, anchorScope: undefined, picked: () => [] })
 
-const open = ref(props.initiallyOpen)
+// Photos are what such an answer is about: their thumbnails show at once.
+const open = ref(props.initiallyOpen || props.block.kind === 'photos')
 const bodyId = useId()
 
 /**
@@ -165,7 +167,31 @@ const picksOnly = computed(() => pickedRows.value.length > 0 && !allHits.value)
 const title = computed(() => (picksOnly.value && props.block.kind === 'photos'
   ? pickedRows.value.length === 1 ? 'Ausgewähltes Foto' : 'Ausgewählte Fotos'
   : TITLES[props.block.kind] ?? 'Ergebnis'))
-const cap = computed(() => (props.block.kind === 'photos' ? Math.max(props.limit, 12) : props.limit))
+/**
+ * Photos show in pages of thumbnails ("Weitere zeigen"): enough to look at
+ * the answer, few enough that a long result does not load hundreds of
+ * images at once. The block holds up to `PHOTO_BLOCK_ROWS` (present.ts).
+ */
+const PHOTO_PAGE = 60
+const photoPages = ref(1)
+const cap = computed(() => (props.block.kind === 'photos' ? PHOTO_PAGE * photoPages.value : props.limit))
+/** Rows the block holds beyond the ones shown: a click shows them. */
+const morePhotos = computed(() => (props.block.kind === 'photos' && !picksOnly.value
+  ? Math.max(0, props.block.rows.length - shown.value.length)
+  : 0))
+
+/**
+ * What the actions work on: the picks the answer named, else every hit the
+ * tool returned (`ids`, beyond the rows shown), else the rows.
+ */
+const actionKind = computed<'photos' | 'documents' | null>(() => (props.block.kind === 'photos'
+  ? 'photos'
+  : props.block.kind === 'documents' || props.block.kind === 'document' ? 'documents' : null))
+const actionIds = computed<number[]>(() => {
+  if (picksOnly.value) return pickedRows.value.map((r) => num(r.id)).filter((id) => id > 0)
+  const ids = props.block.ids?.length ? props.block.ids : props.block.rows.map((r) => num(r.id))
+  return [...new Set(ids)].filter((id) => id > 0)
+})
 const shown = computed<Row[]>(() => {
   if (picksOnly.value) return pickedRows.value
   if (!pickedRows.value.length) return props.block.rows.slice(0, cap.value)
@@ -596,6 +622,8 @@ const analysisGroups = computed(() =>
       </li>
     </ul>
 
+    <AssistantBlockActions v-if="actionKind" :kind="actionKind" :ids="actionIds" />
+
     <footer v-if="more > 0 || block.route || pickedRows.length" class="block-foot">
       <Button
         v-if="pickedRows.length"
@@ -604,6 +632,13 @@ const analysisGroups = computed(() =>
         size="small"
         :aria-expanded="allHits"
         @click="allHits = !allHits"
+      />
+      <Button
+        v-if="morePhotos > 0"
+        :label="`Weitere ${Math.min(morePhotos, PHOTO_PAGE)} zeigen`"
+        text
+        size="small"
+        @click="photoPages++"
       />
       <span v-if="more > 0" class="row-sub">{{ more }} weitere</span>
       <RouterLink v-if="block.route" class="open-list" :to="block.route">
