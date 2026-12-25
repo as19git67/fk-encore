@@ -251,6 +251,12 @@ describe("refreshQuotes", () => {
     const callsBefore = refusing.calls.history.length;
     await refreshQuotesTick(new Date(NOW.getTime() + 5 * 60_000));
     expect(refusing.calls.history).toHaveLength(callsBefore);
+    // The fallback is asked at most hourly.
+    const backupCalls = backup.calls.history.length;
+    await refreshQuotesTick(new Date(NOW.getTime() + 10 * 60_000));
+    expect(backup.calls.history).toHaveLength(backupCalls);
+    await refreshQuotesTick(new Date(NOW.getTime() + 61 * 60_000));
+    expect(backup.calls.history.length).toBeGreaterThan(backupCalls);
   });
 
   it("a refresh by hand uses the fallback too when the installed provider refuses", async () => {

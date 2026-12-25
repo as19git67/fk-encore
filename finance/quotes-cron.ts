@@ -76,6 +76,9 @@ async function openDepotIds(): Promise<number[]> {
 /** How long a fallback that refuses is left alone. */
 const FALLBACK_BACKOFF_MINUTES = 30;
 const fallbackBackoff = new Map<string, Date>();
+/** A fallback is asked at most this often: the unofficial sources are spared. */
+const FALLBACK_INTERVAL_MINUTES = 60;
+const fallbackLastRun = new Map<string, Date>();
 
 /**
  * While the installed provider refuses, the next provider that does not
@@ -86,6 +89,9 @@ async function runFallback(now: Date): Promise<void> {
   for (const provider of quoteFallbacks()) {
     const until = fallbackBackoff.get(provider.name);
     if (until && now < until) continue;
+    const last = fallbackLastRun.get(provider.name);
+    if (last && now.getTime() - last.getTime() < FALLBACK_INTERVAL_MINUTES * 60_000) continue;
+    fallbackLastRun.set(provider.name, now);
     const stats = await refreshQuotes(await activePositions(await openDepotIds()), now, { paceMs: PACE_MS, provider });
     if (stats.rate_limited) {
       fallbackBackoff.set(provider.name, new Date(now.getTime() + FALLBACK_BACKOFF_MINUTES * 60_000));
@@ -121,6 +127,7 @@ export function resetQuoteBackoff(): void {
   backoffUntil = null;
   backoffStep = 0;
   fallbackBackoff.clear();
+  fallbackLastRun.clear();
 }
 
 schedule({
