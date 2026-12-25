@@ -67,6 +67,7 @@ export const clients = {
     searchPhotosNatural: vi.fn(),
     listRecaps: vi.fn(),
     listAlbums: vi.fn(),
+    getPhotosAlbums: vi.fn(),
     getAlbumShares: vi.fn(),
     listPersons: vi.fn(),
     createAlbum: vi.fn(),

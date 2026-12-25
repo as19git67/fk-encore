@@ -99,6 +99,7 @@ describe("a loop that collects, with one card at the end", () => {
     clients.photo.batchUpdateAlbumPhotos.mockResolvedValue({ success: true });
     const conversation = await createConversation({});
     vi.mocked(chat)
+      .mockResolvedValueOnce(toolCall("list_albums", { names: ["Sommerurlaub", "Gartenfest", "Herbstwanderung"] }))
       .mockResolvedValueOnce(toolCall("list_photos", { album_ids: [51, 52], group_by: "album", per_group: 1, collect: true }))
       .mockResolvedValueOnce(toolCall("list_photos", { album_ids: [53], group_by: "album", per_group: 2, collect: true }))
       .mockResolvedValueOnce(toolCall("create_album", { name: "Best of", from_collected: true }))

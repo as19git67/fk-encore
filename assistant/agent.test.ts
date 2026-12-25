@@ -56,6 +56,14 @@ beforeEach(() => {
   vi.mocked(listPlans).mockReset();
 });
 
+/** An earlier turn that showed these ids, as a tool result would: an id no result showed is refused as a guess. */
+function shownIds(...ids: number[]): ChatMessage[] {
+  return [
+    { role: "user", content: "Was gibt es?" },
+    { role: "assistant", content: `Gefunden: ids ${ids.join(", ")}.` },
+  ];
+}
+
 describe("the note under a replayed summary (stage 4 of assistent-wegfindung.md)", () => {
   it("counts as a tool note when the model copies it, and is stripped from an answer", () => {
     const note = "[summary of an earlier turn; tools then: list_transactions (3 rows). Follow-ups on those rows use from_previous_result.]";
@@ -203,7 +211,7 @@ describe("the loop", () => {
     clients.meter.listReadings.mockRejectedValue(new Error("meter not found"));
     const { fn, requests } = scripted([calls(["latest_readings", { meter_id: 99 }]), answer("Den Zähler gibt es nicht.")]);
     const events: TurnEvent[] = [];
-    await runTurn({ user: USER, history: [], question: "Stand?", tools: catalogFor(USER), chat: fn, now: NOW, emit: (e) => events.push(e) });
+    await runTurn({ user: USER, history: [], question: "Stand von Zähler 99?", tools: catalogFor(USER), chat: fn, now: NOW, emit: (e) => events.push(e) });
     expect((requests[1].messages.at(-1) as { content: string }).content).toBe("error: latest_readings failed: meter not found. Fix what it names and call again, or use another tool; do not repeat the same call.");
     expect(events.find((e) => e.type === "tool_result")).toMatchObject({ error: "meter not found" });
   });
@@ -248,11 +256,11 @@ describe("the loop", () => {
       { ...answer("Hallo."), usage: { n_ctx: 30000, prompt_tokens: 900, completion_tokens: 4 } },
     ]);
     const res = await runTurn({
-      user: USER, history, question: "Hallo?", tools: [], chat: fn, now: NOW, contextTokens: 7900,
+      user: USER, history, question: "Hallo?", tools: [], chat: fn, now: NOW, contextTokens: 8100,
     });
-    expect(res.context).toMatchObject({ used: 904, window: 30000, historyTurns: 2, keptTurns: 1, digested: 0, budget: 7900 - 1024 });
+    expect(res.context).toMatchObject({ used: 904, window: 30000, historyTurns: 2, keptTurns: 1, digested: 0, budget: 8100 - 1024 });
     expect(res.context.estimated).toBeGreaterThan(0);
-    expect(res.context.estimated).toBeLessThanOrEqual(7900 - 1024);
+    expect(res.context.estimated).toBeLessThanOrEqual(8100 - 1024);
   });
 
   it("budgets against the model's window, learnt from the first reply, and forgets the oldest first", async () => {
@@ -292,7 +300,7 @@ describe("the loop", () => {
     const history: ChatMessage[] = [];
     for (let i = 0; i < 12; i++) history.push({ role: "user", content: `frage ${i} `.repeat(300) }, { role: "assistant", content: `Antwort ${i}` });
     const { fn, requests } = scripted([answer("Ja.")]);
-    const res = await runTurn({ user: USER, history, question: "Und?", tools: [], chat: fn, now: NOW, contextWindow: 9000 });
+    const res = await runTurn({ user: USER, history, question: "Und?", tools: [], chat: fn, now: NOW, contextWindow: 9200 });
     const questions = requests[0]!.messages.filter((m) => m.role === "user").map((m) => m.content);
     expect(questions.at(-1)).toBe("Und?");
     expect(questions.length).toBeLessThan(13);
@@ -827,6 +835,25 @@ describe("tools written for the model (stage 2 of assistent-wegfindung.md)", () 
     expect(clients.finance.listPortfolioTransactions).toHaveBeenCalledWith(expect.objectContaining({ kind: "buy", from: "2025-01-01" }));
     expect(events.filter((e) => e.type === "tool_result")).toMatchObject([{ rowCount: 0, error: expect.stringContaining("kind must be one of") }, { rowCount: 0 }]);
     expect(logged).toEqual([{ tool: "depot_transactions", error: expect.stringContaining("purchase") }, { tool: "depot_transactions", error: undefined }]);
+  });
+
+  it("refuses an album id no result showed, and runs the call with the id the album list printed (feedback-22)", async () => {
+    clients.photo.listAlbums.mockResolvedValue({ albums: [
+      { id: 61, user_id: 7, name: "Beispielstadt und Musterberg", event_name: null, oldest_photo_at: "2025-03-02", newest_photo_at: "2025-03-14", photo_count: 80, is_shared: false },
+    ] });
+    clients.photo.listPhotos.mockResolvedValue({ photos: [] });
+    const { fn, requests } = scripted([
+      calls(["list_photos", { album_ids: [5807], rank_by: "aesthetics", direction: "desc", limit: 20 }]),
+      calls(["list_albums", { month: 3 }]),
+      calls(["list_photos", { album_ids: [61], rank_by: "aesthetics", direction: "desc", limit: 20 }]),
+      answer("Keine Fotos."),
+    ]);
+    await runTurn({ user: USER, history: [], question: "Die 20 Fotos mit der besten Ästhetik aus dem Album aus Beispielland im März.", tools: catalogFor(USER), chat: fn, now: NOW });
+    expect(String(requests[1]!.messages.at(-1)!.content)).toContain("list_photos was not run: it names the id 5807, which no tool result of this chat showed");
+    // Nothing read the made-up album; the album the list printed was read.
+    const albumReads = clients.photo.listPhotos.mock.calls.map((c) => (c[0] as { albumIds?: string }).albumIds);
+    expect(albumReads).not.toContain("5807");
+    expect(clients.photo.listPhotos).toHaveBeenCalledWith(expect.objectContaining({ albumIds: "61", sortBy: "aesthetics" }));
   });
 
   it("an unknown argument names the one most likely meant", async () => {
@@ -1451,7 +1478,7 @@ describe("a plan whose next step waits for a card", () => {
       answer("Die besten aus A sind vorgeschlagen; nach dem Ausführen geht es mit B weiter."),
     ]);
     const res = await runTurn({
-      user: albumUser, history: [],
+      user: albumUser, history: shownIds(51, 70),
       question: "Die Karte ist ausgeführt: Album „Beste“ angelegt. Mach jetzt weiter: die besten aus A dazu, dann die besten aus B dazu, dann die besten aus C dazu",
       tools: catalogFor(albumUser), chat: fn, now: NOW, continues: { steps },
     });
@@ -1554,7 +1581,7 @@ describe("albums chosen by a person, then the best of each album", () => {
       call("c", { albums_from_previous_result: true, group_by: "album", per_group_percent: 5 }),
       answer("Fertig."),
     ]);
-    await runTurn({ user: USER, history: [], question: "Nimm die Alben, in denen Lena ist, und daraus die 5 % besten.", tools: [tool as never], chat: fn, now: NOW });
+    await runTurn({ user: USER, history: shownIds(42, 51, 52, 53), question: "Nimm die Alben, in denen Lena ist, und daraus die 5 % besten.", tools: [tool as never], chat: fn, now: NOW });
     expect(run).toHaveBeenCalledTimes(2);
     expect(run.mock.calls[1]![0]).not.toHaveProperty("person_ids");
     expect(String(requests[2]!.messages.at(-1)!.content)).toContain("without person_ids");
@@ -1766,7 +1793,7 @@ describe("a second result set of one call (alsoRef)", () => {
       calls(["list_photos", { albums_from_previous_result: true, rank_by: "quality", direction: "desc", group_by: "album", per_group: 10 }]),
       answer("Fertig."),
     ]);
-    await runTurn({ user: USER, history: [], question: "Aus den Alben, in denen Lena ist, je Album die besten Fotos.", tools: catalogFor(USER), chat: fn, now: NOW });
+    await runTurn({ user: USER, history: shownIds(42, 51, 52), question: "Aus den Alben, in denen Lena ist, je Album die besten Fotos.", tools: catalogFor(USER), chat: fn, now: NOW });
     const albumReads = clients.photo.listPhotos.mock.calls.map((c) => (c[0] as { albumIds?: string; personIds?: string }))
       .filter((r) => r.personIds === undefined).map((r) => r.albumIds);
     expect(albumReads).toEqual(["51"]);
