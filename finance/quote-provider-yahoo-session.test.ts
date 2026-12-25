@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { cookieHeader, setYahooSession, yahooQuoteProvider } from "./quote-provider-yahoo";
+import { cookieHeader, resetYahooCoolDown, setYahooSession, yahooQuoteProvider } from "./quote-provider-yahoo";
 import { QuoteRateLimitedError } from "./quote-provider";
 
 /**
@@ -36,7 +36,10 @@ function yahooLike(opts: { crumb?: string; refuseAll?: boolean } = {}) {
   return { fetchMock, calls };
 }
 
-beforeEach(() => setYahooSession(null));
+beforeEach(() => {
+  setYahooSession(null);
+  resetYahooCoolDown(0);
+});
 afterEach(() => {
   vi.unstubAllGlobals();
   setYahooSession(null);
@@ -76,5 +79,28 @@ describe("yahoo session", () => {
     const refusing = yahooLike({ refuseAll: true });
     vi.stubGlobal("fetch", refusing.fetchMock);
     await expect(yahooQuoteProvider.history("SNN.DE", "intraday")).rejects.toBeInstanceOf(QuoteRateLimitedError);
+  });
+
+  it("asks plainly first and needs no session when the chart answers a plain request", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      calls.push(String(input));
+      return Response.json({
+        chart: { result: [{ meta: { currency: "EUR" }, timestamp: [1_770_000_000], indicators: { quote: [{ close: [10.5] }] } }] },
+      });
+    }));
+    const series = await yahooQuoteProvider.history("SNN.DE", "intraday");
+    expect(series.points).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).not.toContain("crumb");
+  });
+
+  it("leaves Yahoo alone after a refusal: no request in the cool-down", async () => {
+    const refusing = yahooLike({ refuseAll: true });
+    vi.stubGlobal("fetch", refusing.fetchMock);
+    await expect(yahooQuoteProvider.history("SNN.DE", "intraday")).rejects.toBeInstanceOf(QuoteRateLimitedError);
+    const made = refusing.calls.length;
+    await expect(yahooQuoteProvider.history("SNN.DE", "intraday")).rejects.toBeInstanceOf(QuoteRateLimitedError);
+    expect(refusing.calls).toHaveLength(made);
   });
 });

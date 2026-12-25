@@ -176,24 +176,54 @@ export function setYahooSession(s: Session | null): void {
   session = s;
 }
 
+/**
+ * After a refusal Yahoo is left alone for this long: asking again only
+ * extends the block, and a tick every five minutes is what earned it.
+ */
+const COOL_DOWN_MS = 6 * 60 * 60_000;
+/** Two requests at least this far apart. */
+let minGapMs = 1_500;
+
+let blockedUntil = 0;
+let lastRequestAt = 0;
+
+/** For tests: lift the cool-down and set the gap between requests. */
+export function resetYahooCoolDown(gapMs = 1_500): void {
+  blockedUntil = 0;
+  lastRequestAt = 0;
+  minGapMs = gapMs;
+}
+
+async function politely(): Promise<void> {
+  const wait = lastRequestAt + minGapMs - Date.now();
+  lastRequestAt = Math.max(Date.now(), lastRequestAt + minGapMs);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+}
+
+/**
+ * A plain request first, like the one anybody can make from a shell: the
+ * chart endpoint answers it without cookie or crumb, and the crumb request
+ * is the one Yahoo refuses first. Only a refusal (401/429) opens a session
+ * and asks once more with it; a refusal after that starts the cool-down.
+ */
 async function getJson(url: string): Promise<unknown> {
-  let s = await currentSession();
-  for (let attempt = 0; ; attempt++) {
-    const res = await fetch(`${url}&crumb=${encodeURIComponent(s.crumb)}`, {
-      headers: headers(s.cookie),
+  if (Date.now() < blockedUntil) throw new QuoteRateLimitedError("yahoo is in its cool-down after a refusal");
+  // Plain; with the kept session; with a fresh one when the kept one was refused.
+  const kept = session && Date.now() - session.at < SESSION_TTL_MS;
+  const tries: Array<"plain" | "kept" | "fresh"> = kept ? ["plain", "kept", "fresh"] : ["plain", "fresh"];
+  for (const how of tries) {
+    const s = how === "plain" ? null : await currentSession(how === "fresh");
+    await politely();
+    const res = await fetch(s ? `${url}&crumb=${encodeURIComponent(s.crumb)}` : url, {
+      headers: headers(s?.cookie),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (res.status === 429 || res.status === 401) {
-      // The session may have expired: once more with a fresh one.
-      if (attempt === 0) {
-        s = await currentSession(true);
-        continue;
-      }
-      throw new QuoteRateLimitedError();
-    }
+    if (res.status === 429 || res.status === 401) continue;
     if (!res.ok) throw new Error(`yahoo ${res.status} for ${url}`);
     return res.json();
   }
+  blockedUntil = Date.now() + COOL_DOWN_MS;
+  throw new QuoteRateLimitedError();
 }
 
 export const yahooQuoteProvider: QuoteProvider = {
