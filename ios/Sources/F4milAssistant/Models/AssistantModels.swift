@@ -185,10 +185,15 @@ public struct ResultBlock: Codable, Hashable, Sendable {
     /// A chart of the rows, derived by the server from the tool's result
     /// (`assistant/charts.ts`); absent when the rows make none.
     public let chart: BlockChart?
+    /// The ids of the whole result the block shows, beyond its rows (up to
+    /// 2000, `withResultIds` in assistant/present.ts): the actions under a
+    /// photo or document list work on these. Absent on other kinds and on
+    /// blocks stored before the server sent them.
+    public let ids: [Int]?
 
     public init(kind: String, tool: String, rows: [ResultRow], total: Int? = nil,
                 route: String? = nil, subtitle: String? = nil, title: String? = nil,
-                chart: BlockChart? = nil) {
+                chart: BlockChart? = nil, ids: [Int]? = nil) {
         self.kind = kind
         self.tool = tool
         self.rows = rows
@@ -197,6 +202,7 @@ public struct ResultBlock: Codable, Hashable, Sendable {
         self.subtitle = subtitle
         self.title = title
         self.chart = chart
+        self.ids = ids
     }
 
     /// The heading, with a fallback for a block stored before the server sent titles.

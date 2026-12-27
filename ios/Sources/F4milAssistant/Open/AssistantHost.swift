@@ -1,5 +1,6 @@
 import Foundation
 import F4milCore
+import SwiftUI
 
 /// What the surrounding app lends the assistant
 /// (documentation/plans/assistent-ios.md, "The assistant is a Swift package
@@ -21,14 +22,22 @@ public struct AssistantHost: Sendable {
     /// app drops or reloads what `tool` may have touched; the web does the
     /// same in `proposalEffects.ts`.
     public var didExecuteProposal: @MainActor @Sendable (_ tool: String) -> Void
+    /// The app's full-screen viewer over the photos of an answer, opened at
+    /// `start` (a tap on a thumbnail) or playing them as a slideshow
+    /// ("Diashow"). The photos come with their files, so the viewer can show
+    /// the first one before it has loaded any details. Nil in an app without
+    /// photo screens: a thumbnail then opens the photo's web page.
+    public var photoViewer: (@MainActor @Sendable (_ photos: [AssistantPhoto], _ start: Int, _ play: Bool) -> AnyView)?
 
     public init(
         hasPermission: @escaping @Sendable (String) -> Bool = { _ in true },
         didExecuteProposal: @escaping @MainActor @Sendable (_ tool: String) -> Void = { _ in },
+        photoViewer: (@MainActor @Sendable (_ photos: [AssistantPhoto], _ start: Int, _ play: Bool) -> AnyView)? = nil,
         openRoute: @escaping @MainActor @Sendable (_ route: String, _ webURL: URL) -> Bool
     ) {
         self.hasPermission = hasPermission
         self.didExecuteProposal = didExecuteProposal
+        self.photoViewer = photoViewer
         self.openRoute = openRoute
     }
 

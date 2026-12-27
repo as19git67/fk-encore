@@ -27,7 +27,7 @@ struct MessageView: View {
         } else {
             VStack(alignment: .leading, spacing: 12) {
                 MarkdownText(message.content)
-                AnswerBlocks(blocks: message.blocks, store: store, opener: opener)
+                AnswerBlocks(blocks: message.blocks, content: message.content, store: store, opener: opener)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -86,23 +86,30 @@ struct LiveTurnView: View {
 /// The blocks under a finished answer. When the answer proposes a change,
 /// the card holds the result (the album, the folder) and the lists read on
 /// the way there fold away below it, as on the web.
+///
+/// When the answer names photos (`[das beste](foto:12)`), the last photo
+/// list shows those first; an answer that names photos without a list of
+/// its own — a program went through them — still shows them as thumbnails.
 struct AnswerBlocks: View {
     let blocks: [ResultBlock]
+    let content: String
     let store: ConversationStore
     let opener: RowOpener
     @State private var showsRoad = false
 
     var body: some View {
-        let proposals = blocks.filter { $0.kind == "proposal" }
-        let road = proposals.isEmpty ? [] : blocks.filter { $0.kind != "proposal" }
-        ForEach(Array((road.isEmpty ? blocks : proposals).enumerated()), id: \.offset) { _, block in
-            BlockOrCards(block: block, store: store, opener: opener)
+        let named = AnswerLinks.photoIds(in: content)
+        let all = AnswerPhotoPicks.blocks(blocks, named: named)
+        let proposals = all.filter { $0.kind == "proposal" }
+        let road = proposals.isEmpty ? [] : all.filter { $0.kind != "proposal" }
+        ForEach(Array((road.isEmpty ? all : proposals).enumerated()), id: \.offset) { _, block in
+            BlockOrCards(block: block, pickIds: AnswerPhotoPicks.picks(of: block, in: all, named: named), store: store, opener: opener)
         }
         if !road.isEmpty {
             DisclosureGroup(isExpanded: $showsRoad) {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(Array(road.enumerated()), id: \.offset) { _, block in
-                        BlockView(block: block, opener: opener)
+                        ResultBlockView(block: block, pickIds: AnswerPhotoPicks.picks(of: block, in: all, named: named), opener: opener)
                     }
                 }
                 .padding(.top, 8)
@@ -116,9 +123,10 @@ struct AnswerBlocks: View {
 }
 
 /// A `proposal` block is one card per row (stage 4); every other block is
-/// the generic list.
+/// the list of its kind.
 struct BlockOrCards: View {
     let block: ResultBlock
+    var pickIds: [Int] = []
     let store: ConversationStore
     let opener: RowOpener
 
@@ -127,6 +135,21 @@ struct BlockOrCards: View {
             ForEach(block.proposals) { proposal in
                 ProposalCardView(proposal: proposal, store: store, opener: opener, conversationId: store.summary?.id)
             }
+        } else {
+            ResultBlockView(block: block, pickIds: pickIds, opener: opener)
+        }
+    }
+}
+
+/// Photos as a grid of thumbnails, everything else as the generic list.
+struct ResultBlockView: View {
+    let block: ResultBlock
+    var pickIds: [Int] = []
+    let opener: RowOpener
+
+    var body: some View {
+        if block.kind == "photos" {
+            PhotoBlockView(block: block, pickIds: pickIds, opener: opener)
         } else {
             BlockView(block: block, opener: opener)
         }

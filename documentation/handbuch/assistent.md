@@ -125,6 +125,13 @@ stehen Vorschläge für erste Fragen.
 - **Fehler und Grenzfälle:** Collage nur mit 2 bis 9 Fotos, Teilen mit
   höchstens 30. Favorit und Ausblenden laufen Foto für Foto und halten beim
   ersten Fehler an; die Zeile sagt, wie viele durch sind.
+- **In der iOS-App:** dieselben Kacheln, Häkchen und Seiten; Antippen öffnet
+  den Vollbild-Viewer der Foto-App über die Fotos der Antwort. Die
+  Aktionszeile hat „Album“ (auch neues Album), „Ablegen“ und „Mehr“ mit
+  Diashow, ZIP herunterladen (über das Teilen-Menü, z. B. „In Dateien
+  sichern“), Teilen, Favorit und Ausblenden. Fotobuch, Collage und „In der
+  Galerie“ gibt es dort nicht; „Liste“ öffnet die Treffer. Als genannte
+  Fotos zählen auf dem Telefon nur Links der Antwort (`foto:123`).
 - **Test:** –
 
 ### ASS-CHT-05 Antwort kopieren oder als Textdokument speichern

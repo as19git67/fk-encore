@@ -121,6 +121,85 @@ public struct AssistantAPI: Sendable {
         }
     }
 
+    // MARK: - Actions on a result's photos and documents
+
+    /// Id, file and date of photos by id, in the order asked for; ids the
+    /// user may not see (or that are gone) drop out. Asked in batches, so a
+    /// result of 2000 ids does not make one endless URL.
+    public func photos(ids: [Int]) async throws -> [AssistantPhoto] {
+        var found: [Int: AssistantPhoto] = [:]
+        var start = 0
+        while start < ids.count {
+            let batch = Array(ids[start..<min(start + Self.detailsBatch, ids.count)])
+            start += Self.detailsBatch
+            let reply: PhotoDetails = try await client.get(
+                "/photos/details",
+                query: ["ids": batch.map(String.init).joined(separator: ",")]
+            )
+            for photo in reply.photos {
+                found[photo.id] = AssistantPhoto(id: photo.id, filename: photo.filename, takenAt: photo.taken_at)
+            }
+        }
+        return ids.compactMap { found[$0] }
+    }
+
+    static let detailsBatch = 100
+
+    /// The full-size file of a photo, for the share sheet.
+    public func photoFile(filename: String) async throws -> Data {
+        try await client.downloadData("/photos/file/\(filename)")
+    }
+
+    /// The originals of up to 500 photos as one ZIP.
+    public func photosZip(ids: [Int]) async throws -> Data {
+        try await client.postForData("/collections/photo-download", body: IdsBody(ids: Array(ids.prefix(BlockAction.maxDownload))))
+    }
+
+    /// Favourite or hide one photo (`visible`, `favorite`, `hidden`).
+    public func setCuration(photo id: Int, status: String) async throws {
+        let _: Ignored = try await client.patch("/photos/\(id)/curation", body: CurationBody(status: status))
+    }
+
+    public func albums() async throws -> [AlbumChoice] {
+        let reply: AlbumList = try await client.get("/albums")
+        return reply.albums
+    }
+
+    /// A new album; its id.
+    public func createAlbum(name: String) async throws -> Int {
+        let reply: Created = try await client.post("/albums", body: CreateAlbumBody(name: name, description: nil))
+        return reply.id
+    }
+
+    public func addToAlbum(_ albumId: Int, photoIds: [Int]) async throws {
+        let _: Ignored = try await client.post(
+            "/albums/photos/batch",
+            body: AlbumBatchBody(albumIds: [albumId], photoIds: photoIds, action: "add")
+        )
+    }
+
+    /// The Sammelmappen the user may file into, last opened first.
+    public func collections() async throws -> [CollectionChoice] {
+        let reply: CollectionList = try await client.get("/collections", query: ["sort": "last_opened"])
+        return reply.items
+    }
+
+    public func addToBasket(_ members: [MemberRef]) async throws {
+        let _: Ignored = try await client.post("/collections/basket/members", body: MembersBody(members: members))
+    }
+
+    public func addToCollection(_ id: Int, members: [MemberRef]) async throws {
+        let _: Ignored = try await client.post("/collections/\(id)/members", body: MembersBody(members: members))
+    }
+
+    /// A new Sammelmappe holding `members`; typed when they are all of one kind.
+    public func createCollection(name: String, entityType: String?, members: [MemberRef]) async throws {
+        let _: Ignored = try await client.post(
+            "/collections",
+            body: CreateCollectionBody(name: name, entity_type: entityType, members: members)
+        )
+    }
+
     // MARK: - Wire shapes
 
     private struct ConversationList: Decodable { let conversations: [ConversationSummary] }
@@ -130,6 +209,55 @@ public struct AssistantAPI: Sendable {
     private struct StartTurnBody: Encodable { let message: String; let turnId: String }
     private struct CreateConversationBody: Encodable { let context: [ContextRef] }
     struct EmptyBody: Encodable {}
+    /// A reply whose fields the app does not read.
+    private struct Ignored: Decodable {}
+    private struct Created: Decodable { let id: Int }
+    private struct IdsBody: Encodable { let ids: [Int] }
+    private struct CurationBody: Encodable { let status: String }
+    private struct AlbumList: Decodable { let albums: [AlbumChoice] }
+    private struct CreateAlbumBody: Encodable { let name: String; let description: String? }
+    private struct AlbumBatchBody: Encodable { let albumIds: [Int]; let photoIds: [Int]; let action: String }
+    private struct CollectionList: Decodable { let items: [CollectionChoice] }
+    private struct MembersBody: Encodable { let members: [MemberRef] }
+    private struct CreateCollectionBody: Encodable { let name: String; let entity_type: String?; let members: [MemberRef] }
+    private struct PhotoDetails: Decodable {
+        struct Photo: Decodable { let id: Int; let filename: String; let taken_at: String? }
+        let photos: [Photo]
+    }
+}
+
+/// An album to add photos to.
+public struct AlbumChoice: Decodable, Hashable, Identifiable, Sendable {
+    public let id: Int
+    public let name: String
+}
+
+/// A Sammelmappe to file into (`CollectionSummary`, only what the sheet reads).
+public struct CollectionChoice: Decodable, Hashable, Identifiable, Sendable {
+    public let id: Int
+    public let name: String
+    /// The one type it holds (`photo`, `document`, …), or nil for any.
+    public let entity_type: String?
+    /// `manual` or `rule`; a rule collection fills itself and takes nothing by hand.
+    public let kind: String?
+    public let favourite: Bool?
+    public let archived_at: String?
+
+    /// Whether things of `type` can be put in by hand.
+    public func takes(_ type: String) -> Bool {
+        kind != "rule" && archived_at == nil && (entity_type == nil || entity_type == type)
+    }
+}
+
+/// One thing in a basket or a Sammelmappe.
+public struct MemberRef: Encodable, Hashable, Sendable {
+    public let entity_type: String
+    public let entity_id: Int
+
+    public init(entityType: String, id: Int) {
+        self.entity_type = entityType
+        self.entity_id = id
+    }
 }
 
 /// The id a client picks for a turn before posting it, so it can watch the
