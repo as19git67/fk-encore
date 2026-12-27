@@ -104,6 +104,11 @@ enum PhotosAssistantHost {
             didExecuteProposal: { tool in
                 NotificationCenter.default.post(name: .assistantProposalExecuted, object: nil, userInfo: ["tool": tool])
             },
+            // A thumbnail under an answer opens the app's own viewer over the
+            // answer's photos; "Diashow" plays them.
+            photoViewer: { photos, start, play in
+                AnyView(AssistantPhotoViewer(photos: photos, start: start, play: play).environment(auth))
+            },
             openRoute: { _, webURL in
                 let router = AppDeepLinkRouter.shared
                 guard let link = AppDeepLink.parse(webURL, serverURL: router.serverURL) else { return false }

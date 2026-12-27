@@ -11,6 +11,8 @@ final class RowOpener {
     let api: AssistantAPI
     var pdf: PDFItem?
     var web: WebItem?
+    /// The photos of an answer, full screen in the app's viewer.
+    var photos: PhotoViewerItem?
     var error: String?
 
     init(host: AssistantHost, api: AssistantAPI) {
@@ -37,6 +39,17 @@ final class RowOpener {
             // (assistent-ios.md, stage 5); the plain page, which asks for a
             // login once, when the server would not issue one.
             web = WebItem(url: await WebHandover.signedInURL(for: route, client: api.client) ?? url)
+        }
+    }
+
+    /// A thumbnail was tapped, or "Diashow": the app's viewer over the
+    /// answer's photos; without one, the tapped photo's web page.
+    func openPhotos(_ photos: [AssistantPhoto], at start: Int, play: Bool = false) {
+        guard !photos.isEmpty else { return }
+        if host.photoViewer != nil {
+            self.photos = PhotoViewerItem(photos: photos, start: min(max(start, 0), photos.count - 1), play: play)
+        } else if !play {
+            open(route: "/fotos/galerie?photoId=\(photos[min(max(start, 0), photos.count - 1)].id)")
         }
     }
 
@@ -84,4 +97,12 @@ enum PDFItem: Identifiable, Hashable {
 struct WebItem: Identifiable, Hashable {
     let url: URL
     var id: String { url.absoluteString }
+}
+
+/// What the photo viewer is opened on.
+struct PhotoViewerItem: Identifiable {
+    let id = UUID()
+    let photos: [AssistantPhoto]
+    let start: Int
+    let play: Bool
 }

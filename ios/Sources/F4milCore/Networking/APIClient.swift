@@ -385,6 +385,18 @@ public actor APIClient {
         return request
     }
 
+    /// A POST whose reply is a file, not JSON — the ZIP of photos an
+    /// assistant answer names (`POST /collections/photo-download`). Same
+    /// refresh-once rule as `downloadData`.
+    public func postForData<B: Encodable>(_ path: String, body: B, timeout: TimeInterval = 300) async throws -> Data {
+        var request = URLRequest(url: buildURL(path: path), timeoutInterval: timeout)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encoder.encode(body)
+        applyAuth(&request)
+        return try await dataWithRefresh(request)
+    }
+
     public func downloadData(_ path: String, query: [String: String]? = nil) async throws -> Data {
         let url = buildURL(path: path, query: query)
         var request = URLRequest(url: url)
@@ -415,6 +427,32 @@ public actor APIClient {
 
         guard (200...299).contains(httpResponse.statusCode) else {
             throw APIError.httpError(httpResponse.statusCode, parseErrorMessage(data))
+        }
+        return data
+    }
+
+    /// The body of a request that answers with a file; on a 401 the token
+    /// is refreshed once and the request sent again.
+    private func dataWithRefresh(_ request: URLRequest) async throws -> Data {
+        var request = request
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        if http.statusCode == 401 {
+            guard let manager = authManager, await refreshOnce(manager: manager) else {
+                authManager?.handleUnauthorized()
+                throw APIError.httpError(401, parseErrorMessage(data))
+            }
+            applyAuth(&request)
+            let (retryData, retryResponse) = try await session.data(for: request)
+            guard let retry = retryResponse as? HTTPURLResponse else { throw APIError.invalidResponse }
+            guard (200...299).contains(retry.statusCode) else {
+                if retry.statusCode == 401 { manager.handleUnauthorized() }
+                throw APIError.httpError(retry.statusCode, parseErrorMessage(retryData))
+            }
+            return retryData
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw APIError.httpError(http.statusCode, parseErrorMessage(data))
         }
         return data
     }

@@ -106,6 +106,11 @@ struct ConversationView: View {
             SafariSheet(url: item.url) { opener.web = nil }
                 .ignoresSafeArea()
         }
+        .fullScreenCover(item: $opener.photos) { item in
+            if let viewer = host.photoViewer {
+                viewer(item.photos, item.start, item.play)
+            }
+        }
         .alert("Konnte nicht geöffnet werden", isPresented: Binding(
             get: { opener.error != nil },
             set: { if !$0 { opener.error = nil } }

@@ -66,6 +66,10 @@ struct BlockView: View {
                     .font(.footnote)
                     .padding(12)
             }
+            if block.kind == "documents" || block.kind == "document" {
+                // "Ablegen" on the whole result, as under a photo list.
+                BlockActionsView(kind: "documents", ids: block.resultIds, opener: opener)
+            }
         }
         .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
     }

@@ -206,6 +206,17 @@ What the web client holds and a native client would have to hold too:
 7. **Optional.** App Intents / Siri for a question; the share sheet as
    context.
 
+Later, beside the stages: photo results as thumbnails with actions, as on
+the web (#2057). A `photos` block is a grid (`PhotoBlockView`, rules in
+`PhotoBlockModel`: pages of 60, the answer's named photos first, a tick
+takes a photo out); the actions under a photo or document list
+(`BlockActionsView`) work on the block's `ids` — album, "Ablegen" into the
+basket or a Sammelmappe, slideshow, ZIP, share, favourite, hide — through
+the API, so any app has them. Full screen is the one thing the package
+asks the app for: `AssistantHost.photoViewer`; the Photos app answers with
+`AssistantPhotoViewer` over its `PhotoFullscreenView`, loading the photos
+around the tapped one first.
+
 ## Risks
 
 - Stages 2 and 3 are written without a Swift toolchain at hand; the iOS
