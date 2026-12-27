@@ -36,7 +36,11 @@ import {
 const props = defineProps<{
   /** The list's current row, or null while the list is empty. */
   documentId: number | null
+  /** Shown in a dialog (DocumentPreviewDialog): a close button ends the head. */
+  closable?: boolean
 }>()
+
+const emit = defineEmits<{ close: [] }>()
 
 const router = useRouter()
 const basket = useDocSelectionStore()
@@ -135,6 +139,8 @@ async function openFullDetail() {
   // returns to, and the list would come back unfiltered. The row itself is
   // remembered by PageLayout on the way out (it is the list's current row).
   await waitForPendingQueryUpdate(router)
+  // In a dialog the preview closes first, so nothing of it stays over the page.
+  if (props.closable) emit('close')
   router.push({ name: 'dokumente-detail', params: { id } })
 }
 
@@ -208,6 +214,16 @@ function formatDate(value: string | null): string {
           text
           v-tooltip.bottom="'Vollständige Detailansicht — dort wird bearbeitet'"
           @click="openFullDetail"
+        />
+        <Button
+          v-if="closable"
+          icon="pi pi-times"
+          size="small"
+          text
+          rounded
+          severity="secondary"
+          aria-label="Vorschau schließen"
+          @click="emit('close')"
         />
       </header>
 
