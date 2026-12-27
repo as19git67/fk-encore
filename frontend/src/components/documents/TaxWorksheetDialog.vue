@@ -10,6 +10,7 @@
  * linked to the flagged documents, the same PDF the assistant proposes.
  */
 import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import InputNumber from 'primevue/inputnumber'
@@ -19,6 +20,7 @@ import { getTaxWorksheet, storeTaxWorksheetPdf, type TaxWorksheet, type TaxWorks
 import { confirmTaxValue, correctTaxValue } from '../../api/documents'
 import { downloadFieldPaymentProofPdf } from '../../api/finance'
 import { formatCurrency } from '../../utils/financeFormat'
+import DocumentPreviewDialog from './DocumentPreviewDialog.vue'
 import { eurosToCents, groupFormValues, TAX_VALUE_STATUS_LABEL, taxValueSeverity } from '../../utils/taxFormValues'
 
 const props = defineProps<{
@@ -33,6 +35,23 @@ const props = defineProps<{
   canProof?: boolean
 }>()
 const emit = defineEmits<{ 'update:visible': [value: boolean] }>()
+
+const router = useRouter()
+
+/**
+ * A document link opens a quick preview over the Ausfüllhilfe instead of
+ * leaving it; the link keeps its real address, so Ctrl/Cmd-click or the
+ * middle button still opens the detail page in a new tab.
+ */
+const previewId = ref<number | null>(null)
+function docHref(id: number): string {
+  return router.resolve({ name: 'dokumente-detail', params: { id: String(id) } }).href
+}
+function preview(event: MouseEvent, id: number) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  previewId.value = id
+}
 
 const worksheet = ref<TaxWorksheet | null>(null)
 const loading = ref(false)
@@ -153,12 +172,13 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
     modal
     :header="`Ausfüllhilfe Steuererklärung ${year}`"
     class="dialog-lg"
+    :close-on-escape="previewId === null"
     @update:visible="emit('update:visible', $event)"
   >
     <Message v-if="error" severity="error" :closable="false">{{ error }}</Message>
     <Message v-if="stored" severity="success" :closable="false">
       Als Dokument abgelegt.
-      <RouterLink :to="stored.route">Ausfüllhilfe öffnen</RouterLink>
+      <a :href="docHref(stored.document_id)" @click="preview($event, stored.document_id)">Ausfüllhilfe ansehen</a>
     </Message>
     <p v-if="loading" class="hint">Wird zusammengestellt …</p>
 
@@ -198,7 +218,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
                   <ul class="contribs">
                     <li v-for="c in v.contributions" :key="c.value_id">
                       <div class="contrib-head">
-                        <RouterLink :to="{ name: 'dokumente-detail', params: { id: String(c.document_id) } }">{{ c.document_title }}</RouterLink>
+                        <a :href="docHref(c.document_id)" @click="preview($event, c.document_id)">{{ c.document_title }}</a>
                         <span class="amount">{{ cents(c.cents) }}<template v-if="c.cents !== c.value_cents"> (Hälfte von {{ cents(c.value_cents) }})</template></span>
                         <Tag class="chip" :severity="taxValueSeverity(c.status)" :value="TAX_VALUE_STATUS_LABEL[c.status]" />
                         <template v-if="canEdit && editing !== c.value_id">
@@ -273,7 +293,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
               {{ m.anlage_name }} · {{ m.owner_label }}: {{ m.place }} {{ m.label }} —
               {{ worksheet.form.previous.year }} {{ cents(m.previous_cents) }}
               <template v-for="(d, i) in m.previous_documents" :key="d.document_id">
-                {{ i === 0 ? 'aus ' : ', ' }}<RouterLink :to="{ name: 'dokumente-detail', params: { id: String(d.document_id) } }">{{ d.document_title }}</RouterLink>
+                {{ i === 0 ? 'aus ' : ', ' }}<a :href="docHref(d.document_id)" @click="preview($event, d.document_id)">{{ d.document_title }}</a>
               </template>
             </li>
           </ul>
@@ -283,7 +303,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
           <h4>Nicht übernommen</h4>
           <ul class="plain">
             <li v-for="s in worksheet.form.skipped" :key="s.value_id">
-              <RouterLink :to="{ name: 'dokumente-detail', params: { id: String(s.document_id) } }">{{ s.document_title }}</RouterLink>:
+              <a :href="docHref(s.document_id)" @click="preview($event, s.document_id)">{{ s.document_title }}</a>:
               {{ s.field_label }}<template v-if="s.printed"> „{{ s.printed }}“</template> — {{ s.reason }}
               <Button
                 v-if="canEdit && s.cash_flag_value_id !== null"
@@ -334,7 +354,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
                 {{ s.name }}
                 <ul class="docs">
                   <li v-for="d in s.documents" :key="d.id">
-                    <RouterLink :to="{ name: 'dokumente-detail', params: { id: String(d.id) } }">{{ d.title }}</RouterLink>
+                    <a :href="docHref(d.id)" @click="preview($event, d.id)">{{ d.title }}</a>
                     <span class="sub">{{ [d.date, d.from].filter(Boolean).join(' · ') }}</span>
                   </li>
                 </ul>
@@ -401,6 +421,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
         @click="storePdf"
       />
     </template>
+    <DocumentPreviewDialog :document-id="previewId" @close="previewId = null" />
   </Dialog>
 </template>
 
