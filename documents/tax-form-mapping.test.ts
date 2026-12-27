@@ -191,3 +191,73 @@ describe("mapToForm", () => {
     ]);
   });
 });
+
+describe("mapToForm: premiums paid in instalments", () => {
+  const premium = (documentId: number, value: number, status: EvidenceValue["status"] = "read") =>
+    v(documentId, "versicherungsbeitrag", "beitrag", value, "self", status);
+  const flag = (documentId: number, field: string) => v(documentId, "versicherungsbeitrag", field, 1);
+  const paid = (cents: number, count: number, changes: string[] = []) => ({ cents, count, changes });
+
+  it("takes the year's value from the bookings, never from the instalment", () => {
+    const m = mapToForm(2025, [premium(1, 1290)], { joint: false, paidInYear: new Map([[1, paid(16200, 12, ["ab 01.07.2025 14,10 € statt 12,90 €"])]]) });
+    const value = find(m, "vorsorge.unfall_haftpflicht_risiko", "return")!;
+    expect(value.cents).toBe(16200);
+    expect(value.field.kennzahl).toBe("502");
+    expect(value.contributions[0]!.basis).toBe("Summe von 12 Abbuchungen 2025; ab 01.07.2025 14,10 € statt 12,90 €");
+  });
+
+  it("leaves the value open without bookings in the year, and says why", () => {
+    const m = mapToForm(2025, [premium(1, 1290)], { joint: false, paidInYear: new Map() });
+    expect(find(m, "vorsorge.unfall_haftpflicht_risiko", "return")).toBeUndefined();
+    expect(m.skipped[0]!.reason).toMatch(/hochgerechnet wird nie/);
+    const blind = mapToForm(2025, [premium(1, 1290)], { joint: false });
+    expect(blind.skipped[0]!.reason).toMatch(/ohne Zugriff auf Finanzen/);
+  });
+
+  it("lets a value the user corrected win over the bookings", () => {
+    const m = mapToForm(2025, [premium(1, 20000, "corrected")], { joint: false, paidInYear: new Map([[1, paid(16200, 12)]]) });
+    const value = find(m, "vorsorge.unfall_haftpflicht_risiko", "return")!;
+    expect(value.cents).toBe(20000);
+    expect(value.contributions[0]!.basis).toBeUndefined();
+  });
+
+  it("sends a health top-up to the Wahlleistungen and BU to its own line", () => {
+    const m = mapToForm(2025, [premium(1, 2500), flag(1, "kv_zusatz"), premium(2, 4000), flag(2, "berufsunfaehigkeit")], {
+      joint: false,
+      paidInYear: new Map([[1, paid(30000, 12)], [2, paid(48000, 12)]]),
+    });
+    expect(find(m, "vorsorge.kv_wahlleistungen", "self")!.cents).toBe(30000);
+    expect(find(m, "vorsorge.berufsunfaehigkeit", "return")!.cents).toBe(48000);
+  });
+
+  it("halves a shared top-up under joint assessment and says so", () => {
+    const shared = v(1, "versicherungsbeitrag", "beitrag", 2500, "joint");
+    const m = mapToForm(2025, [shared, flag(1, "kv_zusatz")], { joint: true, paidInYear: new Map([[1, paid(30000, 12)]]) });
+    expect(find(m, "vorsorge.kv_wahlleistungen", "self")!.cents).toBe(15000);
+    expect(find(m, "vorsorge.kv_wahlleistungen", "self")!.contributions[0]!.basis).toBe("Summe von 12 Abbuchungen 2025, davon die Hälfte von 300,00 €");
+  });
+
+  it("never reads the Basis of a full private health insurance off its invoice", () => {
+    const m = mapToForm(2025, [premium(1, 40000), flag(1, "kv_basis")], { joint: false, paidInYear: new Map([[1, paid(480000, 12)]]) });
+    expect(m.values).toHaveLength(0);
+    expect(m.skipped[0]!.reason).toMatch(/Beitragsbescheinigung des Versicherers/);
+  });
+
+  it("says when the health insurance already uses up the Höchstbetrag", () => {
+    const m = mapToForm(2025, [
+      v(1, "lohnsteuerbescheinigung", "bruttoarbeitslohn", 5000000),
+      v(1, "lohnsteuerbescheinigung", "kv_arbeitnehmer", 330000),
+      v(1, "lohnsteuerbescheinigung", "pv_arbeitnehmer", 80000),
+      premium(2, 1290),
+    ], { joint: false, paidInYear: new Map([[2, paid(16200, 12)]]) });
+    const notes = find(m, "vorsorge.unfall_haftpflicht_risiko", "return")!.notes.join(" ");
+    expect(notes).toMatch(/4\.100,00 €.*schöpft den Höchstbetrag von 1\.900,00 €.*voraussichtlich nicht aus/);
+  });
+
+  it("names what is left of the Höchstbetrag, and that the KV is missing when nothing was read", () => {
+    const low = mapToForm(2025, [v(1, "beitragsbescheinigung_kv", "kv_basis", 150000), premium(2, 1290)], { joint: false, paidInYear: new Map([[2, paid(16200, 12)]]) });
+    expect(find(low, "vorsorge.unfall_haftpflicht_risiko", "return")!.notes.join(" ")).toMatch(/höchstens 1\.300,00 €/);
+    const none = mapToForm(2025, [premium(2, 1290)], { joint: false, paidInYear: new Map([[2, paid(16200, 12)]]) });
+    expect(find(none, "vorsorge.unfall_haftpflicht_risiko", "return")!.notes.join(" ")).toMatch(/noch nicht erfasst/);
+  });
+});

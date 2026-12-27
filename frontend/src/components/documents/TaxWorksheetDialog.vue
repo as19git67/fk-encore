@@ -240,7 +240,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
                     <li v-for="c in v.contributions" :key="c.value_id">
                       <div class="contrib-head">
                         <a :href="docHref(c.document_id)" @click="preview($event, c.document_id)">{{ c.document_title }}</a>
-                        <span class="amount">{{ cents(c.cents) }}<template v-if="c.cents !== c.value_cents"> (Hälfte von {{ cents(c.value_cents) }})</template></span>
+                        <span class="amount">{{ cents(c.cents) }}<template v-if="!c.basis && c.cents !== c.value_cents"> (Hälfte von {{ cents(c.value_cents) }})</template></span>
                         <Tag class="chip" :severity="taxValueSeverity(c.status)" :value="TAX_VALUE_STATUS_LABEL[c.status]" />
                         <template v-if="canEdit && editing !== c.value_id">
                           <Button
@@ -269,6 +269,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
                         {{ c.evidence_kind_name }}: {{ c.field_label }}<template v-if="c.page">, Seite {{ c.page }}</template>
                         <template v-if="c.quote"> — „{{ c.quote }}“</template>
                       </span>
+                      <span v-if="c.basis" class="sub">Jahreswert: {{ c.basis }}</span>
                       <span v-if="c.note" class="sub">{{ c.note }}</span>
                       <div v-if="editing === c.value_id" class="correct">
                         <InputNumber

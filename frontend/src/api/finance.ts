@@ -3632,7 +3632,7 @@ export async function putChurchTax(role: 'self' | 'spouse', churchTaxPct: number
 
 export type PaymentProofHintKind =
   | 'no_payment' | 'cash' | 'cash_required' | 'other_year' | 'turn_of_year' | 'shared_unsplit' | 'shares_exceed'
-  | 'manual' | 'paid_differs' | 'form_differs' | 'spouse_account' | 'foreign_currency' | 'card'
+  | 'manual' | 'paid_differs' | 'form_differs' | 'spouse_account' | 'foreign_currency' | 'card' | 'amount_changed'
 
 export interface PaymentProofHint {
   kind: PaymentProofHintKind

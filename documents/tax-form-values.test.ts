@@ -9,7 +9,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq, inArray, sql } from "drizzle-orm";
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
-import { documentTaxValue, documents, financeAccount, financeAccountType, financeTransaction, financeTransactionDocument } from "../db/schema";
+import { documentTaxValue, documents, financeAccount, financeAccountAccess, financeAccountType, financeTransaction, financeTransactionDocument } from "../db/schema";
 import {
   buildTaxFormValues,
   confirmDocumentTaxValue,
@@ -160,6 +160,50 @@ describe("values by form field", () => {
     expect(r.values.find((v) => v.key === "vorsorge.rv_arbeitnehmer")).toMatchObject({ owner: "spouse", owner_label: "Person B (Ehegatte)", kennzahl: "400", place: "Zeile 4 · Kz 400" });
     expect(r.values.find((v) => v.key === "n.bruttoarbeitslohn")!.owner_label).toBe("Person A (Sie)");
     expect(r.joint).toBe(true);
+  });
+
+  it("takes a premium's year from its bookings, on accounts the caller may read, and names the change", async () => {
+    const PREMIUM = LAST_SPENDE + 100;
+    await db.delete(documents).where(eq(documents.id, PREMIUM));
+    await insertDoc(PREMIUM, USER, "Beitragsrechnung Unfallversicherung", false);
+    await db.execute(sql`INSERT INTO document_tax_reading (document_id, evidence_kind) VALUES (${PREMIUM}, 'versicherungsbeitrag')`);
+    await value(PREMIUM, "versicherungsbeitrag", "beitrag", 1290, "joint");
+    const [type] = await db.select({ id: financeAccountType.id }).from(financeAccountType).where(eq(financeAccountType.kind, "giro"));
+    const [account] = await db.insert(financeAccount)
+      .values({ bankcontact_id: null, type_id: type!.id, currency_code: "EUR", account_number: "TAX-PREMIUM-1", label: "Giro Beiträge" })
+      .returning({ id: financeAccount.id });
+    try {
+      for (let m = 1; m <= 12; m++) {
+        const [tx] = await db.insert(financeTransaction)
+          .values({ account_id: account!.id, booking_date: `2025-${String(m).padStart(2, "0")}-01`, amount: m < 7 ? "-12.90" : "-14.10", currency_code: "EUR", counterparty: "Beispiel Versicherung", dedupe_hash: `taxprem-${m}-`.padEnd(64, "0") })
+          .returning({ id: financeTransaction.id });
+        await db.insert(financeTransactionDocument).values({ transaction_id: tx!.id, document_id: PREMIUM });
+      }
+      // Without finance.view nothing can be summed, and nothing is guessed.
+      const blind = await buildTaxFormValues(USER, YEAR);
+      expect(blind.values.find((v) => v.key === "vorsorge.unfall_haftpflicht_risiko")).toBeUndefined();
+      expect(blind.skipped.find((s) => s.document_id === PREMIUM)!.reason).toMatch(/ohne Zugriff auf Finanzen/);
+      // An account the caller may not read does not count either.
+      const noAccess = await buildTaxFormValues(USER, YEAR, null, { financeAdmin: false });
+      expect(noAccess.skipped.find((s) => s.document_id === PREMIUM)!.reason).toMatch(/keine verknüpfte Buchung/);
+      await db.insert(financeAccountAccess).values({ account_id: account!.id, user_id: USER, level: "read" });
+      const r = await buildTaxFormValues(USER, YEAR, null, { financeAdmin: false });
+      const v = r.values.find((x) => x.key === "vorsorge.unfall_haftpflicht_risiko")!;
+      expect(v).toMatchObject({ cents: 6 * 1290 + 6 * 1410, place: "Zeile 46 · Kz 502" });
+      expect(v.contributions[0]!.basis!.replace(/\s/g, " ")).toBe("Summe von 12 Abbuchungen 2025; ab 01.07.2025 14,10 € statt 12,90 €");
+      // A Versicherungsschein of an earlier year serves the years it is paid in.
+      await db.execute(sql`UPDATE documents SET tax_year = 2023, document_type = 'vertrag' WHERE id = ${PREMIUM}`);
+      await db.execute(sql`UPDATE document_tax_value SET tax_year = 2023 WHERE document_id = ${PREMIUM}`);
+      const carried = await buildTaxFormValues(USER, YEAR, null, { financeAdmin: false });
+      expect(carried.values.find((x) => x.key === "vorsorge.unfall_haftpflicht_risiko")!.cents).toBe(6 * 1290 + 6 * 1410);
+      // …but not a year it was not paid in.
+      const before = await buildTaxFormValues(USER, 2024, null, { financeAdmin: false });
+      expect(before.values.find((x) => x.key === "vorsorge.unfall_haftpflicht_risiko")).toBeUndefined();
+    } finally {
+      await db.delete(financeTransaction).where(eq(financeTransaction.account_id, account!.id));
+      await db.delete(financeAccount).where(eq(financeAccount.id, account!.id));
+      await db.delete(documents).where(eq(documents.id, PREMIUM));
+    }
   });
 
   it("asks whose a value is when the document names neither spouse, and follows a person linked later", async () => {

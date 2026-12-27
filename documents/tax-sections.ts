@@ -287,8 +287,10 @@ export const TAX_EVIDENCE: Readonly<Record<TaxSectionSlug, readonly TaxEvidenceE
   "betriebsausgaben-g": ["rechnung", "beleg", "abrechnung", "bescheid", "vertrag"],
   // Spendenbescheinigung, Kirchensteuerbescheid, Steuerberaterrechnung.
   sonderausgaben: ["bescheinigung", "bescheid", "rechnung", "beleg"],
-  // The annual Beitragsbescheinigung; a Beitragsbescheid of the Krankenkasse.
-  vorsorgeaufwand: ["bescheinigung", "bescheid"],
+  // The annual Beitragsbescheinigung; a Beitragsbescheid of the Krankenkasse;
+  // the Versicherungsschein or Beitragsrechnung of an insurance that sends
+  // no certificate (the year's value then comes from the linked bookings).
+  vorsorgeaufwand: ["bescheinigung", "bescheid", "rechnung", "mitteilung", "vertrag"],
   // Only the §92/§10a certificate and the ZfA Zulagenbescheid.
   "anlage-av": ["bescheinigung", "bescheid"],
   // The paid invoice; a Feststellungsbescheid or Ausweis over a disability.

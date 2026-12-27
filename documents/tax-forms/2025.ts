@@ -34,6 +34,9 @@ const edition = (anlage: string, id: string) =>
 
 const N = edition("Anlage N", "034027_25");
 const VORSORGE = edition("Anlage Vorsorgeaufwand", "034098_25");
+// Lines 44–48 were added later, read from the print of the same edition
+// (2025AnlVor242NET, Oktober 2025) on 27.12.2026.
+const VORSORGE_WEITERE = "Anlage Vorsorgeaufwand 2025, Vordruck 034098_25, FMS-Ausgabe 2025/4.1.1.0 (Druck 2025AnlVor242NET), Zeilen 44–48 geprüft am 27.12.2026";
 const KAP = edition("Anlage KAP", "034024_25");
 const R = edition("Anlage R", "034028_25");
 const AV = edition("Anlage AV", "034011_25");
@@ -69,6 +72,10 @@ const ENTRIES: readonly (Entry & { place?: Place })[] = [
   { key: "vorsorge.pv_privat", anlage: "vorsorgeaufwand", label: "Beiträge zur privaten Pflege-Pflichtversicherung", kind: "amount", scope: "person", prefilled: true, place: at(24, "351", VORSORGE, { kennzahlSpouse: "451" }) },
   { key: "vorsorge.kv_wahlleistungen", anlage: "vorsorgeaufwand", label: "Beiträge für Wahlleistungen und Zusatzversicherungen", kind: "amount", scope: "person", prefilled: false, place: at(null, null, VORSORGE, { formNote: "Gesetzlich versichert: Zeile 22 (Kz 338, Person B 438); privat versichert: Zeile 27 (Kz 354, Person B 454)." }) },
   { key: "vorsorge.kv_erstattungen", anlage: "vorsorgeaufwand", label: "Erstattete Beiträge zur Kranken- und Pflegeversicherung", kind: "amount", scope: "person", prefilled: true, place: at(null, null, VORSORGE, { formNote: "Erstattungen zu Arbeitnehmerbeiträgen: Zeile 14 (Kz 324, Person B 424); zu selbst gezahlten gesetzlichen Beiträgen: Zeile 19 (Kz 330, Person B 430); zu privaten Beiträgen: Zeile 25 (Person B Kz 452)." }) },
+  // Lines 44–48 have one column for the return ("Steuerpflichtige Person /
+  // Ehegatten / Lebenspartner").
+  { key: "vorsorge.berufsunfaehigkeit", anlage: "vorsorgeaufwand", label: "Beiträge zu freiwilligen eigenständigen Erwerbs- und Berufsunfähigkeitsversicherungen", kind: "amount", scope: "return", prefilled: false, place: at(45, "501", VORSORGE_WEITERE) },
+  { key: "vorsorge.unfall_haftpflicht_risiko", anlage: "vorsorgeaufwand", label: "Beiträge zu Unfall- und Haftpflichtversicherungen sowie Risikoversicherungen für den Todesfall", kind: "amount", scope: "return", prefilled: false, place: at(46, "502", VORSORGE_WEITERE) },
   { key: "vorsorge.basisrente", anlage: "vorsorgeaufwand", label: "Beiträge zu eigenen Basisrentenverträgen", kind: "amount", scope: "person", prefilled: true, place: at(8, "303", VORSORGE, { kennzahlSpouse: "403" }) },
 
   // ── Anlage KAP ─────────────────────────────────────────────────────────

@@ -1576,7 +1576,15 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
   „Steuerrelevante Buchungen nach Tag“, „Betriebe (EÜR)“, „Depot (Anlage
   KAP)“, „Hinweise“.
 - **Fehler und Grenzfälle:** Eine Kennzahl ohne geprüfte Quelle steht
-  ohne Nummer.
+  ohne Nummer. Bei Versicherungen ohne Jahresbescheinigung (Haftpflicht,
+  Unfall, Risikoleben, Berufsunfähigkeit, Kranken-Zusatztarife) ist der
+  Beleg der Versicherungsschein oder die Beitragsrechnung; der Jahreswert
+  ist die Summe der damit verknüpften Abbuchungen des Jahres („Jahreswert:
+  Summe von 12 Abbuchungen …“, mit „ab … statt …“, wenn sich der Beitrag
+  geändert hat). Ohne verknüpfte Abbuchung steht der Beleg unter „Nicht
+  übernommen“; hochgerechnet wird nie. Ein Versicherungsschein aus einem
+  früheren Jahr zählt in jedem Jahr, in dem Abbuchungen mit ihm verknüpft
+  sind. Ein korrigierter Wert gilt statt der Summe.
 - **Test:** –
 
 ### FIN-STR-04 Wert bestätigen oder korrigieren

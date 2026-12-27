@@ -44,6 +44,14 @@ export interface EvidenceKind {
    * issuer sends anyway (payslip, bank, insurer).
    */
   payment?: "required" | "useful";
+  /**
+   * Where the form value comes from when it is not printed on the Beleg:
+   * `bookings` — the linked bookings of the tax year (§ 11 EStG), for
+   * premiums paid in instalments that no annual certificate sums up. The
+   * value read off the Beleg (one instalment) stays beside it; a value the
+   * user corrected wins. Never extrapolated from the instalment.
+   */
+  amountFrom?: "bookings";
   /** Pairs of values that cannot both be right; each returns a reason or null. */
   checks?: readonly ((v: Readonly<Record<string, number>>) => string | null)[];
 }
@@ -122,6 +130,23 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
       { key: "pv", label: "Beiträge zur Pflege-Pflichtversicherung", kind: "amount", formKey: "vorsorge.pv_privat" },
       { key: "wahlleistungen", label: "Beiträge für Wahlleistungen / Zusatzversicherungen", kind: "amount", formKey: "vorsorge.kv_wahlleistungen" },
       { key: "erstattungen", label: "Beitragserstattungen", kind: "amount", formKey: "vorsorge.kv_erstattungen" },
+    ],
+  },
+  {
+    key: "versicherungsbeitrag",
+    payment: "useful",
+    amountFrom: "bookings",
+    name: "Beitragsrechnung Versicherung",
+    sections: ["vorsorgeaufwand"],
+    // A Versicherungsschein (vertrag) states the premium for years; the
+    // bookings of each year say what was paid in it.
+    documentTypes: ["rechnung", "mitteilung", "beleg", "vertrag"],
+    recognise: "Versicherungsschein, Beitragsrechnung oder Beitragsmitteilung einer Personenversicherung (Haftpflicht, Unfall, Risikoleben, Berufsunfähigkeit, Kranken- oder Pflege-Zusatzversicherung) mit dem Beitrag je Fälligkeit; keine Jahresbescheinigung über die im Jahr gezahlten Beiträge.",
+    fields: [
+      { key: "beitrag", label: "Beitrag je Fälligkeit", hint: "der Beitrag einer Zahlung (monatlich, vierteljährlich oder jährlich), wie gedruckt; nie selbst auf das Jahr hochrechnen", kind: "amount", formKey: "vorsorge.unfall_haftpflicht_risiko" },
+      { key: "berufsunfaehigkeit", label: "Erwerbs- oder Berufsunfähigkeitsversicherung", hint: "1, wenn der Vertrag eine eigenständige Erwerbs- oder Berufsunfähigkeitsversicherung ist, sonst 0", kind: "flag", formKey: null },
+      { key: "kv_zusatz", label: "Kranken- oder Pflege-Zusatzversicherung", hint: "1 bei einem Zusatztarif (Zahn, Brille, Krankenhaus, Heilpraktiker, Krankentagegeld, Pflegezusatz), sonst 0", kind: "flag", formKey: null },
+      { key: "kv_basis", label: "Krankenvollversicherung mit Basisabsicherung", hint: "1, wenn es die private Kranken- oder Pflege-Pflichtversicherung selbst ist (Vollversicherung), sonst 0", kind: "flag", formKey: null },
     ],
   },
   {
