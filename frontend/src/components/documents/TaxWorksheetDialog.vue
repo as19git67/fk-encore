@@ -17,7 +17,7 @@ import Message from 'primevue/message'
 import Tag from 'primevue/tag'
 import { getTaxWorksheet, storeTaxWorksheetPdf, type TaxWorksheet, type TaxWorksheetPdfResult } from '../../api/assistant'
 import { confirmTaxValue, correctTaxValue } from '../../api/documents'
-import { downloadFieldPaymentProofPdf } from '../../api/finance'
+import { downloadFieldPaymentProofPdf, getFieldPaymentProofs, type FieldProofSummary } from '../../api/finance'
 import { formatCurrency } from '../../utils/financeFormat'
 import { eurosToCents, groupFormValues, TAX_VALUE_STATUS_LABEL, taxValueSeverity } from '../../utils/taxFormValues'
 
@@ -39,6 +39,26 @@ const loading = ref(false)
 const error = ref('')
 const storing = ref(false)
 const stored = ref<TaxWorksheetPdfResult | null>(null)
+
+/**
+ * Which values have linked bookings of the year, by `key|owner`. The PDF is
+ * offered only for those: without bookings there is nothing to prove.
+ */
+const proofs = ref<Map<string, FieldProofSummary>>(new Map())
+async function loadProofs() {
+  if (!props.canProof) return
+  try {
+    const fields = await getFieldPaymentProofs(props.year, props.personId)
+    proofs.value = new Map(fields.map((f) => [`${f.key}|${f.owner}`, f]))
+  } catch {
+    // Without the summary the worksheet still stands; it just offers no proof.
+    proofs.value = new Map()
+  }
+}
+const proofOf = (key: string, owner: string) => {
+  const p = proofs.value.get(`${key}|${owner}`)
+  return p && p.bookings > 0 ? p : null
+}
 
 /** The value whose Umsatznachweis is being made, as `key|owner`. */
 const proofing = ref<string | null>(null)
@@ -120,7 +140,8 @@ async function load() {
   error.value = ''
   stored.value = null
   try {
-    worksheet.value = await getTaxWorksheet(props.year, props.personId)
+    const [sheet] = await Promise.all([getTaxWorksheet(props.year, props.personId), loadProofs()])
+    worksheet.value = sheet
   } catch (e) {
     worksheet.value = null
     error.value = e instanceof Error ? e.message : 'Die Ausfüllhilfe konnte nicht geladen werden'
@@ -244,17 +265,21 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
                       </div>
                     </li>
                   </ul>
-                  <Button
-                    v-if="canProof && v.contributions.length"
-                    label="Umsatznachweis"
-                    icon="pi pi-file-pdf"
-                    text
-                    size="small"
-                    class="proof-btn"
-                    :loading="proofing === `${v.key}|${v.owner}`"
-                    v-tooltip.top="'PDF mit den Zahlungen zu diesen Belegen und ihrer Summe'"
-                    @click="downloadProof(v.key, v.owner)"
-                  />
+                  <div v-if="canProof && proofOf(v.key, v.owner)" class="proof-line">
+                    <Button
+                      label="Umsatznachweis"
+                      icon="pi pi-file-pdf"
+                      text
+                      size="small"
+                      :loading="proofing === `${v.key}|${v.owner}`"
+                      v-tooltip.top="'PDF mit den Zahlungen zu diesen Belegen und ihrer Summe'"
+                      @click="downloadProof(v.key, v.owner)"
+                    />
+                    <span class="sub">
+                      {{ proofOf(v.key, v.owner)!.bookings === 1 ? '1 Buchung' : `${proofOf(v.key, v.owner)!.bookings} Buchungen` }},
+                      gezahlt {{ cents(proofOf(v.key, v.owner)!.paid_cents) }}<template v-if="proofOf(v.key, v.owner)!.serious"> · mit Hinweis</template>
+                    </span>
+                  </div>
                   <span v-if="v.form_note" class="sub">Vordruck: {{ v.form_note }}</span>
                   <span v-for="n in v.notes" :key="n" class="sub">{{ n }}</span>
                 </td>
@@ -405,6 +430,12 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
 </template>
 
 <style scoped>
+.proof-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
 .hint {
   margin: 0 0 var(--space-3);
   color: var(--p-text-muted-color);

@@ -50,11 +50,14 @@ PDF is called "Umsatznachweis" and never looks like a bank's statement.
 - Endpoints in `finance/payment-proof-api.ts` (all need `finance.view` and
   `documents.view`): per document (JSON and PDF), per form value
   (`key`, `owner`, `year`, `person_id`, values from
-  `documents.getTaxFormValues`), the gaps of a year, and
+  `documents.getTaxFormValues`), a summary for the worksheet
+  (`GET /finance/payment-proof/fields`: per value with a Beleg the
+  Finanzamt asks a payment for, the linked bookings of the year), the gaps
+  of a year, and
   `POST /finance/document-matches/share`.
 - Web: section under the linked bookings on the document page
   (`components/documents/PaymentProofSection.vue`, share per booking and
-  the PDF), "Umsatznachweis" per value in the worksheet dialog, the card
+  the PDF), "Umsatznachweis" in the worksheet dialog only for values whose Belege need a payment and have linked bookings of the year, the card
   "Zahlungsnachweise" on Finanzen › Steuer
   (`components/finance/PaymentProofGaps.vue`, links a suggestion of the
   matcher with one click).
