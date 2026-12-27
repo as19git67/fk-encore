@@ -3702,6 +3702,26 @@ export async function getDocumentPaymentProof(documentId: number): Promise<Payme
   return apiFetch(`/finance/payment-proof/documents/${documentId}`)
 }
 
+export interface FieldProofSummary {
+  key: string
+  owner: string
+  /** Bookings of the tax year linked to the value's Belege. */
+  bookings: number
+  paid_cents: number
+  /** Hints that weaken the proof. */
+  serious: number
+  /** The Finanzamt asks for the payment: by law, or often in practice. */
+  payment: 'required' | 'useful'
+}
+
+/** Which worksheet values have linked bookings of the year, and so an Umsatznachweis. */
+export async function getFieldPaymentProofs(year: number, personId?: number | null): Promise<FieldProofSummary[]> {
+  const q = new URLSearchParams({ year: String(year) })
+  if (personId) q.set('person_id', String(personId))
+  const res = await apiFetch<{ fields: FieldProofSummary[] }>(`/finance/payment-proof/fields?${q}`)
+  return res.fields
+}
+
 export async function getPaymentProofGaps(year: number, personId?: number | null): Promise<PaymentProofGaps> {
   const q = new URLSearchParams({ year: String(year) })
   if (personId) q.set('person_id', String(personId))

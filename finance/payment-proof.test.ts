@@ -16,7 +16,7 @@ import {
   financeTransaction,
   users,
 } from "../db/schema";
-import { documentProof, paymentProofGaps } from "./payment-proof";
+import { documentProof, fieldProofSummaries, paymentProofGaps } from "./payment-proof";
 import { paymentProofPdfBytes } from "./payment-proof-pdf";
 import { setDocumentLinkShare } from "./payment-proof-api";
 
@@ -187,5 +187,33 @@ describe("paymentProofGaps", () => {
     expect(gaps.documents.map((d) => d.document_id)).toEqual([unpaid]);
     expect(gaps.documents[0]!.hints[0]!.serious).toBe(true);
     expect(gaps.bookings.map((b) => b.transaction_id)).toEqual([loose]);
+  });
+});
+
+describe("fieldProofSummaries", () => {
+  it("counts linked bookings of the year per form value, none for a value without", async () => {
+    const paid = await insertBeleg(owner, "bezahlt", { arbeitskosten: 10_000, rechnungsbetrag: 10_000 });
+    await link(await insertBooking(accountId, "2026-02-01", "-100.00"), paid);
+    await link(await insertBooking(accountId, "2025-12-01", "-30.00"), paid);
+    const unpaid = await insertBeleg(owner, "offen", { arbeitskosten: 20_000 });
+    const foreign = await insertBeleg(owner, "fremd", { arbeitskosten: 5_000 });
+    const wage = await insertBeleg(owner, "lohn", { bruttoarbeitslohn: 1_000_000 }, "lohnsteuerbescheinigung");
+    await link(await insertBooking(accountId, "2026-01-31", "2500.00"), wage);
+    await link(await insertBooking(strangerAccountId, "2026-03-01", "-50.00"), foreign);
+
+    const value = (key: string, docs: number[]) => ({
+      key, owner: "self", label: key, anlage_name: "Anlage", owner_label: "Ich", place: "Zeile 1", cents: 10_000,
+      contributions: docs.map((document_id) => ({ document_id })),
+    });
+    const out = await fieldProofSummaries(viewer(), 2026, [value("a", [paid]), value("b", [unpaid]), value("c", [foreign]), value("d", [wage])]);
+    const by = Object.fromEntries(out.map((f) => [f.key, f]));
+    // Only the booking of 2026 counts; the one of 2025 belongs to another year.
+    expect(by.a).toMatchObject({ bookings: 1, paid_cents: 10_000, payment: "required" });
+    // The Finanzamt asks for no payment behind a Lohnsteuerbescheinigung.
+    expect(by.d).toBeUndefined();
+    expect(by.b!.bookings).toBe(0);
+    expect(by.b!.serious).toBeGreaterThan(0);
+    // A booking on an account the viewer may not read is no proof for them.
+    expect(by.c!.bookings).toBe(0);
   });
 });

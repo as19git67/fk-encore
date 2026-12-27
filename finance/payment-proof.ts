@@ -218,6 +218,71 @@ export async function fieldProof(viewer: ProofViewer, year: number, value: Proof
   return { ...proof, holders };
 }
 
+/** Whether a form value has an Umsatznachweis: linked bookings of the year, as the worksheet shows it. */
+export interface FieldProofSummary {
+  key: string;
+  owner: string;
+  /** Bookings of the tax year linked to the value's Belege, on readable accounts. */
+  bookings: number;
+  /** What they paid in the year, positive. */
+  paid_cents: number;
+  /** Hints that would weaken the proof (no payment for a Beleg, cash where an account is required, …). */
+  serious: number;
+  /**
+   * Whether the Finanzamt asks for the payment of this value's Belege:
+   * `required` by law (§ 35a, Kinderbetreuung), `useful` where it often asks
+   * (donations, medical costs, …). Values whose Belege need no payment
+   * (Lohnsteuerbescheinigung, Bescheide) are left out.
+   */
+  payment: "required" | "useful";
+}
+
+/**
+ * The proof of every form value at once, reduced to what the worksheet
+ * needs to offer the PDF only where linked bookings exist. Reads the
+ * bookings and Belege once for all values.
+ */
+export async function fieldProofSummaries(
+  viewer: ProofViewer,
+  year: number,
+  values: readonly (ProofFormValue & { owner: string })[],
+): Promise<FieldProofSummary[]> {
+  const ids = [...new Set(values.flatMap((v) => v.contributions.map((c) => c.document_id)))];
+  if (!ids.length) return [];
+  const [docs, bookings, { joint }] = await Promise.all([
+    proofDocuments(viewer, ids),
+    linkedBookings(viewer, ids),
+    holdersAndJoint(viewer.userId, year),
+  ]);
+  const out: FieldProofSummary[] = [];
+  for (const value of values) {
+    const mine = new Set(value.contributions.map((c) => c.document_id));
+    if (!mine.size) continue;
+    const proof = buildPaymentProof({
+      year,
+      title: value.label,
+      subject: null,
+      documents: docs.filter((d) => mine.has(d.id)),
+      bookings: bookings.filter((b) => mine.has(b.document_id)),
+      form: { cents: value.cents, label: value.label },
+      joint,
+    });
+    const kinds = docs.filter((d) => mine.has(d.id)).map((d) => d.payment);
+    const payment = kinds.includes("required") ? "required" : kinds.includes("useful") ? "useful" : null;
+    if (!payment) continue;
+    const rows = proof.accounts.reduce((n, a) => n + a.rows.length, 0);
+    out.push({
+      payment,
+      key: value.key,
+      owner: value.owner,
+      bookings: rows,
+      paid_cents: Math.abs(proof.sum_cents),
+      serious: proof.hints.filter((h) => h.serious).length,
+    });
+  }
+  return out;
+}
+
 // ─── Gaps of a year ─────────────────────────────────────────────────────────
 
 /** Hints that mean "something to do before the proof holds". */

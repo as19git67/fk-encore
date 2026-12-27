@@ -1648,9 +1648,14 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
 
 ### FIN-STR-08 Umsatznachweis zu einem Formularwert
 
-- **Wo:** Ausfüllhilfe (FIN-STR-03), unter jedem Wert mit Belegen
+- **Wo:** Ausfüllhilfe (FIN-STR-03), unter einem Wert, dessen Belege eine
+  Zahlung zeigen sollen (Handwerker, Dienstleistungen, Kinderbetreuung,
+  Spenden, Kirchensteuer, Krankheitskosten, Schulgeld) und die verknüpfte
+  Buchungen des Steuerjahres haben; daneben Zahl der Buchungen und Summe
 - **Recht:** `finance.view` und `documents.view`
-- **Vorbedingung:** Die Belege des Werts haben verknüpfte Buchungen.
+- **Vorbedingung:** Die Belege des Werts haben verknüpfte Buchungen des
+  Jahres. Ohne sie, und bei Werten wie dem Arbeitslohn, steht dort kein
+  Knopf; was fehlt, zeigt FIN-STR-07.
 - **Schritte:**
   1. „Umsatznachweis“ unter dem Wert drücken.
 - **Ergebnis:** Ein PDF mit allen Zahlungen zu den Belegen dieses Werts,

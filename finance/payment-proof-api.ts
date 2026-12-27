@@ -17,6 +17,8 @@ import { hasFinanceAdmin } from "./account-acl";
 import {
   documentProof,
   fieldProof,
+  fieldProofSummaries,
+  type FieldProofSummary,
   paymentProofGaps,
   type PaymentProofGaps,
   type ProofFormValue,
@@ -151,6 +153,27 @@ export const fieldPaymentProofPdf = api.raw(
       return;
     }
     sendPdf(res, proof, paymentProofFileName(proof.year, proof.title.replace(/^Umsatznachweis: /, "")));
+  },
+);
+
+export interface FieldProofsParams {
+  year: Query<number>;
+  person_id?: Query<number>;
+}
+
+export interface FieldProofsResponse {
+  year: number;
+  fields: FieldProofSummary[];
+}
+
+/** For the worksheet: which form values have linked bookings of the year (and so an Umsatznachweis). */
+export const getFieldPaymentProofs = api(
+  { expose: true, method: "GET", path: "/finance/payment-proof/fields", auth: true },
+  async ({ year, person_id }: FieldProofsParams): Promise<FieldProofsResponse> => {
+    const v = viewer();
+    const y = checkYear(year);
+    const form = (await documents.getTaxFormValues({ year: y, tax_return_person: person_id })) as unknown as FormValuesResponse;
+    return { year: y, fields: await fieldProofSummaries(v, y, form.values) };
   },
 );
 
