@@ -12,6 +12,7 @@ import EmptyState from '../../components/layout/EmptyState.vue'
 import PageSkeleton from '../../components/layout/PageSkeleton.vue'
 import ErrorBanner from '../../components/layout/ErrorBanner.vue'
 import TaxWorksheetDialog from '../../components/documents/TaxWorksheetDialog.vue'
+import PaymentProofGaps from '../../components/finance/PaymentProofGaps.vue'
 import { useListToolbar } from '../../composables/useListToolbar'
 import type { FilterChip } from '../../components/layout/listToolbar'
 import {
@@ -398,6 +399,11 @@ onMounted(async () => {
     </template>
 
     <div class="content">
+    <PaymentProofGaps
+      v-if="selectedYear !== null && auth.hasPermission('finance.view')"
+      :year="selectedYear"
+      :person-id="taxReturnPersonId"
+    />
     <PageSkeleton v-if="loading && !data" variant="list" :count="6" />
 
     <EmptyState
@@ -473,6 +479,7 @@ onMounted(async () => {
       :person-id="taxReturnPersonId"
       :can-store="auth.hasPermission('documents.upload')"
       :can-edit="auth.hasPermission('documents.edit')"
+      :can-proof="auth.hasPermission('finance.view')"
     />
   </PageLayout>
 </template>

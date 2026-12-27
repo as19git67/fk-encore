@@ -43,7 +43,7 @@ import {
   COLLECTION_EXPORTS_DIR,
   type ExportRun,
 } from "./exports";
-import { ExportOptionsError, normalizeExportOptions, safeFileName, uniqueName } from "./export-options";
+import { ExportOptionsError, isSingleFile, normalizeExportOptions, safeFileName, uniqueName } from "./export-options";
 import { renderTable, sheetName, type TableDocument } from "./export-tables";
 
 const OWNER = 952_001;
@@ -228,6 +228,10 @@ describe("export options", () => {
     // Order follows the known columns, unknown ones drop out.
     expect(o.transaction.columns).toEqual(["booking_date", "amount"]);
     expect(o.document.format).toBe("pdf");
+    expect(o.document.payment_proofs).toBe(false);
+    expect(isSingleFile("document", o)).toBe(true);
+    // With an Umsatznachweis beside each document the export is a ZIP.
+    expect(isSingleFile("document", normalizeExportOptions({ document: { payment_proofs: true } }))).toBe(false);
     expect(() => normalizeExportOptions({ photo: { size: "huge" } })).toThrow(ExportOptionsError);
     expect(() => normalizeExportOptions({ meter: { from: "2026-05-01", to: "2026-01-01" } })).toThrow(ExportOptionsError);
     expect(() => normalizeExportOptions({ transaction: { columns: [] } })).toThrow(ExportOptionsError);

@@ -585,7 +585,8 @@ export interface PhotoExportOptions {
 }
 
 export interface ExportOptions {
-  document: { format: 'pdf' | 'zip' }
+  /** `payment_proofs`: an Umsatznachweis beside each document with linked bookings. */
+  document: { format: 'pdf' | 'zip'; payment_proofs?: boolean }
   transaction: {
     format: TableFormat
     columns: TransactionExportColumn[]

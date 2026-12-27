@@ -1621,6 +1621,48 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
 
 ---
 
+### FIN-STR-07 Zahlungsnachweise prüfen
+
+- **Wo:** Karte „Zahlungsnachweise {Jahr}“ über den Belegen
+- **Recht:** `finance.view` und `documents.view`
+- **Vorbedingung:** Ein Steuerjahr ist gewählt; Belege sind ausgelesen
+  (FIN-STR-06), sonst steht dort, wie viele noch offen sind.
+- **Schritte:**
+  1. Die Karte aufklappen. Der Kopf zählt die Belege, die eine Zahlung
+     zeigen müssen oder sollten, und wie viele davon belegt sind.
+  2. Je Beleg mit Lücke den Hinweis lesen (keine Zahlung, anderes Jahr,
+     bar, Sammelüberweisung ohne Anteil, Betrag weicht ab).
+  3. „Verknüpfen“ an einer vorgeschlagenen Buchung übernimmt den Vorschlag
+     des Belegabgleichs; die Karte lädt neu.
+  4. Unter „Steuerrelevante Buchungen ohne Beleg“ eine Buchung öffnen und
+     dort den Beleg verknüpfen.
+- **Ergebnis:** Jeder Beleg, für den das Finanzamt eine Zahlung sehen will,
+  hat eine Buchung des Jahres.
+- **Fehler und Grenzfälle:** Bei Handwerkern, haushaltsnahen
+  Dienstleistungen und Kinderbetreuung verlangt das Gesetz die Zahlung aufs
+  Konto, bar zählt dort nicht. Spenden, Kirchensteuer, Krankheitskosten und
+  Schulgeld brauchen keine, die Buchung hilft nur als Nachweis. Zahlungen
+  um den Jahreswechsel bekommen einen Hinweis auf die Zehn-Tage-Regel; die
+  App wendet sie nie selbst an.
+- **Test:** –
+
+### FIN-STR-08 Umsatznachweis zu einem Formularwert
+
+- **Wo:** Ausfüllhilfe (FIN-STR-03), unter jedem Wert mit Belegen
+- **Recht:** `finance.view` und `documents.view`
+- **Vorbedingung:** Die Belege des Werts haben verknüpfte Buchungen.
+- **Schritte:**
+  1. „Umsatznachweis“ unter dem Wert drücken.
+- **Ergebnis:** Ein PDF mit allen Zahlungen zu den Belegen dieses Werts,
+  je Konto mit Summe, der Summe des Jahres und dem Betrag fürs Formular.
+  Name `{Jahr}_{Bezeichnung}_Umsatznachweis.pdf`, so dass man es beim
+  Hochladen in ELSTER neben die Belege legen kann.
+- **Fehler und Grenzfälle:** Bei Handwerkern und Dienstleistern ist nur der
+  Anteil der Arbeitskosten begünstigt; weicht die Zahlung vom Formularwert
+  ab, sagt das PDF das als Hinweis. Konten, die man nicht sehen darf,
+  fehlen im PDF.
+- **Test:** –
+
 ## BET: Betriebe (`/finanzen/betriebe`)
 
 Liste der Betriebe im steuerlichen Sinn (verpachtete Landwirtschaft,
@@ -2165,6 +2207,8 @@ fertig, fehlgeschlagen).
 | FIN-STR-04 | Wert bestätigen oder korrigieren | write | – |
 | FIN-STR-05 | Ausfüllhilfe als PDF ablegen | documents.upload | – |
 | FIN-STR-06 | Belegwerte nachlesen | data.manage | – |
+| FIN-STR-07 | Zahlungsnachweise prüfen | view | – |
+| FIN-STR-08 | Umsatznachweis zu einem Formularwert | view | – |
 | FIN-BET-01 | Betrieb anlegen | view | – |
 | FIN-BET-02 | Betrieb öffnen | view | – |
 | FIN-BTD-01 | Stammdaten bearbeiten oder löschen | view | – |

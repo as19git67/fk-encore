@@ -17,6 +17,7 @@ import Message from 'primevue/message'
 import Tag from 'primevue/tag'
 import { getTaxWorksheet, storeTaxWorksheetPdf, type TaxWorksheet, type TaxWorksheetPdfResult } from '../../api/assistant'
 import { confirmTaxValue, correctTaxValue } from '../../api/documents'
+import { downloadFieldPaymentProofPdf } from '../../api/finance'
 import { formatCurrency } from '../../utils/financeFormat'
 import { eurosToCents, groupFormValues, TAX_VALUE_STATUS_LABEL, taxValueSeverity } from '../../utils/taxFormValues'
 
@@ -28,6 +29,8 @@ const props = defineProps<{
   canStore: boolean
   /** May confirm and correct the values read off the documents. */
   canEdit?: boolean
+  /** May read bookings, so the Umsatznachweis of a value can be downloaded. */
+  canProof?: boolean
 }>()
 const emit = defineEmits<{ 'update:visible': [value: boolean] }>()
 
@@ -36,6 +39,19 @@ const loading = ref(false)
 const error = ref('')
 const storing = ref(false)
 const stored = ref<TaxWorksheetPdfResult | null>(null)
+
+/** The value whose Umsatznachweis is being made, as `key|owner`. */
+const proofing = ref<string | null>(null)
+async function downloadProof(key: string, owner: string) {
+  proofing.value = `${key}|${owner}`
+  try {
+    await downloadFieldPaymentProofPdf(props.year, key, owner, props.personId)
+  } catch (err: any) {
+    error.value = err?.message ?? 'Umsatznachweis konnte nicht erstellt werden'
+  } finally {
+    proofing.value = null
+  }
+}
 
 /** The worksheet's amounts are EUR. */
 function eur(n: number): string {
@@ -228,6 +244,17 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
                       </div>
                     </li>
                   </ul>
+                  <Button
+                    v-if="canProof && v.contributions.length"
+                    label="Umsatznachweis"
+                    icon="pi pi-file-pdf"
+                    text
+                    size="small"
+                    class="proof-btn"
+                    :loading="proofing === `${v.key}|${v.owner}`"
+                    v-tooltip.top="'PDF mit den Zahlungen zu diesen Belegen und ihrer Summe'"
+                    @click="downloadProof(v.key, v.owner)"
+                  />
                   <span v-if="v.form_note" class="sub">Vordruck: {{ v.form_note }}</span>
                   <span v-for="n in v.notes" :key="n" class="sub">{{ n }}</span>
                 </td>

@@ -844,6 +844,22 @@ export const BENCH_CASES: BenchCase[] = [
     },
   },
   {
+    id: "payment-proofs-gaps",
+    title: "Zahlungsnachweise prüfen",
+    question: "Kann ich für die Steuer 2025 bei allen Handwerkerrechnungen die Zahlung belegen?",
+    expect: [{ tool: "payment_proofs", args: { year: 2025 } }],
+    answerMatches: "Malerbetrieb",
+    results: {
+      payment_proofs: {
+        year: 2025, documents_total: 3, documents_ok: 2,
+        documents: [
+          { document_id: 41, title: "Rechnung Malerbetrieb Beispiel", payment: "required", expected: 1190, paid: 0, hints: ["No booking of 2025 is linked; for § 35a the payment to an account is required."] },
+        ],
+        bookings: [],
+      },
+    },
+  },
+  {
     id: "capital-income-forecast",
     title: "Erwartete Zinsen je Bank",
     question: "Wie viele Zinsen bekomme ich dieses Jahr noch, und reicht mein Freistellungsauftrag bei der Musterbank?",

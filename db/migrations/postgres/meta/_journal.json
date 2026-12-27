@@ -2374,6 +2374,13 @@
       "when": 1793000300000,
       "tag": "0339_assistant_user_pref",
       "breakpoints": true
+    },
+    {
+      "idx": 340,
+      "version": "7",
+      "when": 1793000400000,
+      "tag": "0340_transaction_document_share",
+      "breakpoints": true
     }
   ]
 }

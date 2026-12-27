@@ -36,6 +36,14 @@ export interface EvidenceKind {
   /** For the model: how to recognise it. */
   recognise: string;
   fields: readonly EvidenceField[];
+  /**
+   * Whether a booking should show the money flowed (documentation/plans/
+   * zahlungsnachweis.md): `required` where the law makes payment to the
+   * provider's account a condition (§ 35a Abs. 5, § 10 Abs. 1 Nr. 5 EStG),
+   * `useful` where the Finanzamt may ask for it; absent for certificates the
+   * issuer sends anyway (payslip, bank, insurer).
+   */
+  payment?: "required" | "useful";
   /** Pairs of values that cannot both be right; each returns a reason or null. */
   checks?: readonly ((v: Readonly<Record<string, number>>) => string | null)[];
 }
@@ -142,6 +150,7 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
   },
   {
     key: "handwerkerrechnung",
+    payment: "required",
     name: "Handwerkerrechnung",
     sections: ["haushaltsnahe"],
     documentTypes: ["rechnung", "beleg"],
@@ -156,6 +165,7 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
   },
   {
     key: "dienstleistungsrechnung",
+    payment: "required",
     name: "Rechnung haushaltsnahe Dienstleistung",
     sections: ["haushaltsnahe"],
     documentTypes: ["rechnung", "beleg"],
@@ -180,6 +190,7 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
   },
   {
     key: "zuwendungsbestaetigung",
+    payment: "useful",
     name: "Zuwendungsbestätigung (Spendenquittung)",
     sections: ["sonderausgaben"],
     documentTypes: ["bescheinigung", "beleg"],
@@ -191,6 +202,7 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
   },
   {
     key: "kirchensteuerbescheid",
+    payment: "useful",
     name: "Kirchensteuerbescheid",
     sections: ["sonderausgaben"],
     documentTypes: ["bescheid"],
@@ -202,6 +214,7 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
   },
   {
     key: "krankheitskosten",
+    payment: "useful",
     name: "Rechnung Krankheitskosten",
     sections: ["aussergewoehnliche"],
     documentTypes: ["rechnung", "beleg", "rezept"],
@@ -210,6 +223,7 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
   },
   {
     key: "krankheitskosten_erstattung",
+    payment: "useful",
     name: "Erstattung Krankheitskosten",
     sections: ["aussergewoehnliche"],
     documentTypes: ["abrechnung", "bescheid", "mitteilung"],
@@ -218,6 +232,7 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
   },
   {
     key: "kinderbetreuung",
+    payment: "required",
     name: "Rechnung Kinderbetreuung",
     sections: ["anlage-kind"],
     documentTypes: ["rechnung", "bescheinigung", "bescheid", "abrechnung"],
@@ -229,6 +244,7 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
   },
   {
     key: "schulgeld",
+    payment: "useful",
     name: "Schulgeldbescheinigung",
     sections: ["anlage-kind"],
     documentTypes: ["rechnung", "bescheinigung"],

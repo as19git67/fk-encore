@@ -42,7 +42,8 @@ interface OkResponse { ok: boolean }
  * to the depot row derived from this booking — shown, not removable here.
  */
 interface TransactionDocumentLinkDTO { document_id: number; title: string | null; original_filename: string; via: 'manual' | 'depot' }
-interface DocumentTransactionLinkDTO { transaction_id: number; booking_date: string; amount: string; counterparty: string | null }
+/** `share`: the part of the booking that pays this document (Umsatznachweis); null = all of it. */
+interface DocumentTransactionLinkDTO { transaction_id: number; booking_date: string; amount: string; counterparty: string | null; share: string | null }
 interface DocumentSuggestionsResponse { items: DocumentSuggestionDTO[] }
 interface TransactionDocumentLinksResponse { items: TransactionDocumentLinkDTO[] }
 interface DocumentTransactionLinksResponse { items: DocumentTransactionLinkDTO[] }
@@ -143,7 +144,7 @@ export const documentTransactionLinks = api({ expose: true, method: 'GET', path:
   const auth = getAuthData()!; requirePermission(auth, 'finance.view')
   await loadVisibleDocument(Number(auth.userID), documentId)
   let rows
-  try { rows = await db.execute<{ transaction_id: number; booking_date: string; amount: string; counterparty: string | null }>(sql`SELECT t.id AS transaction_id, t.booking_date, t.amount, t.counterparty FROM finance_transaction_document l JOIN finance_transaction t ON t.id = l.transaction_id WHERE l.document_id = ${documentId}`) } catch (err: any) { if (err?.code === '42P01' || err?.cause?.code === '42P01') return { items: [] }; throw err }
+  try { rows = await db.execute<{ transaction_id: number; booking_date: string; amount: string; counterparty: string | null; share: string | null }>(sql`SELECT t.id AS transaction_id, t.booking_date, t.amount, t.counterparty, l.share FROM finance_transaction_document l JOIN finance_transaction t ON t.id = l.transaction_id WHERE l.document_id = ${documentId}`) } catch (err: any) { if (err?.code === '42P01' || err?.cause?.code === '42P01') return { items: [] }; throw err }
   // node-postgres hands back int8 as a string, and finance_transaction.id is
   // a bigserial — so these arrive as "1", not 1. Without the coercion the
   // `allowed` check below compared numbers against strings and this endpoint
