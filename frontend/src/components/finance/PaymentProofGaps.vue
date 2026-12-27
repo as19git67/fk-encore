@@ -9,7 +9,7 @@ import { computed, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
 import Tag from 'primevue/tag'
-import { decideDocumentMatch, getPaymentProofGaps, type PaymentProofGaps } from '../../api/finance'
+import { decideDocumentMatch, getPaymentProofGaps, linkAllPremiumDebits, type PaymentProofGaps } from '../../api/finance'
 import { formatCurrency } from '../../utils/financeFormat'
 
 const props = defineProps<{
@@ -50,6 +50,26 @@ async function link(suggestionId: number) {
   }
 }
 
+const premiumBusy = ref(false)
+const premiumNote = ref<string | null>(null)
+
+/** Versicherungsscheine and Beitragsrechnungen: the server finds their debits. */
+async function linkPremiums() {
+  premiumBusy.value = true
+  premiumNote.value = null
+  try {
+    const res = await linkAllPremiumDebits()
+    premiumNote.value = res.documents === 0
+      ? 'Keine Versicherungsbelege gefunden.'
+      : `${res.linked} Abbuchung${res.linked === 1 ? '' : 'en'} zu ${res.documents} Versicherungsbeleg${res.documents === 1 ? '' : 'en'} verknüpft.`
+    await load()
+  } catch (err: any) {
+    error.value = err?.message ?? 'Abbuchungen konnten nicht gesucht werden'
+  } finally {
+    premiumBusy.value = false
+  }
+}
+
 const day = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`
 const euro = (cents: number) => formatCurrency(cents / 100)
 
@@ -79,6 +99,18 @@ const allGood = computed(() => gaps.value !== null && missing.value === 0)
         Für Handwerker, Dienstleistungen im Haushalt und Kinderbetreuung verlangt das Finanzamt eine Zahlung aufs Konto.
         Zu jedem Beleg gibt es auf seiner Seite den Umsatznachweis als PDF.
       </p>
+      <div class="gaps__premiums">
+        <Button
+          label="Versicherungsbeiträge verknüpfen"
+          icon="pi pi-link"
+          size="small"
+          text
+          :loading="premiumBusy"
+          v-tooltip.bottom="'Sucht zu jedem Versicherungsschein und jeder Beitragsrechnung die Abbuchungen (Versicherungsnummer, Mandat, KI-Modell) und verknüpft sie'"
+          @click="linkPremiums"
+        />
+        <span v-if="premiumNote" class="gaps__muted">{{ premiumNote }}</span>
+      </div>
       <p v-if="gaps.unread" class="gaps__hint">
         {{ gaps.unread === 1 ? 'Ein Beleg ist' : `${gaps.unread} Belege sind` }} noch nicht ausgelesen; ob dort eine Zahlung nötig ist, steht noch nicht fest.
       </p>
@@ -135,6 +167,12 @@ const allGood = computed(() => gaps.value !== null && missing.value === 0)
 </template>
 
 <style scoped>
+.gaps__premiums {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
 .gaps {
   display: flex;
   flex-direction: column;

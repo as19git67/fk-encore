@@ -67,6 +67,33 @@ The evidence kind `versicherungsbeitrag` carries `amountFrom: "bookings"`:
 - Reading needs `finance.view`; without it the value stays open, and only
   bookings on accounts the reader may read count.
 
+### Linking the debits
+
+The value is only worth something once the debits are linked, and the
+ordinary match (amount and date around the document date) never finds a
+2025 debit for a Versicherungsschein of 2023. So the server links them
+itself (`finance/premium-links.ts`, rules in `premium-link-match.ts`),
+surest step first:
+
+1. The document's own numbers (Versicherungs-, Vertrags-, Kundennummer from
+   `reference_numbers`, at least six characters with a digit) in the
+   purpose, mandate or end-to-end reference of a debit.
+2. Every debit of the same SEPA mandate (creditor id plus mandate
+   reference), also after a premium change; a Beleg that already has links
+   continues its mandates the same way.
+3. Without either, the local model picks from at most 15 recurring debits
+   (same mandate, else same payee and IBAN) the one that pays the Beleg.
+   Its pick is linked only when a debit of it equals a premium the Beleg
+   states, to the cent; otherwise its newest debit becomes a suggestion, and
+   accepting it links the rest of the mandate.
+
+It runs after the `tax_values` reading found such a Beleg (outside the job's
+model slot), for every new booking (steps 1 and 2 only, no model), after an
+accepted suggestion, and on request: „Abbuchungen suchen“ on the Beleg,
+„Versicherungsbeiträge verknüpfen“ on the Zahlungsnachweise card. Only
+accounts the Beleg's owner may read are searched. A pair the user unlinked
+by hand is stored as a rejected suggestion and never linked again.
+
 ## Where it lives
 
 - Calculation without the database: `finance/payment-proof-calc.ts`

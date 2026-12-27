@@ -171,6 +171,8 @@ async function holdersAndJoint(userId: number, year: number): Promise<{ joint: b
 
 export interface ProofWithHolders extends PaymentProof {
   holders: ProofHolders;
+  /** A Beleg paid in instalments (a premium): the server links its debits itself. */
+  recurring?: boolean;
 }
 
 /** The Umsatznachweis of one Beleg; the year is its tax year, else that of its latest payment. */
@@ -190,7 +192,7 @@ export async function documentProof(viewer: ProofViewer, documentId: number, yea
     bookings,
     joint,
   });
-  return { ...proof, holders };
+  return { ...proof, holders, recurring: !!doc.recurring };
 }
 
 /** A form value as `documents.getTaxFormValues` gives it, as much as the proof reads. */

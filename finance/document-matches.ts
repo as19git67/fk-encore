@@ -10,6 +10,7 @@ import { loadVisibleDocument } from '../documents/visibility'
 import { documentTextPreview } from '../documents/text-preview'
 import { fetchTagsForDocuments } from '../documents/tags'
 import { enrichDocumentsOfBookings } from './depot-document-enrichment'
+import { linkAllPremiumBookings, linkPremiumBookings, rememberUnlinked } from './premium-links'
 
 interface SuggestDocumentsParams { transaction_ids: number[] }
 interface DecideSuggestionParams { id: number; outcome: 'accepted' | 'rejected' | 'ignored' }
@@ -171,6 +172,8 @@ export const unlinkDocument = api({ expose: true, method: 'POST', path: '/financ
   if (!(await readableTransactionIds(Number(auth.userID), [transaction_id])).length) throw APIError.permissionDenied('Keine Berechtigung für diese Buchung')
   await loadVisibleDocument(Number(auth.userID), document_id)
   await db.execute(sql`DELETE FROM finance_transaction_document WHERE transaction_id = ${transaction_id} AND document_id = ${document_id}`)
+  // The server links premium debits by itself; one the user took off stays off.
+  await rememberUnlinked(transaction_id, document_id)
   return { ok: true }
 })
 
@@ -261,4 +264,21 @@ export const expireDocumentSuggestions = api({ expose: true, method: 'POST', pat
   const { markExpiredSuggestionsIgnored } = await import('./document-match.service')
   await markExpiredSuggestionsIgnored()
   return { ok: true }
+})
+
+interface PremiumLinkResponse { via: string; linked: number }
+interface PremiumLinkAllResponse { documents: number; linked: number }
+
+/** Finds and links the debits of one insurance premium Beleg (premium-links.ts). */
+export const linkPremiumDebits = api({ expose: true, method: 'POST', path: '/finance/documents/:documentId/premium-links', auth: true }, async ({ documentId }: { documentId: number }): Promise<PremiumLinkResponse> => {
+  const auth = getAuthData()!; requirePermission(auth, 'finance.view')
+  const doc = await loadVisibleDocument(Number(auth.userID), documentId)
+  if (doc.user_id !== Number(auth.userID)) throw APIError.permissionDenied('Nur der Besitzer des Belegs kann Buchungen verknüpfen lassen')
+  return linkPremiumBookings(documentId)
+})
+
+/** The same for all of the caller's premium Belege. */
+export const linkAllPremiumDebits = api({ expose: true, method: 'POST', path: '/finance/premium-links', auth: true }, async (): Promise<PremiumLinkAllResponse> => {
+  const auth = getAuthData()!; requirePermission(auth, 'finance.view')
+  return linkAllPremiumBookings(Number(auth.userID))
 })

@@ -178,6 +178,9 @@ const taxCatalog = ref<TaxSectionCatalogEntry[]>([])
 const subjectPeople = ref<SubjectPerson[]>([])
 const loading = ref(true)
 const linkedTransactions = ref<LinkedBooking[]>([])
+async function reloadLinkedTransactions() {
+  linkedTransactions.value = await getDocumentTransactionLinks(docId.value).catch(() => linkedTransactions.value)
+}
 function onLinkShare(transactionId: number, share: string | null) {
   linkedTransactions.value = linkedTransactions.value.map(t => t.transaction_id === transactionId ? { ...t, share } : t)
 }
@@ -1235,6 +1238,7 @@ onBeforeUnmount(() => {
           @open="(id) => router.push({ name: 'finance-transaction-detail', params: { id } })"
           @unlink="requestUnlinkTransaction"
           @share="onLinkShare"
+          @relinked="reloadLinkedTransactions"
         />
 
         <div class="meta-form">

@@ -1584,7 +1584,15 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
   geändert hat). Ohne verknüpfte Abbuchung steht der Beleg unter „Nicht
   übernommen“; hochgerechnet wird nie. Ein Versicherungsschein aus einem
   früheren Jahr zählt in jedem Jahr, in dem Abbuchungen mit ihm verknüpft
-  sind. Ein korrigierter Wert gilt statt der Summe.
+  sind. Ein korrigierter Wert gilt statt der Summe. Die Abbuchungen
+  verknüpft der Server selbst: über die Versicherungsnummer im
+  Verwendungszweck, dann alle Lastschriften desselben Mandats; ohne Nummer
+  wählt das KI-Modell die passende regelmäßige Lastschrift, verknüpft wird
+  sie nur, wenn ihr Betrag dem Beitrag im Beleg entspricht, sonst steht sie
+  als Vorschlag da. Nachholen lässt sich das mit „Abbuchungen suchen“ auf
+  der Belegseite und „Versicherungsbeiträge verknüpfen“ unter
+  „Zahlungsnachweise“. Eine von Hand getrennte Abbuchung verknüpft der
+  Server nie wieder.
 - **Test:** –
 
 ### FIN-STR-04 Wert bestätigen oder korrigieren
