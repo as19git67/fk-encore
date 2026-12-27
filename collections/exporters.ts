@@ -39,6 +39,9 @@ import { getPhotoDiskPath } from "../photo/photo.service";
 import { buildCollectionPdf, type CollectionPdfMember } from "../documents/collection-pdf";
 import { exportSourcePath } from "../documents/collection-export";
 import { latestQuotes } from "../finance/quote-store";
+import { documentProof } from "../finance/payment-proof";
+import { paymentProofPdfBytes } from "../finance/payment-proof-pdf";
+import { getPermissionsForUser } from "../user/user.service";
 import {
   TYPE_FOLDERS,
   safeFileName,
@@ -213,6 +216,7 @@ const exportDocuments: Exporter = async (ctx) => {
     const left = new Set(built.skipped.map((s) => s.document_id));
     for (const s of built.skipped) out.skipped.push({ entity_type: "document", entity_id: s.document_id, reason: s.reason });
     for (const m of members) out.index.push(indexFor(ctx, "document", m.document_id, left.has(m.document_id) ? null : name));
+    await addPaymentProofs(ctx, members.filter((m) => !left.has(m.document_id)).map((m) => ({ id: m.document_id, base: m.title })), out, new Set([name]));
     return out;
   }
 
@@ -220,6 +224,7 @@ const exportDocuments: Exporter = async (ctx) => {
   // stays out here too; redactions only exist in the PDF, so a document with
   // blacked-out parts does not go out as its original.
   const taken = new Set<string>();
+  const written: { id: number; base: string }[] = [];
   for (const row of rows) {
     if (!row.included) {
       out.skipped.push({ entity_type: "document", entity_id: row.id, reason: "switched_off" });
@@ -241,9 +246,36 @@ const exportDocuments: Exporter = async (ctx) => {
     const name = joinPath(ctx.folder, uniqueName(safeFileName(row.original_filename, `dokument-${row.id}`), taken));
     out.files.push({ name, mime: row.mime_type, source: row.disk_path });
     out.index.push(indexFor(ctx, "document", row.id, name));
+    written.push({ id: row.id, base: name.slice(name.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "") });
   }
+  await addPaymentProofs(ctx, written, out, taken);
   return out;
 };
+
+/**
+ * One Umsatznachweis beside each document that has linked bookings the
+ * reader may see, named after the document so the two sort together
+ * (documentation/plans/zahlungsnachweis.md). Without finance.view the
+ * option does nothing.
+ */
+async function addPaymentProofs(
+  ctx: ExportContext,
+  docs: { id: number; base: string }[],
+  out: TypeExport,
+  taken: Set<string>,
+): Promise<void> {
+  if (!ctx.options.document.payment_proofs || docs.length === 0) return;
+  const permissions = await getPermissionsForUser(ctx.userId);
+  if (!permissions.includes("finance.view") || !permissions.includes("documents.view")) return;
+  const viewer = { userId: ctx.userId, financeAdmin: permissions.includes("finance.admin") };
+  const today = new Date().toISOString().slice(0, 10);
+  for (const doc of docs) {
+    const proof = await documentProof(viewer, doc.id);
+    if (!proof || (proof.accounts.length === 0 && proof.other_years.length === 0)) continue;
+    const name = joinPath(ctx.folder, uniqueName(`${safeFileName(doc.base, `dokument-${doc.id}`)}_Umsatznachweis.pdf`, taken));
+    out.files.push({ name, mime: "application/pdf", bytes: await paymentProofPdfBytes(proof, today) });
+  }
+}
 
 // ─── Photos and albums ──────────────────────────────────────────────────────
 

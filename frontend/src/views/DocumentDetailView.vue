@@ -77,6 +77,7 @@ import {
   type DocumentCollectionDetail,
 } from '../api/collections'
 import { getDocumentTransactionLinks, unlinkTransactionDocument } from '../api/finance'
+import PaymentProofSection, { type LinkedBooking } from '../components/documents/PaymentProofSection.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -176,7 +177,10 @@ const groups = ref<GroupSummary[]>([])
 const taxCatalog = ref<TaxSectionCatalogEntry[]>([])
 const subjectPeople = ref<SubjectPerson[]>([])
 const loading = ref(true)
-const linkedTransactions = ref<Array<{ transaction_id: number; booking_date: string; amount: string; counterparty: string | null }>>([])
+const linkedTransactions = ref<LinkedBooking[]>([])
+function onLinkShare(transactionId: number, share: string | null) {
+  linkedTransactions.value = linkedTransactions.value.map(t => t.transaction_id === transactionId ? { ...t, share } : t)
+}
 const openedFromTransactionId = computed(() => {
   const value = Number(route.query.fromTransaction)
   return Number.isSafeInteger(value) && value > 0 ? value : null
@@ -1223,29 +1227,15 @@ onBeforeUnmount(() => {
           <span>{{ doc.summary }}</span>
         </div>
 
-        <div v-if="linkedTransactions.length && openedFromTransactionId === null" class="linked-tx-section">
-          <span class="label">Verknüpfte Buchungen</span>
-          <div class="linked-tx-list">
-            <div v-for="tx in linkedTransactions" :key="tx.transaction_id" class="linked-tx-row">
-              <Button
-                :label="`${tx.counterparty ?? 'Buchung'} · ${tx.amount}`"
-                size="small"
-                text
-                icon="pi pi-external-link"
-                class="linked-tx-btn"
-                @click="router.push({ name: 'finance-transaction-detail', params: { id: tx.transaction_id } })"
-              />
-              <Button
-                icon="pi pi-times"
-                size="small"
-                text
-                severity="secondary"
-                aria-label="Buchungsverknüpfung trennen"
-                @click="requestUnlinkTransaction(tx.transaction_id)"
-              />
-            </div>
-          </div>
-        </div>
+        <PaymentProofSection
+          v-if="openedFromTransactionId === null && (linkedTransactions.length || (doc.tax_role === 'beleg' && auth.hasPermission('finance.view')))"
+          :document-id="docId"
+          :links="linkedTransactions"
+          :finance="auth.hasPermission('finance.view')"
+          @open="(id) => router.push({ name: 'finance-transaction-detail', params: { id } })"
+          @unlink="requestUnlinkTransaction"
+          @share="onLinkShare"
+        />
 
         <div class="meta-form">
           <label>
@@ -1895,26 +1885,6 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.linked-tx-section {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  padding: 0.6rem 0.75rem;
-  background: color-mix(in srgb, var(--p-primary-color) 6%, transparent);
-  border: 1px solid var(--p-content-border-color);
-  border-radius: 6px;
-}
-.linked-tx-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-}
-.linked-tx-row {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-.linked-tx-btn { flex: 1; justify-content: flex-start; }
 
 .help-flyout__list {
   list-style: none;

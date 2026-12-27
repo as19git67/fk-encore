@@ -60,6 +60,11 @@ export const DEFAULT_TRANSACTION_COLUMNS: TransactionColumn[] = [
 export interface DocumentExportOptions {
   /** One PDF of all documents in order, or a ZIP of the original files. */
   format: "pdf" | "zip";
+  /**
+   * Beside the documents, one Umsatznachweis per document with linked
+   * bookings (documentation/plans/zahlungsnachweis.md). Needs finance.view.
+   */
+  payment_proofs: boolean;
 }
 
 export interface TransactionExportOptions {
@@ -111,7 +116,7 @@ export interface ExportOptions {
 }
 
 export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
-  document: { format: "pdf" },
+  document: { format: "pdf", payment_proofs: false },
   transaction: { format: "pdf", columns: DEFAULT_TRANSACTION_COLUMNS, group_by_account: true, account_order: [] },
   photo: { size: "original", strip_metadata: false },
   album: { size: "original", strip_metadata: false },
@@ -187,7 +192,10 @@ export function normalizeExportOptions(raw: unknown): ExportOptions {
   if (from && to && from > to) throw new ExportOptionsError("meter.from must not be after meter.to");
 
   return {
-    document: { format: pick(doc.format, ["pdf", "zip"] as const, "pdf", "document.format") },
+    document: {
+      format: pick(doc.format, ["pdf", "zip"] as const, "pdf", "document.format"),
+      payment_proofs: flag(doc.payment_proofs, false),
+    },
     transaction: {
       format: pick(tx.format, TABLE_FORMATS, "pdf", "transaction.format"),
       columns,
@@ -207,7 +215,8 @@ export function normalizeExportOptions(raw: unknown): ExportOptions {
 export function isSingleFile(type: CollectionEntityType | "home", options: ExportOptions): boolean {
   switch (type) {
     case "document":
-      return options.document.format === "pdf";
+      // With the proofs beside them, the documents are more than one file.
+      return options.document.format === "pdf" && !options.document.payment_proofs;
     case "photo":
     case "album":
       return false;

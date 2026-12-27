@@ -470,11 +470,42 @@ für den Cloud-Lehrer (`documents.edit`), Hilfe zu den Aktionen, Löschen
 
 ### DOK-DET-19 Verknüpfte Buchung öffnen oder trennen
 
-- **Wo:** Abschnitt „Verknüpfte Buchungen“ (nur wenn vorhanden): Knopf mit
-  Empfänger und Betrag, daneben „×“
+- **Wo:** Abschnitt „Verknüpfte Buchungen“ (wenn vorhanden, bei einem
+  Steuerbeleg mit `finance.view` immer, dann „Zahlung“): Knopf mit
+  Empfänger und Datum, Betrag, daneben „%“ und „×“
 - **Ergebnis:** Knopf öffnet die Buchung in den Finanzen; „×“ fragt
   „Verknüpfung zu dieser Buchung wirklich trennen?“ und entfernt die
-  Verknüpfung, die Buchung bleibt.
+  Verknüpfung, die Buchung bleibt. Darunter steht, was im Steuerjahr
+  gezahlt wurde, und was das Finanzamt bemängeln könnte (keine Zahlung,
+  anderes Jahr, bar, Betrag weicht ab).
+- **Test:** –
+
+### DOK-DET-24 Anteil einer Sammelüberweisung eintragen
+
+- **Wo:** „%“ neben einer verknüpften Buchung
+- **Recht:** `finance.view`
+- **Schritte:**
+  1. „%“ drücken, den Betrag eintragen, der diesen Beleg bezahlt.
+  2. Mit Enter oder dem Haken speichern. Der volle Betrag löscht den
+     Anteil wieder.
+- **Ergebnis:** Summe und Umsatznachweis rechnen nur den Anteil, die Zeile
+  zeigt „Anteil von …“.
+- **Fehler und Grenzfälle:** Ein Anteil über der Buchung, oder Anteile
+  aller Belege zusammen über der Buchung, werden abgelehnt.
+- **Test:** –
+
+### DOK-DET-25 Umsatznachweis herunterladen
+
+- **Wo:** „Umsatznachweis“ rechts im Abschnitt der verknüpften Buchungen
+- **Recht:** `finance.view`
+- **Vorbedingung:** Mindestens eine verknüpfte Buchung.
+- **Ergebnis:** Ein PDF neben dem Beleg: je Konto (Bank, IBAN, Inhaber) die
+  Buchungen mit Datum, Valuta, Empfänger, Verwendungszweck und Betrag, die
+  Summe des Steuerjahres, der Betrag fürs Formular und die Hinweise.
+  Zahlungen anderer Jahre stehen getrennt und zählen nicht. Jede Seite sagt
+  im Fuß, dass das PDF aus den Kontoumsätzen erstellt ist und kein Dokument
+  der Bank. Beim Export einer Sammelmappe legt „Umsatznachweis je Dokument“
+  dasselbe PDF neben jedes Dokument.
 - **Test:** –
 
 ### DOK-DET-20 Verwandte Dokumente
@@ -1166,6 +1197,8 @@ Admin-Karten: „Dokument-Verarbeitung“, „Herkunftsordner nachtragen“,
 | DOK-DET-21 | Herkunft, Briefkopf, Text | view | – |
 | DOK-DET-22 | Duplikat-Hinweis | view | – |
 | DOK-DET-23 | Textdokument Ansicht/Bearbeiten | view/edit | – |
+| DOK-DET-24 | Anteil einer Sammelüberweisung | finance.view | – |
+| DOK-DET-25 | Umsatznachweis herunterladen | finance.view | – |
 | DOK-UPL-01 | Dateien wählen oder ziehen | upload | documents.spec.ts |
 | DOK-UPL-02 | Hochladen | upload | – |
 | DOK-UPL-03 | Warteschlange aufräumen | upload | – |

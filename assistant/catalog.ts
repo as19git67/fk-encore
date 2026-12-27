@@ -23,6 +23,7 @@ import { BUSINESS_TOOLS } from "./tools/business";
 import { DEPOT_TOOLS } from "./tools/depot";
 import { DOCUMENT_TOOLS } from "./tools/documents";
 import { EXEMPTION_TOOLS } from "./tools/exemption-orders";
+import { PAYMENT_PROOF_TOOLS } from "./tools/payment-proof";
 import { FINANCE_TOOLS } from "./tools/finance";
 import { HOME_READ_TOOLS } from "./tools/home";
 import { METER_TOOLS } from "./tools/meters";
@@ -37,6 +38,7 @@ export const HAND_TOOLS: ToolSpec[] = [
   ...DEPOT_TOOLS,
   ...BUSINESS_TOOLS,
   ...EXEMPTION_TOOLS,
+  ...PAYMENT_PROOF_TOOLS,
   ...DOCUMENT_TOOLS,
   listTags,
   ...PHOTO_TOOLS,

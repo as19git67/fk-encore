@@ -153,7 +153,7 @@ const singleFile = computed(() => {
   if (!o || groups.value.length !== 1) return false
   const only = groups.value[0]!.key
   if (only === 'photo' || only === 'album') return false
-  if (only === 'document') return o.document.format === 'pdf'
+  if (only === 'document') return o.document.format === 'pdf' && !o.document.payment_proofs
   return true
 })
 
@@ -519,6 +519,10 @@ function timeLabel(iso: string): string {
                     ? 'Alle Dokumente in einem PDF, mit der Seitenauswahl und den Schwärzungen der Mappe.'
                     : 'Die Dateien wie hochgeladen. Dokumente mit Schwärzungen bleiben draußen, sie gibt es nur im PDF.' }}
                 </p>
+                <label v-if="auth.hasPermission('finance.view')" class="exp-check">
+                  <Checkbox v-model="options.document.payment_proofs" binary />
+                  <span>Umsatznachweis je Dokument (PDF der verknüpften Buchungen mit Summe, als eigene Datei daneben)</span>
+                </label>
               </template>
 
               <template v-else-if="g.key === 'transaction'">

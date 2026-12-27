@@ -2239,7 +2239,7 @@ export async function decideDocumentMatch(id: number, outcome: 'accepted' | 'rej
  */
 export interface TransactionDocumentLink { document_id: number; title: string | null; original_filename: string; via: 'manual' | 'depot' }
 export async function getTransactionDocumentLinks(transactionId: number) { const response = await apiFetch<{ items: TransactionDocumentLink[] }>(`/finance/transactions/${transactionId}/documents`); return response.items }
-export async function getDocumentTransactionLinks(documentId: number) { const response = await apiFetch<{ items: Array<{ transaction_id: number; booking_date: string; amount: string; counterparty: string | null }> }>(`/finance/documents/${documentId}/transactions`); return response.items }
+export async function getDocumentTransactionLinks(documentId: number) { const response = await apiFetch<{ items: Array<{ transaction_id: number; booking_date: string; amount: string; counterparty: string | null; share?: string | null }> }>(`/finance/documents/${documentId}/transactions`); return response.items }
 export async function getDocumentMatchMetrics() { return apiFetch<{ high: Record<string, number>; medium: Record<string, number>; low: Record<string, number> }>('/finance/document-matches/metrics') }
 
 export interface ReceiptEnrichmentItem {
@@ -3626,4 +3626,119 @@ export async function putChurchTax(role: 'self' | 'spouse', churchTaxPct: number
     method: 'PUT',
     body: JSON.stringify({ role, church_tax_pct: churchTaxPct }),
   })
+}
+
+// ── Umsatznachweis (documentation/plans/zahlungsnachweis.md) ─────────────
+
+export type PaymentProofHintKind =
+  | 'no_payment' | 'cash' | 'cash_required' | 'other_year' | 'turn_of_year' | 'shared_unsplit' | 'shares_exceed'
+  | 'manual' | 'paid_differs' | 'form_differs' | 'spouse_account' | 'foreign_currency' | 'card'
+
+export interface PaymentProofHint {
+  kind: PaymentProofHintKind
+  serious: boolean
+  text: string
+  document_id: number | null
+}
+
+export interface PaymentProofRow {
+  transaction_id: number
+  document_ids: number[]
+  refs: string[]
+  booking_date: string
+  value_date: string | null
+  counterparty: string | null
+  counterparty_iban: string | null
+  purpose: string | null
+  amount_cents: number
+  counted_cents: number
+  currency: string
+  source: 'bank' | 'manual' | 'cash'
+  share_note: string | null
+}
+
+export interface PaymentProofAccount {
+  account_id: number
+  label: string
+  iban: string | null
+  bank_name: string | null
+  kind: string
+  rows: PaymentProofRow[]
+  sum_cents: number
+}
+
+export interface PaymentProof {
+  year: number
+  title: string
+  subject: string | null
+  documents: { ref: string; id: number; title: string; paid_cents: number; expected_cents: number | null; form_cents: number | null; form_label: string | null }[]
+  accounts: PaymentProofAccount[]
+  sum_cents: number
+  other_years: PaymentProofRow[]
+  form_cents: number | null
+  form_label: string | null
+  hints: PaymentProofHint[]
+}
+
+export interface PaymentProofGaps {
+  year: number
+  documents_total: number
+  documents_ok: number
+  documents: {
+    document_id: number
+    title: string
+    evidence_kind_name: string | null
+    payment: 'required' | 'useful'
+    paid_cents: number
+    expected_cents: number | null
+    hints: PaymentProofHint[]
+    suggestions: { suggestion_id: number; transaction_id: number; booking_date: string; amount: string; counterparty: string | null; score: number }[]
+  }[]
+  bookings: { transaction_id: number; booking_date: string; amount: string; counterparty: string | null; purpose: string | null; account_label: string }[]
+  unread: number
+}
+
+export async function getDocumentPaymentProof(documentId: number): Promise<PaymentProof> {
+  return apiFetch(`/finance/payment-proof/documents/${documentId}`)
+}
+
+export async function getPaymentProofGaps(year: number, personId?: number | null): Promise<PaymentProofGaps> {
+  const q = new URLSearchParams({ year: String(year) })
+  if (personId) q.set('person_id', String(personId))
+  return apiFetch(`/finance/payment-proof/gaps?${q}`)
+}
+
+export async function setDocumentLinkShare(transactionId: number, documentId: number, share: number | null): Promise<{ share: string | null }> {
+  return apiFetch('/finance/document-matches/share', {
+    method: 'POST',
+    body: JSON.stringify({ transaction_id: transactionId, document_id: documentId, share }),
+  })
+}
+
+/** Fetches a PDF with the bearer token and hands it to the browser as a download. */
+async function downloadPdf(path: string, fallbackName: string): Promise<void> {
+  const token = localStorage.getItem('auth_token')
+  const resp = await fetch(`${API_BASE_URL}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    cache: 'no-store',
+  })
+  if (!resp.ok) throw new Error(`PDF konnte nicht erstellt werden (${resp.status})`)
+  const blob = await resp.blob()
+  const match = /filename="([^"]+)"/.exec(resp.headers.get('Content-Disposition') ?? '')
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = match?.[1] ?? fallbackName
+  anchor.click()
+  URL.revokeObjectURL(url)
+}
+
+export async function downloadDocumentPaymentProofPdf(documentId: number): Promise<void> {
+  return downloadPdf(`/finance/payment-proof/documents/${documentId}/pdf`, `Umsatznachweis-${documentId}.pdf`)
+}
+
+export async function downloadFieldPaymentProofPdf(year: number, key: string, owner: string, personId?: number | null): Promise<void> {
+  const q = new URLSearchParams({ year: String(year), key, owner })
+  if (personId) q.set('person_id', String(personId))
+  return downloadPdf(`/finance/payment-proof/field/pdf?${q}`, `${year}_Umsatznachweis.pdf`)
 }
