@@ -3,6 +3,7 @@ import db from '../db/database'
 import { documentReceiptExtraction, documents, financeDocumentMatchSuggestion, financeTransaction, financeTransactionDocument } from '../db/schema'
 import { documentMatchDateRange, extractDocumentAmount, resolveDocumentMatchAmount, scoreDocumentMatch, type MatchScore } from './document-matcher'
 import { realtime } from '~encore/clients'
+import { linkNewBookingToPremiums, linkPremiumBookingsQuietly } from './premium-links'
 
 export type MatchOutcome = 'pending' | 'accepted' | 'rejected' | 'ignored'
 
@@ -21,6 +22,8 @@ async function structuredReceiptAmounts(documentIds: number[]): Promise<Map<numb
 export async function createSuggestionsForTransaction(transactionId: number) {
   const [transaction] = await db.select().from(financeTransaction).where(eq(financeTransaction.id, transactionId)).limit(1)
   if (!transaction) return []
+  // A debit that continues an insurance premium: linked straight away.
+  await linkNewBookingToPremiums(transactionId).catch(err => console.warn(`[finance] premium link of tx=${transactionId} failed: ${(err as Error).message}`))
   const dateRange = documentMatchDateRange(transaction.booking_date)
   if (!dateRange) return []
   const candidates = await db.select().from(documents).where(and(
@@ -44,6 +47,8 @@ export async function decideSuggestion(id: number, outcome: Exclude<MatchOutcome
     await tx.update(financeDocumentMatchSuggestion).set({ outcome, decided_at: new Date().toISOString() }).where(eq(financeDocumentMatchSuggestion.id, id))
     if (outcome === 'accepted') await tx.insert(financeTransactionDocument).values({ transaction_id: suggestion.transaction_id, document_id: suggestion.document_id }).onConflictDoNothing()
   })
+  // An accepted debit of an insurance premium brings the rest of its mandate.
+  if (outcome === 'accepted') void linkPremiumBookingsQuietly(suggestion.document_id)
   return true
 }
 

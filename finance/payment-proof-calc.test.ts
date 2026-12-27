@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPaymentProof, countedCents, expectedOf, nearTurnOfYear, type ProofBooking, type ProofDocument } from "./payment-proof-calc";
+import { amountChanges, buildPaymentProof, countedCents, describeChange, expectedOf, nearTurnOfYear, paidInYear, type ProofBooking, type ProofDocument } from "./payment-proof-calc";
 
 function doc(over: Partial<ProofDocument> = {}): ProofDocument {
   return {
@@ -189,5 +189,47 @@ describe("helpers", () => {
     expect(expectedOf([{ field: "arbeitskosten", cents: 800, isAmount: true }, { field: "rechnungsbetrag", cents: 1200, isAmount: true }])).toBe(1200);
     expect(expectedOf([{ field: "betreuung", cents: 800, isAmount: true }, { field: "verpflegung", cents: 200, isAmount: true }])).toBe(1000);
     expect(expectedOf([{ field: "bargeld", cents: 0, isAmount: false }])).toBeNull();
+  });
+});
+
+describe("premiums paid in instalments", () => {
+  const monthly = (months: number[], cents: (m: number) => number, year = 2026) =>
+    months.map((m) => booking({ booking_date: `${year}-${String(m).padStart(2, "0")}-01`, value_date: null, amount_cents: -cents(m) }));
+  const raised = (m: number) => (m < 7 ? 1290 : 1410);
+  const premiumDoc = doc({ evidence_kind: "versicherungsbeitrag", evidence_kind_name: "Beitragsrechnung Versicherung", payment: "useful", expected_cents: null, form_cents: null, form_label: null });
+
+  it("sums the year's bookings and names where the premium changed", () => {
+    const paid = paidInYear(2026, 1, [...monthly([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], raised), ...monthly([12], raised, 2025)]);
+    expect(paid.cents).toBe(6 * 1290 + 6 * 1410);
+    expect(paid.count).toBe(12);
+    expect(paid.changes.map((c) => describeChange(c).replace(/\s/g, " "))).toEqual(["ab 01.07.2026 14,10 € statt 12,90 €"]);
+  });
+
+  it("deducts a refund and applies the share of a link", () => {
+    const refund = booking({ booking_date: "2026-05-02", amount_cents: 500 });
+    const shared = booking({ booking_date: "2026-06-01", amount_cents: -3000, share_cents: 1000 });
+    expect(paidInYear(2026, 1, [...monthly([1, 2], () => 1290), refund, shared]).cents).toBe(2 * 1290 - 500 + 1000);
+  });
+
+  it("sees no change in irregular or too few payments", () => {
+    expect(amountChanges([{ date: "2026-01-01", cents: 100 }, { date: "2026-02-01", cents: 200 }])).toEqual([]);
+    const wild = [1, 2, 3, 4, 5, 6].map((m) => ({ date: `2026-0${m}-01`, cents: m * 100 }));
+    expect(amountChanges(wild)).toEqual([]);
+  });
+
+  it("puts the change on the proof and does not compare the year with one instalment", () => {
+    const proof = buildPaymentProof({ year: 2026, title: "Beitrag", documents: [premiumDoc], bookings: monthly([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], raised), joint: true });
+    expect(proof.sum_cents).toBe(-(6 * 1290 + 6 * 1410));
+    expect(proof.hints.map((h) => h.kind)).toEqual(["amount_changed"]);
+    expect(proof.hints[0]!.text.replace(/\s/g, " ")).toMatch(/ab 01\.07\.2026 14,10 € statt 12,90 €/);
+  });
+
+  it("lists a Versicherungsschein's other years without calling them misplaced, the turn of the year apart", () => {
+    const bookings = [...monthly([11, 12], () => 1290, 2025), ...monthly([1, 2, 3], () => 1290)];
+    bookings[1]!.booking_date = "2025-12-30";
+    const proof = buildPaymentProof({ year: 2026, title: "Beitrag", documents: [{ ...premiumDoc, recurring: true }], bookings, joint: true });
+    expect(proof.sum_cents).toBe(-3 * 1290);
+    expect(proof.other_years).toHaveLength(2);
+    expect(proof.hints.map((h) => h.kind)).toEqual(["turn_of_year"]);
   });
 });

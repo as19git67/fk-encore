@@ -11,6 +11,7 @@ import Message from 'primevue/message'
 import {
   downloadDocumentPaymentProofPdf,
   getDocumentPaymentProof,
+  linkPremiumDebits,
   setDocumentLinkShare,
   type PaymentProof,
 } from '../../api/finance'
@@ -35,6 +36,8 @@ const emit = defineEmits<{
   open: [transactionId: number]
   unlink: [transactionId: number]
   share: [transactionId: number, share: string | null]
+  /** The server linked debits: the parent reloads the links. */
+  relinked: []
 }>()
 
 const proof = ref<PaymentProof | null>(null)
@@ -43,6 +46,35 @@ const downloading = ref(false)
 const editing = ref<number | null>(null)
 const draft = ref<number | null>(null)
 const saving = ref(false)
+const searching = ref(false)
+const searchNote = ref<string | null>(null)
+
+const SEARCH_NOTES: Record<string, string> = {
+  reference: 'über die Versicherungsnummer',
+  mandate: 'über das Lastschriftmandat',
+  model: 'vom KI-Modell erkannt, Beitrag stimmt',
+}
+
+/** A premium Beleg: let the server find its debits (number, mandate, model). */
+async function findDebits() {
+  searching.value = true
+  searchNote.value = null
+  try {
+    const res = await linkPremiumDebits(props.documentId)
+    if (res.linked > 0) {
+      searchNote.value = `${res.linked} Abbuchung${res.linked === 1 ? '' : 'en'} verknüpft (${SEARCH_NOTES[res.via] ?? res.via}).`
+      emit('relinked')
+    } else if (res.via === 'suggested') {
+      searchNote.value = 'Eine passende Lastschrift gefunden, der Betrag weicht aber ab: sie steht als Vorschlag auf der Buchung.'
+    } else {
+      searchNote.value = res.via === 'none' ? 'Keine passenden Abbuchungen gefunden.' : 'Nichts Neues gefunden.'
+    }
+  } catch (err: any) {
+    error.value = err?.message ?? 'Abbuchungen konnten nicht gesucht werden'
+  } finally {
+    searching.value = false
+  }
+}
 
 async function load() {
   if (!props.finance) return
@@ -110,7 +142,18 @@ async function download() {
         v-tooltip.bottom="'PDF mit den Buchungen und der Summe, zum Beleg fürs Finanzamt'"
         @click="download"
       />
+      <Button
+        v-if="finance && proof?.recurring"
+        label="Abbuchungen suchen"
+        icon="pi pi-search"
+        size="small"
+        text
+        :loading="searching"
+        v-tooltip.bottom="'Sucht die Lastschriften dieses Beitrags über Versicherungsnummer, Mandat oder das KI-Modell und verknüpft sie'"
+        @click="findDebits"
+      />
     </div>
+    <p v-if="searchNote" class="proof__note">{{ searchNote }}</p>
 
     <ul v-if="links.length" class="proof__list">
       <li v-for="tx in links" :key="tx.transaction_id" class="proof__row">
@@ -196,6 +239,11 @@ async function download() {
   background: color-mix(in srgb, var(--p-primary-color) 6%, transparent);
   border: 1px solid var(--p-content-border-color);
   border-radius: 6px;
+}
+.proof__note {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--p-text-muted-color);
 }
 .proof__head {
   display: flex;

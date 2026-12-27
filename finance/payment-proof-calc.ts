@@ -67,6 +67,12 @@ export interface ProofDocument {
   form_label: string | null;
   /** Whose the Beleg is, from its Bezugspersonen. */
   persons: ("self" | "spouse")[];
+  /**
+   * A premium Beleg (Versicherungsschein, Beitragsrechnung) that serves every
+   * year it is paid in: payments of other years are its other years, not a
+   * misplaced payment.
+   */
+  recurring?: boolean;
 }
 
 export interface ProofRow {
@@ -115,7 +121,8 @@ export type ProofHintKind =
   | "form_differs"
   | "spouse_account"
   | "foreign_currency"
-  | "card";
+  | "card"
+  | "amount_changed";
 
 export interface ProofHint {
   kind: ProofHintKind;
@@ -178,6 +185,55 @@ export function nearTurnOfYear(date: string, year: number): boolean {
 
 function hint(kind: ProofHintKind, text: string, document_id: number | null = null, serious = false): ProofHint {
   return { kind, serious, text, document_id };
+}
+
+/** Where a recurring payment changed its amount within the year. */
+export interface AmountChange {
+  /** The first booking with the new amount. */
+  date: string;
+  before_cents: number;
+  after_cents: number;
+}
+
+/** Fewer payments than this are no series whose amount could change. */
+const MIN_SERIES = 3;
+/** More runs than this are irregular payments, not a premium that changed. */
+const MAX_RUNS = 4;
+
+/**
+ * The changes of a series of payments, oldest first: a premium raised in
+ * July is one change. Irregular payments (fewer than three, or more than
+ * four different runs) give none — there is no premium to speak of.
+ */
+export function amountChanges(payments: readonly { date: string; cents: number }[]): AmountChange[] {
+  const sorted = [...payments].filter((p) => p.cents > 0).sort((a, b) => a.date.localeCompare(b.date));
+  if (sorted.length < MIN_SERIES) return [];
+  const changes: AmountChange[] = [];
+  for (let i = 1; i < sorted.length; i++) {
+    const before = sorted[i - 1]!.cents;
+    const after = sorted[i]!.cents;
+    if (Math.abs(after - before) > 1) changes.push({ date: sorted[i]!.date, before_cents: before, after_cents: after });
+  }
+  return changes.length + 1 > MAX_RUNS ? [] : changes;
+}
+
+export function describeChange(c: AmountChange): string {
+  return `ab ${day(c.date)} ${euro(c.after_cents)} statt ${euro(c.before_cents)}`;
+}
+
+/**
+ * What the bookings of `year` paid for one Beleg: the money that left
+ * (refunds deducted, share applied as in the proof), how many bookings, and
+ * where the amount changed.
+ */
+export function paidInYear(year: number, documentId: number, bookings: readonly ProofBooking[]): { cents: number; count: number; changes: AmountChange[] } {
+  const mine = bookings.filter((b) => b.document_id === documentId && b.booking_date.startsWith(`${year}-`));
+  const counted = mine.map((b) => ({ date: b.booking_date.slice(0, 10), cents: -(b.share_cents === null ? b.amount_cents : countedCents(b)) }));
+  return {
+    cents: counted.reduce((s, c) => s + c.cents, 0),
+    count: counted.length,
+    changes: amountChanges(counted),
+  };
 }
 
 export interface ProofInput {
@@ -308,6 +364,13 @@ export function buildPaymentProof(input: ProofInput): PaymentProof {
     }
     for (const r of mine.filter((x) => !x.row.booking_date.startsWith(`${year}-`))) {
       const paidYear = Number(r.row.booking_date.slice(0, 4));
+      if (d.recurring) {
+        // Only the turn of the year can move one of its payments into this year.
+        if (nearTurnOfYear(r.row.booking_date, year)) {
+          hints.push(hint("turn_of_year", `Die Zahlung vom ${day(r.row.booking_date)} liegt innerhalb von zehn Tagen um den Jahreswechsel: ist sie für ${year} fällig, gehört sie nach § 11 Abs. 2 Satz 2 EStG ins Jahr ${year}, sonst ins Jahr ${paidYear}.`, d.id));
+        }
+        continue;
+      }
       hints.push(hint("other_year", `${name(d.id)}: die Zahlung vom ${day(r.row.booking_date)} fällt ins Jahr ${paidYear} und zählt nach dem Abflussprinzip (§ 11 EStG) dort, nicht ${year}.`, d.id));
       if (nearTurnOfYear(r.row.booking_date, year)) {
         hints.push(hint("turn_of_year", `Die Zahlung vom ${day(r.row.booking_date)} liegt innerhalb von zehn Tagen um den Jahreswechsel: ist sie regelmäßig wiederkehrend (z. B. ein Beitrag) und für ${year} fällig, gehört sie nach § 11 Abs. 2 Satz 2 EStG doch ins Jahr ${year}.`, d.id));
@@ -320,6 +383,10 @@ export function buildPaymentProof(input: ProofInput): PaymentProof {
           ? `${name(d.id)}: gezahlt ${euro(paid)} im Jahr ${year}, der Beleg nennt ${euro(d.expected_cents)}. Teilzahlung, Skonto, Erstattung oder eine Zahlung fehlt.`
           : `${name(d.id)}: gezahlt ${euro(paid)}, der Beleg nennt nur ${euro(d.expected_cents)}. Ist eine fremde Buchung verknüpft oder fehlt ein Anteil?`, d.id));
       }
+    }
+    const changes = amountChanges(mineInYear.map((r) => ({ date: r.row.booking_date, cents: -r.row.counted_cents })));
+    if (changes.length) {
+      hints.push(hint("amount_changed", `${name(d.id)}: der Betrag hat sich im Jahr geändert, ${changes.map(describeChange).join(", ")}. Die Summe zählt jede Zahlung, wie sie gebucht wurde.`, d.id));
     }
     if (mine.some((r) => r.booking.source === "manual")) {
       hints.push(hint("manual", `${name(d.id)}: mindestens eine Buchung wurde von Hand erfasst und stammt nicht von der Bank. Lege bei Nachfrage den Kontoauszug der Bank bei.`, d.id));

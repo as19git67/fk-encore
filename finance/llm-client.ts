@@ -588,3 +588,21 @@ export async function extractStatementPositions(text: string): Promise<Record<st
   }
   return resp;
 }
+
+// -----------------------------------------------------------------------
+// /json-prompt (which debit pays an insurance premium, premium-links.ts)
+// -----------------------------------------------------------------------
+
+/** A plain JSON question; the caller validates the answer. */
+export async function jsonPrompt(prompt: string, system: string, maxTokens: number): Promise<Record<string, unknown>> {
+  const resp = await postJson<JsonPromptRequest, Record<string, unknown>>("/json-prompt", {
+    prompt,
+    system,
+    temperature: 0,
+    max_tokens: maxTokens,
+  });
+  if (!resp || typeof resp !== "object") {
+    throw new LlmAnswerUnusableError("/json-prompt returned no object", null);
+  }
+  return resp;
+}

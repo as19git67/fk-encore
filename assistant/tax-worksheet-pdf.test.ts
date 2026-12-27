@@ -13,7 +13,7 @@ type Contribution = FormValue["contributions"][number];
 
 const contribution = (id: number, title: string, cents: number, status: Contribution["status"] = "read", valueCents = cents): Contribution => ({
   value_id: id, document_id: id, document_title: title, evidence_kind: "lohnsteuerbescheinigung", evidence_kind_name: "Lohnsteuerbescheinigung",
-  field_label: "Bruttoarbeitslohn", cents, value_cents: valueCents, printed: null, quote: null, page: null, status, note: null,
+  field_label: "Bruttoarbeitslohn", cents, value_cents: valueCents, printed: null, quote: null, page: null, status, note: null, basis: null,
 });
 
 const value = (over: Partial<FormValue>): FormValue => ({

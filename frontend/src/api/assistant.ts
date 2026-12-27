@@ -599,6 +599,8 @@ export interface TaxFormContribution {
   page: number | null
   status: TaxValueStatus
   note: string | null
+  /** Where `cents` comes from when not read off the Beleg: "Summe von 12 Abbuchungen 2025; ab …". */
+  basis: string | null
 }
 
 /** One field of the form for one owner (amounts in cents). */

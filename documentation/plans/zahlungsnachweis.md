@@ -35,6 +35,65 @@ PDF is called "Umsatznachweis" and never looks like a bank's statement.
 - **Spouse's account.** In a joint assessment payments from the spouse's
   account count; otherwise a hint names the Drittaufwand.
 
+## Premiums paid in instalments
+
+Insurances without an annual certificate (Haftpflicht, Unfall,
+Risikoleben, Berufsunfähigkeit, Kranken-Zusatztarife) have only a
+Versicherungsschein or a Beitragsrechnung with the premium per instalment.
+The evidence kind `versicherungsbeitrag` carries `amountFrom: "bookings"`:
+
+- The form value is the sum of the linked bookings of the tax year
+  (refunds deducted, shares applied), never the instalment times twelve.
+  Without a linked booking in the year the value stays under „Nicht
+  übernommen“ with the reason; a value the user corrected wins.
+- A Beleg of an earlier year counts in every year it has linked bookings
+  in: a Versicherungsschein from 2023 serves 2025. Its payments of other
+  years are its other years, so the proof lists them without the
+  "other year" hint (the turn of the year apart).
+- The instalment is not compared with the year (`expected_cents` and
+  `form_cents` stay empty on the proof).
+- Where the amount of a series of at least three payments changes (at most
+  four different amounts), the worksheet and the proof name it: „ab
+  01.07.2025 14,10 € statt 12,90 €“ (`amountChanges`, hint
+  `amount_changed`).
+- Flags send a health top-up to the Wahlleistungen (Zeile 22 / 27) and BU to
+  Zeile 45 (Kz 501); the rest goes to Zeile 46 (Kz 502), one column for the
+  return. The Basis of a full private health insurance is never read off an
+  invoice (`kv_basis`): it is on the insurer's certificate.
+- § 10 Abs. 4 EStG: next to these values the worksheet says whether the
+  Basis-KV/PV already uses up the Höchstbetrag (1.900 € with a tax-free
+  subsidy, 2.800 € without, summed for spouses), so the value has no
+  effect, or how much is left.
+- Reading needs `finance.view`; without it the value stays open, and only
+  bookings on accounts the reader may read count.
+
+### Linking the debits
+
+The value is only worth something once the debits are linked, and the
+ordinary match (amount and date around the document date) never finds a
+2025 debit for a Versicherungsschein of 2023. So the server links them
+itself (`finance/premium-links.ts`, rules in `premium-link-match.ts`),
+surest step first:
+
+1. The document's own numbers (Versicherungs-, Vertrags-, Kundennummer from
+   `reference_numbers`, at least six characters with a digit) in the
+   purpose, mandate or end-to-end reference of a debit.
+2. Every debit of the same SEPA mandate (creditor id plus mandate
+   reference), also after a premium change; a Beleg that already has links
+   continues its mandates the same way.
+3. Without either, the local model picks from at most 15 recurring debits
+   (same mandate, else same payee and IBAN) the one that pays the Beleg.
+   Its pick is linked only when a debit of it equals a premium the Beleg
+   states, to the cent; otherwise its newest debit becomes a suggestion, and
+   accepting it links the rest of the mandate.
+
+It runs after the `tax_values` reading found such a Beleg (outside the job's
+model slot), for every new booking (steps 1 and 2 only, no model), after an
+accepted suggestion, and on request: „Abbuchungen suchen“ on the Beleg,
+„Versicherungsbeiträge verknüpfen“ on the Zahlungsnachweise card. Only
+accounts the Beleg's owner may read are searched. A pair the user unlinked
+by hand is stored as a rejected suggestion and never linked again.
+
 ## Where it lives
 
 - Calculation without the database: `finance/payment-proof-calc.ts`

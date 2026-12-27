@@ -2263,6 +2263,10 @@ export async function dismissReceiptEnrichment(transactionId: number): Promise<{
 }
 
 export async function unlinkTransactionDocument(transaction_id: number, document_id: number) { return apiFetch<{ ok: boolean }>('/finance/document-matches/unlink', { method: 'POST', body: JSON.stringify({ transaction_id, document_id }) }) }
+/** Lets the server find and link the debits of an insurance premium Beleg. */
+export async function linkPremiumDebits(documentId: number) { return apiFetch<{ via: string; linked: number }>(`/finance/documents/${documentId}/premium-links`, { method: 'POST' }) }
+/** The same for all of the caller's premium Belege. */
+export async function linkAllPremiumDebits() { return apiFetch<{ documents: number; linked: number }>('/finance/premium-links', { method: 'POST' }) }
 export async function linkDocumentsToTransactions(transaction_ids: number[], document_ids: number[]) { return apiFetch<{ linked: number }>('/finance/document-matches/link', { method: 'POST', body: JSON.stringify({ transaction_ids, document_ids }) }) }
 
 // ----------------------------------------------------------------------
@@ -3632,7 +3636,7 @@ export async function putChurchTax(role: 'self' | 'spouse', churchTaxPct: number
 
 export type PaymentProofHintKind =
   | 'no_payment' | 'cash' | 'cash_required' | 'other_year' | 'turn_of_year' | 'shared_unsplit' | 'shares_exceed'
-  | 'manual' | 'paid_differs' | 'form_differs' | 'spouse_account' | 'foreign_currency' | 'card'
+  | 'manual' | 'paid_differs' | 'form_differs' | 'spouse_account' | 'foreign_currency' | 'card' | 'amount_changed'
 
 export interface PaymentProofHint {
   kind: PaymentProofHintKind
@@ -3678,6 +3682,8 @@ export interface PaymentProof {
   form_cents: number | null
   form_label: string | null
   hints: PaymentProofHint[]
+  /** A Beleg paid in instalments (a premium): the server links its debits itself. */
+  recurring?: boolean
 }
 
 export interface PaymentProofGaps {

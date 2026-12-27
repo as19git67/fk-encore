@@ -70,7 +70,7 @@ export function kennzahlSheet(form: WorksheetForm | null): KennzahlSheet {
       let from = "";
       if (v.contributions.length === 1) {
         const c = v.contributions[0]!;
-        from = c.document_title + (c.cents !== c.value_cents ? ` (Hälfte von ${euroCents(c.value_cents)})` : "");
+        from = c.document_title + (c.basis ? ` (${c.basis})` : c.cents !== c.value_cents ? ` (Hälfte von ${euroCents(c.value_cents)})` : "");
       } else if (v.contributions.length > 1) {
         const n = out.appendix.length + 1;
         out.appendix.push({
@@ -79,7 +79,7 @@ export function kennzahlSheet(form: WorksheetForm | null): KennzahlSheet {
           lines: v.contributions.map((c) => ({
             document: `${c.document_title} (Nr. ${c.document_id})`,
             part: c.field_label,
-            amount: euroCents(c.cents) + (c.cents !== c.value_cents ? ` (Hälfte von ${euroCents(c.value_cents)})` : ""),
+            amount: euroCents(c.cents) + (c.basis ? ` (${c.basis})` : c.cents !== c.value_cents ? ` (Hälfte von ${euroCents(c.value_cents)})` : ""),
             state: STATE[c.status] ?? c.status,
           })),
           total: euroCents(v.cents),

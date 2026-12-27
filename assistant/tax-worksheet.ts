@@ -300,7 +300,7 @@ export function formText(w: TaxWorksheet): string[] {
       const prev = form.previous && v.previous_cents !== null ? ` | ${form.previous.year}: ${centsEur(v.previous_cents)}` : "";
       out.push(`    ${v.place} | ${v.label} | ${centsEur(v.cents)}${prev} | ${state}${v.prefilled ? " | prefilled by the Finanzamt, check only" : ""}`);
       for (const c of v.contributions) {
-        out.push(`      from document ${c.document_id} (${c.document_title}, ${c.evidence_kind_name}): ${c.field_label} ${centsEur(c.cents)}${c.cents !== c.value_cents ? ` (share of ${centsEur(c.value_cents)})` : ""}, ${STATUS_TEXT[c.status] ?? c.status}${c.page ? `, page ${c.page}` : ""}`);
+        out.push(`      from document ${c.document_id} (${c.document_title}, ${c.evidence_kind_name}): ${c.field_label} ${centsEur(c.cents)}${c.basis ? ` (year's value from the linked bookings: ${c.basis})` : c.cents !== c.value_cents ? ` (share of ${centsEur(c.value_cents)})` : ""}, ${STATUS_TEXT[c.status] ?? c.status}${c.page ? `, page ${c.page}` : ""}`);
       }
       if (v.form_note) out.push(`      form: ${v.form_note}`);
       for (const n of v.notes) out.push(`      note: ${n}`);

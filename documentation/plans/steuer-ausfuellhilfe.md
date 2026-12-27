@@ -76,6 +76,7 @@ printed on each, in the words the document uses:
 | Lohnsteuerbescheinigung | N, Vorsorgeaufwand | Nr. 3 Bruttoarbeitslohn, 4 Lohnsteuer, 5 Soli, 6/7 Kirchensteuer, 22a/b, 23a/b, 25–28 social insurance |
 | Jahressteuerbescheinigung der Bank | KAP | Kapitalerträge, darin Gewinne aus Aktienveräußerungen, Verluste (Aktien, sonstige), genutzter Sparer-Pauschbetrag, KapESt, Soli, KiSt, angerechnete ausländische Steuer |
 | Beitragsbescheinigung KV/PV | Vorsorgeaufwand | Basis-KV, PV, Wahlleistungen, Erstattungen |
+| Versicherungsschein / Beitragsrechnung (Haftpflicht, Unfall, Risikoleben, BU, KV-Zusatz) | Vorsorgeaufwand | Beitrag je Fälligkeit; the year's value is the sum of the linked bookings (`amountFrom: "bookings"`, see zahlungsnachweis.md) |
 | Rentenbezugsmitteilung / Rentenanpassung | R | Jahresbetrag der Rente, Rentenbeginn |
 | Handwerkerrechnung | haushaltsnahe | Arbeitskosten, Material, Rechnungsbetrag, Zahlungsart |
 | Nebenkostenabrechnung | haushaltsnahe | §35a-Anteile je Position (Dienstleistungen, Handwerker) |

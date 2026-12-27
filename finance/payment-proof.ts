@@ -140,7 +140,10 @@ export async function proofDocuments(viewer: ProofViewer, documentIds: readonly 
       const f = kind?.fields.find((x) => x.key === v.field);
       return { field: v.field, cents: Number(v.value), isAmount: f?.kind === "amount", formKey: f?.formKey ?? null, label: f?.label ?? v.field };
     });
-    const form = fields.filter((f) => f.isAmount && f.formKey);
+    // An instalment Beleg (a monthly premium) states one payment, not what
+    // the year should have paid: its bookings are the value, nothing to compare.
+    const instalment = kind?.amountFrom === "bookings";
+    const form = instalment ? [] : fields.filter((f) => f.isAmount && f.formKey);
     const own = persons.filter((p) => p.document_id === d.id).map((p) => p.relation);
     return {
       id: d.id,
@@ -149,10 +152,11 @@ export async function proofDocuments(viewer: ProofViewer, documentIds: readonly 
       evidence_kind: kind?.key ?? null,
       evidence_kind_name: kind?.name ?? null,
       payment: kind?.payment ?? null,
-      expected_cents: kind ? expectedOf(fields) : null,
+      expected_cents: kind && !instalment ? expectedOf(fields) : null,
       form_cents: form.length ? form.reduce((s, f) => s + f.cents, 0) : null,
       form_label: form.length === 1 ? form[0]!.label : null,
       persons: [...new Set(own.filter((r): r is "self" | "spouse" => r === "self" || r === "spouse"))],
+      recurring: instalment,
     };
   });
 }
@@ -167,6 +171,8 @@ async function holdersAndJoint(userId: number, year: number): Promise<{ joint: b
 
 export interface ProofWithHolders extends PaymentProof {
   holders: ProofHolders;
+  /** A Beleg paid in instalments (a premium): the server links its debits itself. */
+  recurring?: boolean;
 }
 
 /** The Umsatznachweis of one Beleg; the year is its tax year, else that of its latest payment. */
@@ -174,7 +180,9 @@ export async function documentProof(viewer: ProofViewer, documentId: number, yea
   const [doc] = await proofDocuments(viewer, [documentId]);
   if (!doc) return null;
   const bookings = await linkedBookings(viewer, [documentId]);
-  const proofYear = year ?? doc.tax_year ?? (bookings.length ? Number(bookings.at(-1)!.booking_date.slice(0, 4)) : new Date().getFullYear());
+  const latest = bookings.length ? Number(bookings.at(-1)!.booking_date.slice(0, 4)) : null;
+  // A Versicherungsschein serves every year it is paid in: show the latest.
+  const proofYear = year ?? (doc.recurring && latest !== null ? latest : doc.tax_year ?? latest ?? new Date().getFullYear());
   const { joint, holders } = await holdersAndJoint(viewer.userId, proofYear);
   const proof = buildPaymentProof({
     year: proofYear,
@@ -184,7 +192,7 @@ export async function documentProof(viewer: ProofViewer, documentId: number, yea
     bookings,
     joint,
   });
-  return { ...proof, holders };
+  return { ...proof, holders, recurring: !!doc.recurring };
 }
 
 /** A form value as `documents.getTaxFormValues` gives it, as much as the proof reads. */

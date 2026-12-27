@@ -35,8 +35,11 @@ import {
   userSubjectPersons,
 } from "../db/schema";
 import { requirePermission } from "../user/auth-handler";
-import { findEvidenceKind } from "./tax-evidence-kinds";
-import { CASH_REASON, mapToForm, type EvidenceValue, type EvidenceValueStatus, type ValueOwner } from "./tax-form-mapping";
+import { EVIDENCE_KINDS, findEvidenceKind } from "./tax-evidence-kinds";
+import { CASH_REASON, mapToForm, type EvidenceValue, type EvidenceValueStatus, type PaidInYear, type ValueOwner } from "./tax-form-mapping";
+import { linkedBookings } from "../finance/payment-proof";
+import { describeChange, paidInYear } from "../finance/payment-proof-calc";
+import { hasFinanceAdmin } from "../finance/account-acl";
 import { findFormField, formCatalogue, placeLabel } from "./tax-forms/catalogue";
 import { householdOwner, type LinkedPerson } from "./tax-values";
 import { TAX_SECTIONS } from "./tax-sections";
@@ -63,6 +66,12 @@ export interface TaxFormContribution {
   page: number | null;
   status: EvidenceValueStatus;
   note: string | null;
+  /**
+   * Where `cents` comes from when it is not the value read: "Summe von 12
+   * Abbuchungen 2025; ab 01.07.2025 14,10 € statt 12,90 €". Null for a value
+   * read off the Beleg.
+   */
+  basis: string | null;
 }
 
 export interface TaxFormValue {
@@ -216,6 +225,24 @@ export function ownerLabel(owner: string, joint: boolean, names: ReadonlyMap<str
   return owner;
 }
 
+/** Kinds whose year's value comes from the bookings: their Beleg serves every year it is paid in. */
+const BOOKING_KINDS = EVIDENCE_KINDS.filter((k) => k.amountFrom === "bookings").map((k) => k.key);
+
+/**
+ * A Beleg of an earlier year whose value comes from the bookings and that
+ * has linked bookings in `year`: a Versicherungsschein from 2023 still
+ * states the premium paid in 2025.
+ */
+function carriedInto(year: number) {
+  return and(
+    inArray(documentTaxValue.evidence_kind, BOOKING_KINDS),
+    sql`${documentTaxValue.tax_year} < ${year}`,
+    sql`EXISTS (SELECT 1 FROM finance_transaction_document l JOIN finance_transaction t ON t.id = l.transaction_id
+                 WHERE l.document_id = ${documentTaxValue.document_id}
+                   AND t.booking_date >= ${`${year}-01-01`} AND t.booking_date < ${`${year + 1}-01-01`})`,
+  );
+}
+
 async function storedValues(userId: number, year: number, personId: number | null): Promise<StoredValue[]> {
   const groupIds = await loadUserGroupIds(userId);
   return db
@@ -237,7 +264,7 @@ async function storedValues(userId: number, year: number, personId: number | nul
     .from(documentTaxValue)
     .innerJoin(documents, eq(documents.id, documentTaxValue.document_id))
     .where(and(
-      eq(documentTaxValue.tax_year, year),
+      BOOKING_KINDS.length ? or(eq(documentTaxValue.tax_year, year), carriedInto(year)) : eq(documentTaxValue.tax_year, year),
       visibleDocumentsWhere(userId, groupIds),
       returnCondition(personId),
     ))
@@ -314,15 +341,41 @@ async function documentsPaidByBank(rows: readonly StoredValue[]): Promise<Set<nu
   return new Set(linked.map((l) => l.document_id));
 }
 
+/** Who reads the bookings behind a value; null when the caller may not read bookings at all. */
+export interface FinanceReader {
+  financeAdmin: boolean;
+}
+
+/**
+ * What the bookings of the year paid per Beleg, for the kinds whose value
+ * comes from the bookings (premiums paid in instalments). Only bookings on
+ * accounts the caller may read count.
+ */
+async function documentsPaidInYear(userId: number, year: number, rows: readonly StoredValue[], finance: FinanceReader): Promise<Map<number, PaidInYear>> {
+  const docIds = [...new Set(rows.filter((r) => findEvidenceKind(r.evidence_kind)?.amountFrom === "bookings").map((r) => r.document_id))];
+  const out = new Map<number, PaidInYear>();
+  if (!docIds.length) return out;
+  const bookings = await linkedBookings({ userId, financeAdmin: finance.financeAdmin }, docIds);
+  for (const id of docIds) {
+    const paid = paidInYear(year, id, bookings);
+    out.set(id, { cents: paid.cents, count: paid.count, changes: paid.changes.map(describeChange) });
+  }
+  return out;
+}
+
 /** The value feeds a field of the form (not only a rule, like material or the invoice total). */
 function feedsForm(v: EvidenceValue): boolean {
   return !!findEvidenceKind(v.evidenceKind)?.fields.find((f) => f.key === v.field)?.formKey;
 }
 
 /** One year's stored values summed by field and owner. */
-async function yearMapping(userId: number, year: number, personId: number | null) {
+async function yearMapping(userId: number, year: number, personId: number | null, finance: FinanceReader | null) {
   const [rows, joint] = await Promise.all([storedValues(userId, year, personId), isJointReturn(userId, year, personId)]);
-  const [owners, paidByBank] = await Promise.all([currentOwners(userId, year, rows), documentsPaidByBank(rows)]);
+  const [owners, paidByBank, paidInYear] = await Promise.all([
+    currentOwners(userId, year, rows),
+    documentsPaidByBank(rows),
+    finance ? documentsPaidInYear(userId, year, rows, finance) : Promise.resolve(undefined),
+  ]);
   const evidence: EvidenceValue[] = rows.map((r) => ({
     id: r.id,
     documentId: r.document_id,
@@ -333,15 +386,20 @@ async function yearMapping(userId: number, year: number, personId: number | null
     status: r.status,
     quote: r.quote,
   }));
-  return { rows, joint, mapping: mapToForm(year, evidence, { joint, paidByBank }) };
+  return { rows, joint, mapping: mapToForm(year, evidence, { joint, paidByBank, ...(paidInYear ? { paidInYear } : {}) }) };
 }
 
 /** The year's values by form field, for the caller (or one of their Steuerakten). */
-export async function buildTaxFormValues(userId: number, year: number, personId: number | null = null): Promise<TaxFormValuesResponse> {
+export async function buildTaxFormValues(
+  userId: number,
+  year: number,
+  personId: number | null = null,
+  finance: FinanceReader | null = null,
+): Promise<TaxFormValuesResponse> {
   await checkOwnPerson(userId, personId);
   const [current, last, counts] = await Promise.all([
-    yearMapping(userId, year, personId),
-    yearMapping(userId, year - 1, personId),
+    yearMapping(userId, year, personId, finance),
+    yearMapping(userId, year - 1, personId, finance),
     readingCounts(userId, year, personId),
   ]);
   const { rows, joint, mapping } = current;
@@ -370,6 +428,7 @@ export async function buildTaxFormValues(userId: number, year: number, personId:
         page: r.page,
         status: r.status,
         note: r.note,
+        basis: c.basis ?? null,
       };
     });
     return {
@@ -531,7 +590,10 @@ export const getTaxFormValues = api(
   { expose: true, method: "GET", path: "/documents/tax/form-values", auth: true },
   async ({ year, tax_return_person }: TaxFormValuesParams): Promise<TaxFormValuesResponse> => {
     const userId = caller("documents.view");
-    return buildTaxFormValues(userId, checkYear(year), tax_return_person ?? null);
+    const auth = getAuthData()!;
+    // Values that come from bookings need the bookings; without finance.view they stay open.
+    const finance = auth.scope !== "media" && auth.permissions.includes("finance.view") ? { financeAdmin: hasFinanceAdmin(auth) } : null;
+    return buildTaxFormValues(userId, checkYear(year), tax_return_person ?? null, finance);
   },
 );
 

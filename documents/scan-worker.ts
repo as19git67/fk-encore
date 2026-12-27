@@ -43,6 +43,7 @@ import { AI_PRIORITY, withAiSlot, AiSlotTimeoutError, type AiModel } from "../ai
 import { notifyDocScanQueueChanged } from "./scan-queue-events";
 import { outbound } from "../lib/environment";
 import { runTaxValues } from "./tax-values";
+import { linkPremiumBookingsQuietly, PREMIUM_KINDS } from "../finance/premium-links";
 import { topUpPageWordsBackfill } from "./page-words-backfill";
 
 console.log("[boot] documents/scan-worker.ts: all imports resolved");
@@ -217,8 +218,13 @@ class DocumentScanWorker {
         await runPageWords(job.document_id);
         return;
       case "tax_values":
-        await runTaxValues(job.document_id);
+      {
+        const read = await runTaxValues(job.document_id);
+        // Not awaited: the job holds the model's slot, and the link may ask
+        // the model — it queues for the slot once this job has let go.
+        if (read?.kind && PREMIUM_KINDS.includes(read.kind)) void linkPremiumBookingsQuietly(job.document_id);
         return;
+      }
     }
   }
 
