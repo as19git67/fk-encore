@@ -84,6 +84,7 @@ printed on each, in the words the document uses:
 | Riester-/Rürup-Bescheinigung | AV, vorsorgeaufwand | Beiträge, Zulagenummer vorhanden |
 | Krankheitskosten, Pflege | aussergewoehnliche | Betrag, Erstattung durch Kasse |
 | Kita-/Betreuungsrechnung | anlage-kind | Betreuungskosten, ohne Verpflegung |
+| Kindergeldbescheid | anlage-kind | Betrag je Monat, festgesetzt ab, bis, aufgehoben ab; the year's claim (Zeile 6, Kz 15) is the months of the year the period covers times the year's rate of § 66 EStG (`amountFrom: "months"`, `documents/kindergeld.ts`), never the payout; a Bescheid of any year counts where its period reaches, the newer Bescheid wins where two overlap, and the sender stands beside the value as the Familienkasse of Zeile 7 |
 
 Each value has a key, its label on the document, a type and plausibility
 rules (Lohnsteuer < Bruttoarbeitslohn, Soli ≤ 5,5 % of the Lohnsteuer, …).

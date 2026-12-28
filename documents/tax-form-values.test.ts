@@ -31,7 +31,8 @@ const FOREIGN = 991665;
 const UNREAD = 991666;
 const LAST_LOHN = 991667;
 const LAST_SPENDE = 991668;
-const DOCS = [LOHN_A, LOHN_B, HANDWERK, FOREIGN, UNREAD, LAST_LOHN, LAST_SPENDE];
+const KINDERGELD = 991669;
+const DOCS = [LOHN_A, LOHN_B, HANDWERK, FOREIGN, UNREAD, LAST_LOHN, LAST_SPENDE, KINDERGELD];
 // Every query is the test user's, so other files' 2025 documents do not count.
 const YEAR = 2025;
 
@@ -229,6 +230,21 @@ describe("values by form field", () => {
     await db.execute(sql`UPDATE document_tax_value SET owner = 'none' WHERE document_id = ${LOHN_B}`);
     const r = await buildTaxFormValues(USER, YEAR);
     expect(r.values.find((v) => v.key === "n.bruttoarbeitslohn" && v.owner === "self")!.cents).toBe(3000000 + 1200000);
+  });
+
+  it("counts a Kindergeldbescheid of an earlier year in every year its period reaches, with the Familienkasse", async () => {
+    await insertDoc(KINDERGELD, USER, "Kindergeldbescheid", true, 2019);
+    await db.update(documents).set({ correspondent_display: "Familienkasse Musterstadt" }).where(eq(documents.id, KINDERGELD));
+    await value(KINDERGELD, "kindergeldbescheid", "monatsbetrag", 19400, "none", "read", { year: 2019, printed: "194,00" });
+    await value(KINDERGELD, "kindergeldbescheid", "ab_monat", 201905, "none", "read", { year: 2019, printed: "05/2019" });
+    const claim = (await buildTaxFormValues(USER, YEAR)).values.find((v) => v.key === "kind.kindergeld_anspruch")!;
+    expect(claim).toMatchObject({ owner: "child:?", cents: 12 * 25500, place: "Zeile 6 · Kz 15" });
+    expect(claim.contributions[0]).toMatchObject({ document_title: "Kindergeldbescheid", value_cents: 19400, cents: 12 * 25500 });
+    expect(claim.notes).toContain("Zeile 7: zuständige Familienkasse laut Bescheid: Familienkasse Musterstadt.");
+    // Before the period began the Bescheid is no loss and not listed.
+    const before = await buildTaxFormValues(USER, 2018);
+    expect(before.values.find((v) => v.key === "kind.kindergeld_anspruch")).toBeUndefined();
+    expect(before.skipped.some((s) => s.document_id === KINDERGELD)).toBe(false);
   });
 
   it("marks every place unchecked in a year without a catalogue of its own", async () => {

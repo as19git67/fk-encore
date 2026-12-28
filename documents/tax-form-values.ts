@@ -36,7 +36,7 @@ import {
 } from "../db/schema";
 import { requirePermission } from "../user/auth-handler";
 import { EVIDENCE_KINDS, findEvidenceKind } from "./tax-evidence-kinds";
-import { CASH_REASON, mapToForm, type EvidenceValue, type EvidenceValueStatus, type PaidInYear, type ValueOwner } from "./tax-form-mapping";
+import { CASH_REASON, OUTSIDE_PERIOD_REASON, mapToForm, type EvidenceValue, type EvidenceValueStatus, type PaidInYear, type ValueOwner } from "./tax-form-mapping";
 import { linkedBookings } from "../finance/payment-proof";
 import { describeChange, paidInYear } from "../finance/payment-proof-calc";
 import { hasFinanceAdmin } from "../finance/account-acl";
@@ -164,6 +164,7 @@ interface StoredValue {
   note: string | null;
   title: string | null;
   original_filename: string;
+  issuer: string | null;
 }
 
 const SECTION_NAMES = new Map<string, string>(TAX_SECTIONS.map((s) => [s.slug, s.name]));
@@ -228,6 +229,9 @@ export function ownerLabel(owner: string, joint: boolean, names: ReadonlyMap<str
 /** Kinds whose year's value comes from the bookings: their Beleg serves every year it is paid in. */
 const BOOKING_KINDS = EVIDENCE_KINDS.filter((k) => k.amountFrom === "bookings").map((k) => k.key);
 
+/** Kinds whose year's value comes from their period: a Kindergeldbescheid of any year may reach this one. */
+const PERIOD_KINDS = EVIDENCE_KINDS.filter((k) => k.amountFrom === "months").map((k) => k.key);
+
 /**
  * A Beleg of an earlier year whose value comes from the bookings and that
  * has linked bookings in `year`: a Versicherungsschein from 2023 still
@@ -260,11 +264,17 @@ async function storedValues(userId: number, year: number, personId: number | nul
       note: documentTaxValue.note,
       title: documents.title,
       original_filename: documents.original_filename,
+      issuer: documents.correspondent_display,
     })
     .from(documentTaxValue)
     .innerJoin(documents, eq(documents.id, documentTaxValue.document_id))
     .where(and(
-      BOOKING_KINDS.length ? or(eq(documentTaxValue.tax_year, year), carriedInto(year)) : eq(documentTaxValue.tax_year, year),
+      // Which of the period kinds reach the year, the mapping decides from their months.
+      or(
+        eq(documentTaxValue.tax_year, year),
+        ...(BOOKING_KINDS.length ? [carriedInto(year)] : []),
+        ...(PERIOD_KINDS.length ? [inArray(documentTaxValue.evidence_kind, PERIOD_KINDS)] : []),
+      ),
       visibleDocumentsWhere(userId, groupIds),
       returnCondition(personId),
     ))
@@ -386,7 +396,8 @@ async function yearMapping(userId: number, year: number, personId: number | null
     status: r.status,
     quote: r.quote,
   }));
-  return { rows, joint, mapping: mapToForm(year, evidence, { joint, paidByBank, ...(paidInYear ? { paidInYear } : {}) }) };
+  const issuers = new Map(rows.filter((r) => r.issuer && PERIOD_KINDS.includes(r.evidence_kind)).map((r) => [r.document_id, r.issuer!]));
+  return { rows, joint, mapping: mapToForm(year, evidence, { joint, paidByBank, issuers, ...(paidInYear ? { paidInYear } : {}) }) };
 }
 
 /** The year's values by form field, for the caller (or one of their Steuerakten). */
@@ -481,7 +492,7 @@ export async function buildTaxFormValues(
   const skipped: TaxFormSkipped[] = mapping.skipped
     // Values that only steer a rule (material, invoice total) are no loss,
     // read or not: nothing on the form waits for them.
-    .filter((s) => s.reason !== "feeds no form field" && !(s.reason === "rejected" && !feedsForm(s.value)))
+    .filter((s) => s.reason !== "feeds no form field" && s.reason !== OUTSIDE_PERIOD_REASON && !(s.reason === "rejected" && !feedsForm(s.value)))
     .map((s) => {
       const r = byId.get(s.value.id!)!;
       const cash = s.reason === CASH_REASON ? cashFlags.get(r.document_id) ?? null : null;

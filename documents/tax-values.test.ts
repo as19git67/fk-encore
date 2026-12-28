@@ -123,6 +123,39 @@ describe("checkReadValues", () => {
   });
 });
 
+describe("checkReadValues: months of a Kindergeldbescheid", () => {
+  const KG = findEvidenceKind("kindergeldbescheid")!;
+  // Synthetic Bescheid.
+  const text = [
+    "Familienkasse Musterstadt",
+    "Bescheid über Kindergeld, Kindergeldnummer 000FK000000",
+    "Für Ihr Kind wird Kindergeld ab Januar 2019 in Höhe von monatlich 194,00 € festgesetzt.",
+  ].join("\n");
+
+  it("keeps a month as printed and rejects one the text does not carry", () => {
+    const values = checkReadValues(KG, {
+      values: [
+        { field: "monatsbetrag", printed: "194,00", quote: "monatlich 194,00 €" },
+        { field: "ab_monat", printed: "Januar 2019", quote: "ab Januar 2019" },
+        { field: "bis_monat", printed: "12/2036", quote: null },
+        { field: "aufgehoben_ab", printed: "bald", quote: null },
+      ],
+    }, text);
+    expect(values.map((v) => [v.field, v.value, v.status, v.note])).toEqual([
+      ["monatsbetrag", 19400, "read", null],
+      ["ab_monat", 201901, "read", null],
+      ["bis_monat", 203612, "rejected", "Monat steht nicht im Text"],
+      ["aufgehoben_ab", 0, "rejected", "Monat nicht lesbar"],
+    ]);
+  });
+
+  it("lets the model answer months and amounts in one list", () => {
+    const schema = valuesSchema(KG) as { properties: { values: { items: { properties: { field: { enum: string[] } } } } } };
+    expect(schema.properties.values.items.properties.field.enum).toEqual(["monatsbetrag", "ab_monat", "bis_monat", "aufgehoben_ab"]);
+    expect(buildValuesPrompt(KG, 2025, text)).toContain('"ab_monat" (Monat und Jahr)');
+  });
+});
+
 describe("prompts", () => {
   it("offers only the candidate kinds and accepts only one of them", () => {
     const kinds = [LOHN, HANDWERK];

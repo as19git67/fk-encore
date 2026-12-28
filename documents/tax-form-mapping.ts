@@ -14,6 +14,7 @@
  */
 
 import { findEvidenceKind } from "./tax-evidence-kinds";
+import { describeMonths, kindergeldRate, monthsInYear, previousMonth } from "./kindergeld";
 import { formCatalogue, kennzahlFor, type FormField } from "./tax-forms/catalogue";
 
 export type EvidenceValueStatus = "read" | "rejected" | "confirmed" | "corrected";
@@ -98,6 +99,13 @@ export const NO_BOOKINGS_REASON =
 /** The caller cannot read bookings, so a value that comes from them cannot be summed. */
 export const NO_FINANCE_REASON = "Jahreswert aus den Abbuchungen: ohne Zugriff auf Finanzen nicht zu ermitteln.";
 
+/** A Beleg whose value comes from its period, with no start read. */
+export const NO_PERIOD_REASON =
+  "Anspruch aus dem Zeitraum: kein Beginn („festgesetzt ab“) gelesen. Ohne ihn lässt sich nicht sagen, welche Monate des Jahres er abdeckt.";
+
+/** A Beleg whose period does not reach the year: no loss, the worksheet leaves it out. */
+export const OUTSIDE_PERIOD_REASON = "Zeitraum des Bescheids reicht nicht in dieses Jahr";
+
 /** The full private health insurance: its Basis share is on the insurer's certificate, never on the invoice. */
 export const BASIS_KV_REASON =
   "Krankenvollversicherung: der Basisanteil steht in der Beitragsbescheinigung des Versicherers (die er auch dem Finanzamt meldet), nicht in der Beitragsrechnung.";
@@ -133,6 +141,25 @@ function flagsByDocument(values: readonly EvidenceValue[], paidByBank: ReadonlyS
     const flags = out.get(v.documentId) ?? new Map<string, number>();
     flags.set(v.field, v.value);
     out.set(v.documentId, flags);
+  }
+  return out;
+}
+
+/**
+ * The period each document's `month` fields set: from `ab_monat` to
+ * `bis_monat`, or to the month before `aufgehoben_ab`, whichever ends
+ * first; `to` null when the document names no end.
+ */
+function periodsByDocument(values: readonly EvidenceValue[]): Map<number, { from: number | null; to: number | null }> {
+  const out = new Map<number, { from: number | null; to: number | null }>();
+  for (const v of values) {
+    if (v.status === "rejected") continue;
+    if (findEvidenceKind(v.evidenceKind)?.fields.find((f) => f.key === v.field)?.kind !== "month") continue;
+    const period = out.get(v.documentId) ?? { from: null, to: null };
+    const end = v.field === "aufgehoben_ab" ? previousMonth(v.value) : v.field === "bis_monat" ? v.value : null;
+    if (v.field === "ab_monat") period.from = v.value;
+    if (end !== null) period.to = period.to === null ? end : Math.min(period.to, end);
+    out.set(v.documentId, period);
   }
   return out;
 }
@@ -253,6 +280,9 @@ function lawNotes(f: FormValue, year: number, joint: boolean, all: readonly Form
         ? `§ 10 Abs. 1 Nr. 5 EStG: abziehbar 80 %, höchstens 4.800 € je Kind (hier ${euro(Math.min(Math.round(c * 0.8), 480000))}). Verpflegung zählt nicht.`
         : `§ 10 Abs. 1 Nr. 5 EStG: abziehbar zwei Drittel, höchstens 4.000 € je Kind (hier ${euro(Math.min(Math.round((c * 2) / 3), 400000))}). Verpflegung zählt nicht.`);
       break;
+    case "kind.kindergeld_anspruch":
+      n.push("§ 31 EStG: das Finanzamt prüft selbst, ob die Freibeträge für Kinder günstiger sind; dann rechnet es den Anspruch der Einkommensteuer hinzu.");
+      break;
     case "kind.schulgeld":
       n.push(`§ 10 Abs. 1 Nr. 9 EStG: abziehbar 30 %, höchstens 5.000 € je Kind (hier ${euro(Math.min(Math.round(c * 0.3), 500000))}).`);
       break;
@@ -291,7 +321,13 @@ function lawNotes(f: FormValue, year: number, joint: boolean, all: readonly Form
 export function mapToForm(
   year: number,
   values: readonly EvidenceValue[],
-  opts: { joint: boolean; paidByBank?: ReadonlySet<number>; paidInYear?: ReadonlyMap<number, PaidInYear> },
+  opts: {
+    joint: boolean;
+    paidByBank?: ReadonlySet<number>;
+    paidInYear?: ReadonlyMap<number, PaidInYear>;
+    /** Per document, the sender as the documents list names it: the Familienkasse of a Kindergeldbescheid. */
+    issuers?: ReadonlyMap<number, string>;
+  },
 ): FormMapping {
   const catalogue = formCatalogue(year);
   const fields = new Map(catalogue.fields.map((f) => [f.key, f]));
@@ -301,10 +337,17 @@ export function mapToForm(
   const byKey = new Map<string, FormValue>();
   const skipped: FormMapping["skipped"] = [];
 
+  const periods = periodsByDocument(values);
+  const fromPeriod: EvidenceValue[] = [];
+
   for (const v of values) {
     const kind = findEvidenceKind(v.evidenceKind);
     const evidenceField = kind?.fields.find((f) => f.key === v.field);
-    if (evidenceField?.kind === "flag") continue;
+    if (evidenceField?.kind === "flag" || evidenceField?.kind === "month") continue;
+    if (kind?.amountFrom === "months" && evidenceField?.formKey) {
+      fromPeriod.push(v);
+      continue;
+    }
     // The year's value of an instalment Beleg is what its bookings paid; a
     // value the user corrected states the year's value and wins.
     const fromBookings = kind?.amountFrom === "bookings" && !!evidenceField?.formKey && v.status !== "corrected";
@@ -352,6 +395,56 @@ export function mapToForm(
         const note = "Zahlungsart prüfen: nach § 35a Abs. 5 EStG zählt nur unbare Zahlung.";
         if (!entry.notes.includes(note)) entry.notes.push(note);
       }
+      byKey.set(id, entry);
+    }
+  }
+
+  // The newest Bescheid first: where two cover the same months, the newer
+  // one counts and the older adds nothing.
+  const counted = new Map<string, Set<number>>();
+  for (const v of [...fromPeriod].sort((a, b) => b.documentId - a.documentId)) {
+    const period = periods.get(v.documentId);
+    if (!period?.from) {
+      skipped.push({ value: v, reason: NO_PERIOD_REASON });
+      continue;
+    }
+    const months = monthsInYear(year, period.from, period.to);
+    if (!months.length) {
+      skipped.push({ value: v, reason: OUTSIDE_PERIOD_REASON });
+      continue;
+    }
+    const rate = kindergeldRate(year, v.value);
+    // Before 2023 the amount on the Bescheid is the rate: a misread one is no rate.
+    if (v.status === "rejected" && rate.fromBescheid) {
+      skipped.push({ value: v, reason: "rejected" });
+      continue;
+    }
+    const field = fields.get(findEvidenceKind(v.evidenceKind)!.fields.find((f) => f.key === v.field)!.formKey!);
+    if (!field) {
+      skipped.push({ value: v, reason: `no field in the ${catalogue.year} catalogue` });
+      continue;
+    }
+    for (const target of owners(field, v.owner, opts.joint)) {
+      const id = `${field.key}|${target.owner}`;
+      const seen = counted.get(id) ?? new Set<number>();
+      const fresh = months.filter((m) => !seen.has(m));
+      for (const m of fresh) seen.add(m);
+      counted.set(id, seen);
+      const entry = byKey.get(id) ?? { field, owner: target.owner, kennzahl: kennzahlFor(field, target.owner), cents: 0, contributions: [], notes: [] };
+      const cents = fresh.length * rate.cents;
+      entry.cents += cents;
+      const basis = fresh.length
+        ? `${fresh.length} ${fresh.length === 1 ? "Monat" : "Monate"} (${describeMonths(fresh)}) × ${euro(rate.cents)} (${rate.source}, § 66 Abs. 1 EStG)`
+        : `Monate ${describeMonths(months)} schon durch einen neueren Bescheid abgedeckt`;
+      entry.contributions.push({ ...(v.id !== undefined ? { valueId: v.id } : {}), documentId: v.documentId, evidenceKind: v.evidenceKind, field: v.field, cents, status: v.status, basis });
+      const notes = [
+        rate.caveat,
+        period.to === null && fresh.includes(year * 100 + 12)
+          ? `Kein Ende im Bescheid gelesen: Anspruch bis 12/${year} angenommen. Endete er früher (Ausbildung beendet, 25. Geburtstag), Monate prüfen.`
+          : null,
+        opts.issuers?.get(v.documentId) ? `Zeile 7: zuständige Familienkasse laut Bescheid: ${opts.issuers.get(v.documentId)}.` : null,
+      ];
+      for (const note of notes) if (note && !entry.notes.includes(note)) entry.notes.push(note);
       byKey.set(id, entry);
     }
   }
