@@ -1590,8 +1590,8 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
   wählt das KI-Modell die passende regelmäßige Lastschrift, verknüpft wird
   sie nur, wenn ihr Betrag dem Beitrag im Beleg entspricht, sonst steht sie
   als Vorschlag da. Nachholen lässt sich das mit „Abbuchungen suchen“ auf
-  der Belegseite und „Versicherungsbeiträge verknüpfen“ unter
-  „Zahlungsnachweise“. Eine von Hand getrennte Abbuchung verknüpft der
+  der Belegseite und „Versicherungsbeiträge verknüpfen“ über den
+  Belegen auf Finanzen › Steuer. Eine von Hand getrennte Abbuchung verknüpft der
   Server nie wieder.
 - **Test:** –
 
@@ -1650,27 +1650,31 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
 
 ### FIN-STR-07 Zahlungsnachweise prüfen
 
-- **Wo:** Karte „Zahlungsnachweise {Jahr}“ über den Belegen
+- **Wo:** Finanzen › Steuer, unter jedem Beleg, für den das Finanzamt eine
+  Zahlung aufs Konto verlangt (Handwerker, haushaltsnahe Dienstleistungen,
+  Kinderbetreuung); darüber „Steuerrelevante Buchungen ohne Beleg“
 - **Recht:** `finance.view` und `documents.view`
-- **Vorbedingung:** Ein Steuerjahr ist gewählt; Belege sind ausgelesen
-  (FIN-STR-06), sonst steht dort, wie viele noch offen sind.
+- **Vorbedingung:** Ein Steuerjahr ist gewählt; die Belege sind ausgelesen
+  (FIN-STR-06).
 - **Schritte:**
-  1. Die Karte aufklappen. Der Kopf zählt die Belege, die eine Zahlung
-     zeigen müssen oder sollten, und wie viele davon belegt sind.
-  2. Je Beleg mit Lücke den Hinweis lesen (keine Zahlung, anderes Jahr,
-     bar, Sammelüberweisung ohne Anteil, Betrag weicht ab).
-  3. „Verknüpfen“ an einer vorgeschlagenen Buchung übernimmt den Vorschlag
-     des Belegabgleichs; die Karte lädt neu.
-  4. Unter „Steuerrelevante Buchungen ohne Beleg“ eine Buchung öffnen und
-     dort den Beleg verknüpfen.
+  1. Unter dem Beleg steht „Bezahlt … (n Buchungen)“ oder ein Hinweis
+     (keine Zahlung, anderes Jahr, bar, Sammelüberweisung ohne Anteil,
+     Betrag weicht ab).
+  2. „Verknüpfen“ an einer vorgeschlagenen Buchung übernimmt den Vorschlag
+     des Belegabgleichs.
+  3. „Buchung suchen“ öffnet die Abbuchungen des Jahres (bis 10. Januar
+     des Folgejahres), vorbelegt mit dem Absender, auf Knopfdruck nach dem
+     Betrag des Belegs; „Verknüpfen“ an einer Zeile verknüpft sie.
+  4. „… steuerrelevante Buchungen ohne Beleg“ aufklappen, eine Buchung
+     öffnen und dort den Beleg verknüpfen.
 - **Ergebnis:** Jeder Beleg, für den das Finanzamt eine Zahlung sehen will,
   hat eine Buchung des Jahres.
-- **Fehler und Grenzfälle:** Bei Handwerkern, haushaltsnahen
-  Dienstleistungen und Kinderbetreuung verlangt das Gesetz die Zahlung aufs
-  Konto, bar zählt dort nicht. Spenden, Kirchensteuer, Krankheitskosten und
-  Schulgeld brauchen keine, die Buchung hilft nur als Nachweis. Zahlungen
-  um den Jahreswechsel bekommen einen Hinweis auf die Zehn-Tage-Regel; die
-  App wendet sie nie selbst an.
+- **Fehler und Grenzfälle:** Bar zählt bei diesen Belegen nicht. Spenden,
+  Kirchensteuer, Krankheitskosten und Schulgeld bekommen hier keinen
+  Status, weil das Finanzamt selten danach fragt; ihr Umsatznachweis steht
+  auf der Belegseite und in der Ausfüllhilfe. Zahlungen um den
+  Jahreswechsel bekommen einen Hinweis auf die Zehn-Tage-Regel; die App
+  wendet sie nie selbst an.
 - **Test:** –
 
 ### FIN-STR-08 Umsatznachweis zu einem Formularwert

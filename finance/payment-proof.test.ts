@@ -179,12 +179,15 @@ describe("paymentProofGaps", () => {
     await link(await insertBooking(accountId, "2026-02-01", "-100.00"), paid);
     const unpaid = await insertBeleg(owner, "offen", { arbeitskosten: 20_000, rechnungsbetrag: 20_000 });
     await insertBeleg(owner, "lohnsteuer", { bruttoarbeitslohn: 1_000_000 }, "lohnsteuerbescheinigung");
+    // A medical bill needs no payment proof for the Finanzamt: it stays out.
+    await insertBeleg(owner, "arzt", { betrag: 4_000 }, "krankheitskosten");
     const loose = await insertBooking(accountId, "2026-06-01", "-50.00", { is_tax_relevant: true });
 
     const gaps = await paymentProofGaps(viewer(), 2026);
     expect(gaps.documents_total).toBe(2);
     expect(gaps.documents_ok).toBe(1);
     expect(gaps.documents.map((d) => d.document_id)).toEqual([unpaid]);
+    expect(gaps.covered).toEqual([{ document_id: paid, paid_cents: 10_000, bookings: 1 }]);
     expect(gaps.documents[0]!.hints[0]!.serious).toBe(true);
     expect(gaps.bookings.map((b) => b.transaction_id)).toEqual([loose]);
   });

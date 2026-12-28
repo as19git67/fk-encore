@@ -328,12 +328,26 @@ export interface GapBooking {
   account_label: string;
 }
 
+/** A Beleg whose payment is in order: shown as "bezahlt" beside it on the tax page. */
+export interface CoveredDocument {
+  document_id: number;
+  paid_cents: number;
+  bookings: number;
+}
+
 export interface PaymentProofGaps {
   year: number;
-  /** Belege that ask for a payment, and how many of them are in order. */
+  /**
+   * Belege the Finanzamt asks a payment to an account for (§ 35a,
+   * Kinderbetreuung: `payment = required`), and how many of them are in
+   * order. Kinds where a booking only helps (donations, medical costs) are
+   * left out: the Finanzamt does not ask for it, and they crowded the list.
+   */
   documents_total: number;
   documents_ok: number;
   documents: GapDocument[];
+  /** The Belege of `documents_total` that are in order. */
+  covered: CoveredDocument[];
   /** Bookings marked tax-relevant in the year without any Beleg. */
   bookings: GapBooking[];
   /** Belege nobody read yet: their kind (and whether they need a payment) is unknown. */
@@ -357,7 +371,7 @@ export async function paymentProofGaps(viewer: ProofViewer, year: number, person
       personId === null ? isNull(documents.tax_return_person_id) : eq(documents.tax_return_person_id, personId),
     ));
   const unread = evidence.filter((e) => e.kind === null).length;
-  const paying = evidence.filter((e) => e.kind && findEvidenceKind(e.kind)?.payment).map((e) => e.id);
+  const paying = evidence.filter((e) => e.kind && findEvidenceKind(e.kind)?.payment === "required").map((e) => e.id);
 
   const [docs, bookings, { joint }] = await Promise.all([
     proofDocuments(viewer, paying),
@@ -366,10 +380,18 @@ export async function paymentProofGaps(viewer: ProofViewer, year: number, person
   ]);
 
   const gaps: GapDocument[] = [];
+  const covered: CoveredDocument[] = [];
   for (const d of docs) {
     const proof = buildPaymentProof({ year, title: d.title, documents: [d], bookings: bookings.filter((b) => b.document_id === d.id), joint });
     const hints = proof.hints.filter((h) => GAP_KINDS.has(h.kind));
-    if (!hints.length) continue;
+    if (!hints.length) {
+      covered.push({
+        document_id: d.id,
+        paid_cents: Math.abs(proof.documents[0]?.paid_cents ?? 0),
+        bookings: proof.accounts.reduce((n, a) => n + a.rows.length, 0),
+      });
+      continue;
+    }
     gaps.push({
       document_id: d.id,
       title: d.title,
@@ -429,6 +451,7 @@ export async function paymentProofGaps(viewer: ProofViewer, year: number, person
     documents_total: docs.length,
     documents_ok: docs.length - gaps.length,
     documents: gaps,
+    covered,
     bookings: loose.rows.map((r) => ({
       transaction_id: Number(r.id),
       booking_date: r.booking_date.slice(0, 10),

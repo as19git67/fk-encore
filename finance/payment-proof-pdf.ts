@@ -188,22 +188,24 @@ export function createPaymentProofPdf(p: ProofWithHolders, generatedOn: string):
     pdf.moveDown(0.6);
   }
 
-  // ── Other years ──
-  if (p.other_years.length) {
+  // ── Turn of the year ──
+  if (p.turn_of_year.length) {
     ensure(40);
-    text("Zahlungen in anderen Jahren (nicht in der Summe)", LEFT, pdf.y, { size: 11, bold: true });
+    text("Zahlungen um den Jahreswechsel (nicht in der Summe)", LEFT, pdf.y, { size: 11, bold: true });
     pdf.moveDown(0.4);
     tableHead();
-    for (const r of p.other_years) drawRow(r);
+    for (const r of p.turn_of_year) drawRow(r);
     pdf.moveDown(0.6);
   }
 
   // ── Hints ──
-  if (p.hints.length) {
+  // Payments of other years are not in the file, so neither is the note on them.
+  const hints = p.hints.filter((h) => h.kind !== "other_year");
+  if (hints.length) {
     ensure(40);
     text("Hinweise", LEFT, pdf.y, { size: 11, bold: true });
     pdf.moveDown(0.3);
-    for (const h of p.hints) {
+    for (const h of hints) {
       const line = `• ${h.text}`;
       ensure(height(line, RIGHT - LEFT, 9) + 3);
       text(line, LEFT, pdf.y, { size: 9, width: RIGHT - LEFT, color: h.serious ? "#a00" : "#000" });

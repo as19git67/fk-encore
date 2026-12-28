@@ -14,9 +14,12 @@ PDF is called "Umsatznachweis" and never looks like a bank's statement.
 ## What counts
 
 - **Abflussprinzip (§ 11 EStG).** Only bookings of the tax year go into the
-  sum. Payments of other years are listed below it, not counted. Within ten
-  days of the turn of the year a hint names the 10-day rule; the app never
-  applies it itself (it only covers recurring payments).
+  sum. Payments of other years prove nothing for this year and are left
+  out of the PDF, except those within ten days of the turn
+  of the year: they are listed below the sum, not counted, with a hint on
+  the 10-day rule; the app never applies it itself (it only covers
+  recurring payments). The document page still says when a Beleg was paid
+  in another year.
 - **Payment required by law.** For Handwerker and haushaltsnahe
   Dienstleistungen (§ 35a Abs. 5 EStG) and Kinderbetreuung (§ 10 Abs. 1
   Nr. 5) the payment must go to the provider's account. A Beleg of those
@@ -48,8 +51,8 @@ The evidence kind `versicherungsbeitrag` carries `amountFrom: "bookings"`:
   übernommen“ with the reason; a value the user corrected wins.
 - A Beleg of an earlier year counts in every year it has linked bookings
   in: a Versicherungsschein from 2023 serves 2025. Its payments of other
-  years are its other years, so the proof lists them without the
-  "other year" hint (the turn of the year apart).
+  years are its other years, so they get no "other year" hint (the turn of
+  the year apart).
 - The instalment is not compared with the year (`expected_cents` and
   `form_cents` stay empty on the proof).
 - Where the amount of a series of at least three payments changes (at most
@@ -90,7 +93,7 @@ surest step first:
 It runs after the `tax_values` reading found such a Beleg (outside the job's
 model slot), for every new booking (steps 1 and 2 only, no model), after an
 accepted suggestion, and on request: „Abbuchungen suchen“ on the Beleg,
-„Versicherungsbeiträge verknüpfen“ on the Zahlungsnachweise card. Only
+„Versicherungsbeiträge verknüpfen“ beside the bookings without a Beleg on Finanzen › Steuer. Only
 accounts the Beleg's owner may read are searched. A pair the user unlinked
 by hand is stored as a rejected suggestion and never linked again.
 
@@ -103,7 +106,7 @@ by hand is stored as a rejected suggestion and never linked again.
   (`finance_account_access`, `finance.admin` sees all) and documents they
   may see.
 - PDF: `finance/payment-proof-pdf.ts`. Per account bank, IBAN and holder,
-  then the bookings, sums, form amount, the Belege, other years and the
+  then the bookings, sums, form amount, the Belege, payments at the turn of the year and the
   hints; every page's footer says it was made from the account bookings and
   is no document of the bank. File name `{year}_{subject}_Umsatznachweis.pdf`.
 - Endpoints in `finance/payment-proof-api.ts` (all need `finance.view` and
@@ -116,10 +119,18 @@ by hand is stored as a rejected suggestion and never linked again.
   `POST /finance/document-matches/share`.
 - Web: section under the linked bookings on the document page
   (`components/documents/PaymentProofSection.vue`, share per booking and
-  the PDF), "Umsatznachweis" in the worksheet dialog only for values whose Belege need a payment and have linked bookings of the year, the card
-  "Zahlungsnachweise" on Finanzen › Steuer
-  (`components/finance/PaymentProofGaps.vue`, links a suggestion of the
-  matcher with one click).
+  the PDF), "Umsatznachweis" in the worksheet dialog only for values whose Belege need a payment and have linked bookings of the year, and on
+  Finanzen › Steuer the payment status beside each Beleg whose kind has
+  `payment = required` (`components/finance/BelegPaymentLine.vue`: „Bezahlt
+  … (n Buchungen)“, or the hints, the matcher's suggestions with
+  „Verknüpfen“ and „Buchung suchen“, which searches the outgoing bookings of
+  the year up to 10 January, `LinkBookingDialog.vue`). There is no separate
+  list of Belege: Belege with `payment = useful` (donations, medical costs,
+  …) get no status there, because the Finanzamt rarely asks for it; their
+  Umsatznachweis stays on the document page and in the worksheet. Above the
+  Belege only the tax-relevant bookings without a Beleg and „Versicherungsbeiträge
+  verknüpfen“ remain (`TaxBookingsWithoutBeleg.vue`). The gaps endpoint
+  returns `covered` next to the gaps for that.
 - Collection export: option `document.payment_proofs` puts
   `<document>_Umsatznachweis.pdf` next to each document with bookings
   (`addPaymentProofs` in `collections/exporters.ts`).

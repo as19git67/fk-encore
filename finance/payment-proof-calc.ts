@@ -153,8 +153,12 @@ export interface PaymentProof {
   accounts: ProofAccount[];
   /** Sum of the year's rows, signed (payments < 0). */
   sum_cents: number;
-  /** Payments of other years, listed for completeness, not in the sum. */
-  other_years: ProofRow[];
+  /**
+   * Payments of the neighbouring years within ten days of the turn of the
+   * year, not in the sum: a recurring one may still belong to this year.
+   * Other payments of other years are left out.
+   */
+  turn_of_year: ProofRow[];
   /** The form value, when the proof is for a form field or the Belege were read. */
   form_cents: number | null;
   form_label: string | null;
@@ -303,7 +307,10 @@ export function buildPaymentProof(input: ProofInput): PaymentProof {
   rows.sort((a, b) => a.row.booking_date.localeCompare(b.row.booking_date) || a.row.transaction_id - b.row.transaction_id);
 
   const inYear = rows.filter((r) => r.row.booking_date.startsWith(`${year}-`));
-  const otherYears = rows.filter((r) => !r.row.booking_date.startsWith(`${year}-`));
+  // Payments of other years are no proof for this one; only those within
+  // ten days of the turn of the year may still belong here (§ 11 Abs. 2
+  // Satz 2 EStG), so only they are listed, apart from the sum.
+  const turnOfYear = rows.filter((r) => !r.row.booking_date.startsWith(`${year}-`) && nearTurnOfYear(r.row.booking_date, year));
 
   // Accounts in the order of their first booking.
   const accounts = new Map<number, ProofAccount>();
@@ -419,7 +426,7 @@ export function buildPaymentProof(input: ProofInput): PaymentProof {
     documents: lines,
     accounts: [...accounts.values()],
     sum_cents: sum,
-    other_years: otherYears.map((r) => r.row),
+    turn_of_year: turnOfYear.map((r) => r.row),
     form_cents: formCents,
     form_label: formLabel,
     hints,

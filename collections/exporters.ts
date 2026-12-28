@@ -271,7 +271,7 @@ async function addPaymentProofs(
   const today = new Date().toISOString().slice(0, 10);
   for (const doc of docs) {
     const proof = await documentProof(viewer, doc.id);
-    if (!proof || (proof.accounts.length === 0 && proof.other_years.length === 0)) continue;
+    if (!proof || (proof.accounts.length === 0 && proof.turn_of_year.length === 0)) continue;
     const name = joinPath(ctx.folder, uniqueName(`${safeFileName(doc.base, `dokument-${doc.id}`)}_Umsatznachweis.pdf`, taken));
     out.files.push({ name, mime: "application/pdf", bytes: await paymentProofPdfBytes(proof, today) });
   }

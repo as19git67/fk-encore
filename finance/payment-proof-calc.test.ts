@@ -72,10 +72,22 @@ describe("buildPaymentProof", () => {
       joint: true,
     });
     expect(p.sum_cents).toBe(-60_000);
-    expect(p.other_years).toHaveLength(1);
+    expect(p.turn_of_year).toHaveLength(1);
     expect(kinds(p)).toContain("other_year");
     expect(kinds(p)).toContain("turn_of_year");
     expect(kinds(p)).toContain("paid_differs");
+  });
+
+  it("leaves payments of other years out unless they are at the turn of the year", () => {
+    const p = buildPaymentProof({
+      year: 2026,
+      title: "t",
+      documents: [doc()],
+      bookings: [booking({ amount_cents: -60_000 }), booking({ booking_date: "2027-03-01", amount_cents: -60_000 })],
+      joint: true,
+    });
+    expect(p.turn_of_year).toEqual([]);
+    expect(kinds(p)).toContain("other_year");
   });
 
   it("counts the share of a collective transfer", () => {
@@ -229,7 +241,8 @@ describe("premiums paid in instalments", () => {
     bookings[1]!.booking_date = "2025-12-30";
     const proof = buildPaymentProof({ year: 2026, title: "Beitrag", documents: [{ ...premiumDoc, recurring: true }], bookings, joint: true });
     expect(proof.sum_cents).toBe(-3 * 1290);
-    expect(proof.other_years).toHaveLength(2);
+    // November is left out; only 30.12. may still belong to 2026.
+    expect(proof.turn_of_year.map((r) => r.booking_date)).toEqual(["2025-12-30"]);
     expect(proof.hints.map((h) => h.kind)).toEqual(["turn_of_year"]);
   });
 });
