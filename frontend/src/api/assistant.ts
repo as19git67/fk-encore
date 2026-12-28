@@ -641,6 +641,15 @@ export interface TaxFormValue {
   open: number
   /** The same field and owner last year, in cents; null when there was none. */
   previous_cents: number | null
+  /** Answers of the guided tax return in `cents`, without a Beleg. */
+  answers?: TaxFormAnswer[]
+}
+
+/** An answer of the guided tax return that feeds a form value without a Beleg. */
+export interface TaxFormAnswer {
+  question: string
+  label: string
+  cents: number
 }
 
 /** A field with a value last year and none this year. */

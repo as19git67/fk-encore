@@ -1,0 +1,363 @@
+/**
+ * The questions of the guided tax return (documentation/plans/
+ * steuer-durchgang.md): 13 blocks in the order the walk asks them, each
+ * with an optional gate question whose "nein" skips the whole block.
+ *
+ * A question is data, not code: what it asks, what kind of answer it takes,
+ * when it is asked (`when`, all conditions must hold) and, for an amount,
+ * which field of the form catalogue it feeds (`formKey`). The walk itself
+ * (`walk.ts`) only reads this list.
+ *
+ * Keys are stable across years like the keys of the form catalogue: last
+ * year's answer is this year's proposal.
+ */
+
+
+/**
+ * Whom an answer is about:
+ * - `return`: once for the return (household under joint assessment);
+ * - `person`: once per person of the return (twice when joint);
+ * - `child`: once per child of the household.
+ */
+export type InterviewScope = "return" | "person" | "child";
+
+export type AnswerKind = "flag" | "choice" | "amount" | "count" | "date";
+
+export interface AnswerOption {
+  value: string;
+  label: string;
+}
+
+/** Holds when the answer to `question` (for the same person or child, else for the return) is `is`, or one of them. */
+export interface Condition {
+  question: string;
+  is: boolean | string | string[];
+}
+
+export interface InterviewQuestion {
+  key: string;
+  label: string;
+  /** What the question means or why it is asked, where the label alone can mislead. */
+  help?: string;
+  kind: AnswerKind;
+  options?: AnswerOption[];
+  /** The block's scope unless the question is about someone else (church tax per person in the household block). */
+  scope?: InterviewScope;
+  when?: Condition[];
+  /** For an amount: the form field the answer feeds as a value without a Beleg. */
+  formKey?: string;
+}
+
+export interface InterviewBlock {
+  key: string;
+  /** 1 … 13, as in the plan's tree. */
+  number: number;
+  title: string;
+  scope: InterviewScope;
+  /** Answered "nein", the block is skipped. Asked once per person for a person block, else once for the return. */
+  gate: InterviewQuestion | null;
+  questions: InterviewQuestion[];
+  /** A Beleg of one of these kinds in the year, or last year's "ja", answers the gate in advance. */
+  evidenceKinds: string[];
+  /**
+   * The sections of the form the block fills (slugs from TAX_SECTIONS). A plain string
+   * because Encore cannot parse `TaxSectionSlug` in an API type; a test checks the slugs.
+   */
+  anlagen: string[];
+}
+
+const UNMARRIED = ["ledig", "verwitwet", "geschieden", "getrennt"];
+
+const flag = (key: string, label: string, extra: Partial<InterviewQuestion> = {}): InterviewQuestion => ({ key, label, kind: "flag", ...extra });
+
+export const INTERVIEW_BLOCKS: readonly InterviewBlock[] = [
+  {
+    key: "haushalt",
+    number: 1,
+    title: "Haushalt und Personen",
+    scope: "return",
+    gate: null,
+    evidenceKinds: [],
+    anlagen: [],
+    questions: [
+      {
+        key: "haushalt.familienstand",
+        label: "Familienstand am Ende des Jahres",
+        kind: "choice",
+        options: [
+          { value: "ledig", label: "ledig" },
+          { value: "verheiratet", label: "verheiratet oder verpartnert" },
+          { value: "verwitwet", label: "verwitwet" },
+          { value: "geschieden", label: "geschieden" },
+          { value: "getrennt", label: "dauernd getrennt lebend" },
+        ],
+      },
+      {
+        key: "haushalt.familienstand_geaendert",
+        label: "Hat sich der Familienstand im Jahr geändert?",
+        help: "Heirat, Trennung, Scheidung oder Tod des Ehegatten im Jahr: davon hängt ab, welche Veranlagung möglich ist.",
+        kind: "flag",
+        when: [{ question: "haushalt.familienstand", is: ["verheiratet", "verwitwet", "geschieden", "getrennt"] }],
+      },
+      {
+        key: "haushalt.familienstand_seit",
+        label: "Seit wann gilt der Familienstand?",
+        kind: "date",
+        when: [{ question: "haushalt.familienstand_geaendert", is: true }],
+      },
+      {
+        key: "haushalt.veranlagung",
+        label: "Wie wollt ihr veranlagt werden?",
+        kind: "choice",
+        options: [
+          { value: "zusammen", label: "Zusammenveranlagung" },
+          { value: "einzeln", label: "Einzelveranlagung" },
+        ],
+        when: [{ question: "haushalt.familienstand", is: "verheiratet" }],
+      },
+      {
+        key: "haushalt.religion",
+        label: "Kirchensteuerpflichtig?",
+        kind: "choice",
+        scope: "person",
+        options: [
+          { value: "keine", label: "nein" },
+          { value: "rk", label: "römisch-katholisch" },
+          { value: "ev", label: "evangelisch" },
+          { value: "andere", label: "andere Religionsgemeinschaft" },
+        ],
+      },
+    ],
+  },
+  {
+    key: "kinder",
+    number: 2,
+    title: "Kinder",
+    scope: "child",
+    gate: flag("kinder.gate", "Gab es im Jahr Kinder, für die ihr Kindergeld bekommen habt oder hättet bekommen können?"),
+    evidenceKinds: ["kindergeldbescheid", "kinderbetreuung", "schulgeld"],
+    anlagen: ["anlage-kind"],
+    questions: [
+      flag("kind.kindergeld_ganzjaehrig", "Gab es Kindergeld für alle zwölf Monate?", {
+        help: "Einzutragen ist der Anspruch, nicht die Auszahlung; die Monate stehen im Kindergeldbescheid.",
+      }),
+      flag("kind.volljaehrig", "War das Kind im Jahr 18 oder älter?"),
+      flag("kind.ausbildung", "War das Kind in Ausbildung oder Studium?", { when: [{ question: "kind.volljaehrig", is: true }] }),
+      flag("kind.auswaerts", "War es dafür auswärts untergebracht?", { when: [{ question: "kind.ausbildung", is: true }] }),
+      flag("kind.betreuung", "Gab es Kosten für Kita, Hort, Tagesmutter oder Babysitter?", {
+        help: "Abziehbar bis zum 14. Geburtstag, bei Behinderung auch danach; bezahlt aufs Konto, nicht bar.",
+      }),
+      flag("kind.schulgeld", "Ging das Kind auf eine Privatschule mit Schulgeld?"),
+      flag("kind.kv_beitraege", "Habt ihr Kranken- oder Pflegeversicherungsbeiträge für das Kind gezahlt?"),
+      flag("kinder.alleinerziehend", "Habt ihr allein mit dem Kind in einer Wohnung gelebt?", {
+        help: "Entlastungsbetrag für Alleinerziehende.",
+        scope: "return",
+        when: [{ question: "haushalt.familienstand", is: UNMARRIED }],
+      }),
+    ],
+  },
+  {
+    key: "arbeit",
+    number: 3,
+    title: "Arbeitslohn (Anlage N)",
+    scope: "person",
+    gate: flag("arbeit.gate", "Gab es im Jahr Arbeitslohn?"),
+    evidenceKinds: ["lohnsteuerbescheinigung"],
+    anlagen: ["anlage-n", "werbungskosten-n"],
+    questions: [
+      flag("n.lohnsteuerbescheinigung_ok", "Stimmen die Zahlen der Lohnsteuerbescheinigung?", {
+        help: "Der Arbeitgeber hat sie ans Finanzamt übermittelt; nur Abweichungen sind einzutragen.",
+      }),
+      flag("n.pendeln", "Bist du zur ersten Tätigkeitsstätte gefahren?"),
+      { key: "n.entfernung_km", label: "Einfache Entfernung in vollen Kilometern", kind: "count", when: [{ question: "n.pendeln", is: true }] },
+      { key: "n.arbeitstage", label: "An wie vielen Tagen?", kind: "count", when: [{ question: "n.pendeln", is: true }] },
+      { key: "n.homeoffice_tage", label: "An wie vielen Tagen hast du überwiegend zu Hause gearbeitet?", kind: "count" },
+      flag("n.arbeitsmittel", "Hast du Arbeitsmittel gekauft (Computer, Fachliteratur, Werkzeug)?"),
+      flag("n.fortbildung", "Gab es Kosten für Fortbildung?"),
+      {
+        key: "n.weitere_werbungskosten",
+        label: "Weitere Werbungskosten ohne Beleg",
+        help: "Zum Beispiel die Kontoführungspauschale von 16 €.",
+        kind: "amount",
+        formKey: "werbungskosten.sonstige",
+      },
+      flag("n.zweitwohnung", "Hattest du am Arbeitsort eine zweite Wohnung (doppelte Haushaltsführung)?"),
+      flag("n.lohnersatz", "Gab es Elterngeld, Krankengeld, Kurzarbeiter- oder Arbeitslosengeld?", {
+        help: "Steuerfrei, erhöht aber den Steuersatz (Progressionsvorbehalt).",
+      }),
+    ],
+  },
+  {
+    key: "rente",
+    number: 4,
+    title: "Renten (Anlage R)",
+    scope: "person",
+    gate: flag("rente.gate", "Gab es im Jahr eine Rente?"),
+    evidenceKinds: ["rentenbezugsmitteilung"],
+    anlagen: ["anlage-r"],
+    questions: [
+      flag("r.bezugsmitteilung_ok", "Stimmen die Zahlen der Rentenbezugsmitteilung?"),
+      flag("r.riester_bav", "Gab es Leistungen aus Riester oder einer Betriebsrente?"),
+    ],
+  },
+  {
+    key: "kapital",
+    number: 5,
+    title: "Kapitalerträge (Anlage KAP)",
+    scope: "person",
+    gate: flag("kapital.gate", "Sollen Kapitalerträge in die Erklärung?", {
+      help: "Lohnt sich nur, wenn der Sparer-Pauschbetrag nicht ausgeschöpft ist, ausländische Steuer angerechnet werden soll oder Verluste verrechnet werden.",
+    }),
+    evidenceKinds: [],
+    anlagen: ["anlage-kap"],
+    questions: [
+      flag("kap.pauschbetrag_uebrig", "Ist vom Sparer-Pauschbetrag etwas übrig geblieben?"),
+      flag("kap.auslaendische_steuer", "Wurde ausländische Steuer einbehalten, die noch nicht angerechnet ist?"),
+      flag("kap.verluste", "Gibt es eine Verlustbescheinigung einer Bank?"),
+      flag("kap.guenstigerpruefung", "Soll das Finanzamt prüfen, ob der persönliche Steuersatz günstiger ist?"),
+    ],
+  },
+  {
+    key: "vermietung",
+    number: 6,
+    title: "Vermietung (Anlage V)",
+    scope: "return",
+    gate: flag("vermietung.gate", "Habt ihr eine Wohnung, ein Haus oder Räume vermietet?"),
+    evidenceKinds: [],
+    anlagen: ["anlage-v", "werbungskosten-v"],
+    questions: [
+      flag("v.ganzjaehrig", "War das ganze Jahr vermietet?"),
+      flag("v.angehoerige", "Ist an Angehörige vermietet?", { help: "Unter 66 % der ortsüblichen Miete werden die Werbungskosten gekürzt." }),
+      flag("v.erhaltung_verteilen", "Sollen größere Reparaturen auf bis zu fünf Jahre verteilt werden?"),
+    ],
+  },
+  {
+    key: "betrieb",
+    number: 7,
+    title: "Betriebe und Verpachtung",
+    scope: "return",
+    gate: flag("betrieb.gate", "Gab es einen Betrieb, eine Verpachtung von Flächen oder eine PV-Anlage?"),
+    evidenceKinds: [],
+    anlagen: [],
+    questions: [
+      flag("b.euer_vollstaendig", "Sind alle Einnahmen und Ausgaben der Betriebe in der App gebucht?"),
+      flag("b.pv_steuerfrei", "Ist die PV-Anlage nach § 3 Nr. 72 EStG steuerfrei (bis 30 kWp)?"),
+    ],
+  },
+  {
+    key: "sonstige",
+    number: 8,
+    title: "Sonstige Einkünfte (Anlage SO)",
+    scope: "return",
+    gate: flag("sonstige.gate", "Gab es sonstige Einkünfte, etwa einen privaten Verkauf innerhalb der Haltefrist?"),
+    evidenceKinds: [],
+    anlagen: [],
+    questions: [
+      flag("so.immobilie", "Wurde eine Immobilie innerhalb von zehn Jahren nach dem Kauf verkauft?"),
+      flag("so.krypto", "Wurden Kryptowährungen oder Gold innerhalb eines Jahres verkauft?"),
+      flag("so.unterhalt_erhalten", "Gab es Unterhalt vom früheren Ehegatten, den er als Sonderausgabe abzieht?", {
+        when: [{ question: "haushalt.familienstand", is: ["geschieden", "getrennt"] }],
+      }),
+    ],
+  },
+  {
+    key: "vorsorge",
+    number: 9,
+    title: "Vorsorge und Versicherungen",
+    scope: "person",
+    gate: null,
+    evidenceKinds: ["beitragsbescheinigung_kv", "versicherungsbeitrag", "basisrente_bescheinigung", "riester_bescheinigung"],
+    anlagen: ["vorsorgeaufwand", "anlage-av"],
+    questions: [
+      {
+        key: "vorsorge.kv_art",
+        label: "Wie war die Krankenversicherung?",
+        kind: "choice",
+        options: [
+          { value: "gesetzlich", label: "gesetzlich" },
+          { value: "privat", label: "privat" },
+        ],
+      },
+      flag("vorsorge.zusatztarife", "Gab es private Zusatztarife (Zahn, Krankenhaus, Brille)?"),
+      flag("vorsorge.erstattungen", "Gab es Beitragserstattungen oder Bonuszahlungen der Krankenkasse?"),
+      flag("vorsorge.basisrente", "Gab es Beiträge zu einer Basisrente (Rürup)?"),
+      flag("vorsorge.riester", "Gab es Beiträge zu einem Riester-Vertrag?"),
+      flag("vorsorge.weitere", "Gab es Haftpflicht-, Unfall- oder Berufsunfähigkeitsversicherungen?", {
+        help: "Wirkt sich nur aus, wenn die Kranken- und Pflegeversicherung den Höchstbetrag nicht schon ausschöpft.",
+      }),
+    ],
+  },
+  {
+    key: "sonderausgaben",
+    number: 10,
+    title: "Sonderausgaben",
+    scope: "return",
+    gate: null,
+    evidenceKinds: ["zuwendungsbestaetigung", "kirchensteuerbescheid"],
+    anlagen: ["sonderausgaben"],
+    questions: [
+      flag("sonder.spenden", "Gab es Spenden oder Mitgliedsbeiträge an gemeinnützige Organisationen oder Parteien?"),
+      flag("sonder.kirchensteuer", "Wurde Kirchensteuer direkt gezahlt oder erstattet (nicht über den Lohn)?"),
+      flag("sonder.unterhalt_ex", "Habt ihr dem früheren Ehegatten Unterhalt gezahlt?", {
+        when: [{ question: "haushalt.familienstand", is: ["geschieden", "getrennt"] }],
+      }),
+    ],
+  },
+  {
+    key: "haushaltsnah",
+    number: 11,
+    title: "Haushaltsnahe Leistungen",
+    scope: "return",
+    gate: flag("haushaltsnah.gate", "Gab es Handwerker, eine Haushaltshilfe oder eine Nebenkostenabrechnung?"),
+    evidenceKinds: ["handwerkerrechnung", "dienstleistungsrechnung", "nebenkostenabrechnung"],
+    anlagen: ["haushaltsnahe"],
+    questions: [
+      flag("h.nebenkosten", "Gibt es eine Nebenkosten- oder Hausgeldabrechnung für das Jahr?"),
+      flag("h.handwerker", "Gab es Handwerkerrechnungen?", { help: "Nur der Lohnanteil zählt, und nur bei Zahlung aufs Konto." }),
+      flag("h.haushaltshilfe", "Gab es eine Haushaltshilfe, Gärtner oder Reinigung?"),
+    ],
+  },
+  {
+    key: "belastungen",
+    number: 12,
+    title: "Außergewöhnliche Belastungen",
+    scope: "return",
+    gate: flag("belastungen.gate", "Gab es hohe Kosten für Krankheit, Pflege, Behinderung oder Unterhalt an Bedürftige?", {
+      help: "Krankheitskosten wirken erst über der zumutbaren Belastung, die vom Einkommen abhängt.",
+    }),
+    evidenceKinds: ["krankheitskosten", "krankheitskosten_erstattung"],
+    anlagen: ["aussergewoehnliche"],
+    questions: [
+      flag("agb.krankheit", "Gab es Krankheitskosten, die keine Kasse erstattet hat?"),
+      flag("agb.pflege", "Gab es Pflegekosten?"),
+      flag("agb.behinderung", "Hat jemand im Haushalt einen Grad der Behinderung?"),
+      { key: "agb.gdb", label: "Welchen Grad der Behinderung?", kind: "count", when: [{ question: "agb.behinderung", is: true }] },
+      flag("agb.unterhalt", "Habt ihr eine bedürftige Person unterstützt?"),
+    ],
+  },
+  {
+    key: "abschluss",
+    number: 13,
+    title: "Abschluss",
+    scope: "return",
+    gate: null,
+    evidenceKinds: [],
+    anlagen: [],
+    questions: [flag("abschluss.vollstaendig", "Ist alles erfasst, was es im Jahr gab?")],
+  },
+];
+
+export function findQuestion(key: string): { block: InterviewBlock; question: InterviewQuestion; isGate: boolean } | undefined {
+  for (const block of INTERVIEW_BLOCKS) {
+    if (block.gate?.key === key) return { block, question: block.gate, isGate: true };
+    const question = block.questions.find((q) => q.key === key);
+    if (question) return { block, question, isGate: false };
+  }
+  return undefined;
+}
+
+/** Whom a question's answer is about: the question's own scope, else its block's; a gate is per person only in a person block. */
+export function scopeOf(block: InterviewBlock, question: InterviewQuestion, isGate: boolean): InterviewScope {
+  if (isGate) return block.scope === "person" ? "person" : "return";
+  return question.scope ?? block.scope;
+}

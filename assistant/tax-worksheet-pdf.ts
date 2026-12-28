@@ -68,10 +68,13 @@ export function kennzahlSheet(form: WorksheetForm | null): KennzahlSheet {
     const rows: SheetRow[] = [];
     for (const v of [...values].sort(byPlace)) {
       let from = "";
-      if (v.contributions.length === 1) {
+      const answers = v.answers ?? [];
+      if (!v.contributions.length && answers.length === 1) {
+        from = "Angabe im Durchgang";
+      } else if (v.contributions.length === 1 && !answers.length) {
         const c = v.contributions[0]!;
         from = c.document_title + (c.basis ? ` (${c.basis})` : c.cents !== c.value_cents ? ` (Hälfte von ${euroCents(c.value_cents)})` : "");
-      } else if (v.contributions.length > 1) {
+      } else if (v.contributions.length + answers.length > 1) {
         const n = out.appendix.length + 1;
         out.appendix.push({
           n,
@@ -81,7 +84,12 @@ export function kennzahlSheet(form: WorksheetForm | null): KennzahlSheet {
             part: c.field_label,
             amount: euroCents(c.cents) + (c.basis ? ` (${c.basis})` : c.cents !== c.value_cents ? ` (Hälfte von ${euroCents(c.value_cents)})` : ""),
             state: STATE[c.status] ?? c.status,
-          })),
+          })).concat(answers.map((a) => ({
+            document: "Angabe im Durchgang",
+            part: a.label,
+            amount: euroCents(a.cents),
+            state: "Angabe",
+          }))),
           total: euroCents(v.cents),
         });
         from = `siehe Anhang ${n}`;

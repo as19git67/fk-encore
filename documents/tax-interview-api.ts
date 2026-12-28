@@ -1,0 +1,290 @@
+/**
+ * The guided tax return (documentation/plans/steuer-durchgang.md, stage 1):
+ * the walk's questions with the answers so far, what the app proposes for
+ * each, and storing an answer.
+ *
+ * Proposals come from what the app already knows, each with its reason:
+ * last year's answer, a Beleg of the block's kinds in the year (the gate is
+ * "ja"), the household (married when a spouse is entered, of age from the
+ * birth date). They are never stored as answers: the user says "Stimmt".
+ */
+
+import { and, eq, inArray, isNull } from "drizzle-orm";
+import { api, APIError, Query } from "encore.dev/api";
+import { getAuthData } from "~encore/auth";
+import db from "../db/database";
+import { documentTaxValue, documents, taxReturnAnswer, userSubjectPersons } from "../db/schema";
+import { requirePermission } from "../user/auth-handler";
+import { isJointReturn } from "./tax-form-values";
+import { INTERVIEW_BLOCKS, findQuestion, scopeOf, type InterviewBlock } from "./tax-interview/questions";
+import { answerKey, nextStep, walkSteps, type AnswerValue, type WalkStep } from "./tax-interview/walk";
+import { loadUserGroupIds, visibleDocumentsWhere } from "./visibility";
+
+/** Amounts above this are typing errors (10 Mio. €), as for corrected Beleg values. */
+const MAX_CENTS = 1_000_000_000;
+const MAX_COUNT = 100_000;
+
+export interface InterviewScopeLabel {
+  scope: string;
+  label: string;
+}
+
+export interface InterviewAnswer {
+  question: string;
+  scope: string;
+  value: AnswerValue;
+}
+
+export interface InterviewProposal extends InterviewAnswer {
+  /** Where the proposal comes from: "Antwort 2024", "Lohnsteuerbescheinigung 2025". */
+  reason: string;
+}
+
+export interface TaxInterviewResponse {
+  year: number;
+  persons: InterviewScopeLabel[];
+  children: InterviewScopeLabel[];
+  blocks: InterviewBlock[];
+  answers: InterviewAnswer[];
+  proposals: InterviewProposal[];
+  steps: WalkStep[];
+  /** The first question still without an answer; null when the walk is through. */
+  next: WalkStep | null;
+}
+
+function returnCondition(personId: number | null) {
+  return personId === null ? isNull(taxReturnAnswer.tax_return_person_id) : eq(taxReturnAnswer.tax_return_person_id, personId);
+}
+
+async function checkOwnPerson(userId: number, personId: number | null): Promise<void> {
+  if (personId === null) return;
+  const [row] = await db
+    .select({ id: userSubjectPersons.id })
+    .from(userSubjectPersons)
+    .where(and(eq(userSubjectPersons.id, personId), eq(userSubjectPersons.user_id, userId)));
+  if (!row) throw APIError.notFound("subject person not found");
+}
+
+async function loadAnswers(userId: number, year: number, personId: number | null): Promise<InterviewAnswer[]> {
+  const rows = await db
+    .select({ question: taxReturnAnswer.question_key, scope: taxReturnAnswer.scope, value: taxReturnAnswer.value })
+    .from(taxReturnAnswer)
+    .where(and(eq(taxReturnAnswer.user_id, userId), eq(taxReturnAnswer.tax_year, year), returnCondition(personId)))
+    .orderBy(taxReturnAnswer.id);
+  return rows as InterviewAnswer[];
+}
+
+interface Household {
+  persons: InterviewScopeLabel[];
+  children: (InterviewScopeLabel & { birth_date: string | null })[];
+  churchTax: Map<string, number | null>;
+}
+
+async function household(userId: number, year: number, personId: number | null): Promise<Household> {
+  const joint = await isJointReturn(userId, year, personId);
+  const persons: InterviewScopeLabel[] = joint
+    ? [{ scope: "self", label: "Person A (Sie)" }, { scope: "spouse", label: "Person B (Ehegatte)" }]
+    : [{ scope: "self", label: "Sie" }];
+  if (personId !== null) return { persons, children: [], churchTax: new Map() };
+  const rows = await db
+    .select({ id: userSubjectPersons.id, name: userSubjectPersons.full_name, kind: userSubjectPersons.relation_kind, birth: userSubjectPersons.birth_date, church: userSubjectPersons.church_tax_pct })
+    .from(userSubjectPersons)
+    .where(and(eq(userSubjectPersons.user_id, userId), inArray(userSubjectPersons.relation_kind, ["self", "spouse", "child"])))
+    .orderBy(userSubjectPersons.birth_date, userSubjectPersons.id);
+  const children = rows.filter((r) => r.kind === "child").map((r) => ({ scope: `child:${r.id}`, label: r.name, birth_date: r.birth }));
+  const churchTax = new Map(rows.filter((r) => r.kind !== "child").map((r) => [r.kind as string, r.church]));
+  return { persons, children, churchTax };
+}
+
+/** The evidence kinds of the year's read Belege the caller sees. */
+async function evidenceKindsOfYear(userId: number, year: number, personId: number | null): Promise<Set<string>> {
+  const groupIds = await loadUserGroupIds(userId);
+  const rows = await db
+    .selectDistinct({ kind: documentTaxValue.evidence_kind })
+    .from(documentTaxValue)
+    .innerJoin(documents, eq(documents.id, documentTaxValue.document_id))
+    .where(and(
+      eq(documentTaxValue.tax_year, year),
+      visibleDocumentsWhere(userId, groupIds),
+      personId === null ? isNull(documents.tax_return_person_id) : eq(documents.tax_return_person_id, personId),
+    ));
+  return new Set(rows.map((r) => r.kind));
+}
+
+/** Of age at the end of the year, from a birth date "YYYY-MM-DD". */
+function ofAge(birth: string | null, year: number): boolean | null {
+  const born = birth ? Number(birth.slice(0, 4)) : NaN;
+  return Number.isInteger(born) ? year - born >= 18 : null;
+}
+
+/** What the app proposes for each question, without a stored answer of this year. */
+export function proposalsFor(
+  year: number,
+  lastYear: readonly InterviewAnswer[],
+  kinds: ReadonlySet<string>,
+  home: Household,
+): InterviewProposal[] {
+  const out = new Map<string, InterviewProposal>();
+  const put = (p: InterviewProposal) => out.set(answerKey(p.question, p.scope), p);
+  for (const a of lastYear) {
+    // A date or an amount of last year is no proposal for this one.
+    const q = findQuestion(a.question)?.question;
+    if (!q || q.kind === "date" || q.kind === "amount" || a.question === "abschluss.vollstaendig") continue;
+    put({ ...a, reason: `Antwort ${year - 1}` });
+  }
+  if (home.persons.some((p) => p.scope === "spouse")) {
+    put({ question: "haushalt.familienstand", scope: "return", value: "verheiratet", reason: "Ehegatte bei den Bezugspersonen" });
+    put({ question: "haushalt.veranlagung", scope: "return", value: "zusammen", reason: "Ehegatte ohne eigene Erklärung" });
+  }
+  for (const p of home.persons) {
+    if (home.churchTax.has(p.scope) && home.churchTax.get(p.scope) === null) {
+      put({ question: "haushalt.religion", scope: p.scope, value: "keine", reason: "keine Kirchensteuer bei den Bezugspersonen" });
+    }
+  }
+  for (const c of home.children) {
+    const adult = ofAge(c.birth_date, year);
+    if (adult !== null) put({ question: "kind.volljaehrig", scope: c.scope, value: adult, reason: "Geburtsdatum bei den Bezugspersonen" });
+  }
+  if (home.children.length) put({ question: "kinder.gate", scope: "return", value: true, reason: "Kinder bei den Bezugspersonen" });
+  for (const block of INTERVIEW_BLOCKS) {
+    const kind = block.evidenceKinds.find((k) => kinds.has(k));
+    if (!block.gate || !kind) continue;
+    const scopes = block.scope === "person" ? home.persons.map((p) => p.scope) : ["return"];
+    for (const scope of scopes) put({ question: block.gate.key, scope, value: true, reason: `Beleg ${year}: ${kind}` });
+  }
+  return [...out.values()];
+}
+
+export async function loadTaxInterview(userId: number, year: number, personId: number | null): Promise<TaxInterviewResponse> {
+  await checkOwnPerson(userId, personId);
+  const [answers, lastYear, kinds, home] = await Promise.all([
+    loadAnswers(userId, year, personId),
+    loadAnswers(userId, year - 1, personId),
+    evidenceKindsOfYear(userId, year, personId),
+    household(userId, year, personId),
+  ]);
+  const answered = new Set(answers.map((a) => answerKey(a.question, a.scope)));
+  const proposals = proposalsFor(year, lastYear, kinds, home).filter((p) => !answered.has(answerKey(p.question, p.scope)));
+  // A gate the app proposes "ja" for is asked in its place, not in the closing list.
+  const known = new Set(proposals.filter((p) => p.value === true).flatMap((p) => {
+    const found = findQuestion(p.question);
+    return found?.isGate ? [found.block.key] : [];
+  }));
+  const steps = walkSteps({
+    answers: new Map(answers.map((a) => [answerKey(a.question, a.scope), a.value])),
+    persons: home.persons.map((p) => p.scope),
+    children: home.children.map((c) => c.scope),
+    known,
+  });
+  return {
+    year,
+    persons: home.persons,
+    children: home.children.map(({ scope, label }) => ({ scope, label })),
+    blocks: [...INTERVIEW_BLOCKS],
+    answers,
+    proposals,
+    steps,
+    next: nextStep(steps),
+  };
+}
+
+/** The value as the question takes it, or an error naming what it takes. */
+export function checkAnswerValue(questionKey: string, value: AnswerValue): void {
+  const q = findQuestion(questionKey)?.question;
+  if (!q) throw APIError.invalidArgument(`unknown question ${questionKey}`);
+  const bad = (what: string) => APIError.invalidArgument(`${questionKey} takes ${what}`);
+  switch (q.kind) {
+    case "flag":
+      if (typeof value !== "boolean") throw bad("true or false");
+      return;
+    case "choice":
+      if (typeof value !== "string" || !q.options!.some((o) => o.value === value)) throw bad(`one of ${q.options!.map((o) => o.value).join(", ")}`);
+      return;
+    case "amount":
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > MAX_CENTS) throw bad("cents between 0 and 1000000000");
+      return;
+    case "count":
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > MAX_COUNT) throw bad(`a whole number between 0 and ${MAX_COUNT}`);
+      return;
+    case "date":
+      if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw bad("a date YYYY-MM-DD");
+      return;
+  }
+}
+
+export async function saveTaxAnswer(
+  userId: number,
+  year: number,
+  personId: number | null,
+  questionKey: string,
+  scope: string,
+  value: AnswerValue | null,
+): Promise<TaxInterviewResponse> {
+  await checkOwnPerson(userId, personId);
+  const found = findQuestion(questionKey);
+  if (!found) throw APIError.invalidArgument(`unknown question ${questionKey}`);
+  const home = await household(userId, year, personId);
+  const kind = scopeOf(found.block, found.question, found.isGate);
+  const allowed = kind === "return" ? ["return"] : kind === "person" ? home.persons.map((p) => p.scope) : home.children.map((c) => c.scope);
+  if (!allowed.includes(scope)) throw APIError.invalidArgument(`${questionKey} is asked for ${allowed.join(", ") || "no one"}, not ${scope}`);
+  const where = and(
+    eq(taxReturnAnswer.user_id, userId),
+    returnCondition(personId),
+    eq(taxReturnAnswer.tax_year, year),
+    eq(taxReturnAnswer.question_key, questionKey),
+    eq(taxReturnAnswer.scope, scope),
+  );
+  if (value === null) {
+    await db.delete(taxReturnAnswer).where(where);
+  } else {
+    checkAnswerValue(questionKey, value);
+    await db.transaction(async (tx) => {
+      const [row] = await tx.select({ id: taxReturnAnswer.id }).from(taxReturnAnswer).where(where);
+      if (row) {
+        await tx.update(taxReturnAnswer).set({ value, updated_at: new Date().toISOString() }).where(eq(taxReturnAnswer.id, row.id));
+      } else {
+        await tx.insert(taxReturnAnswer).values({ user_id: userId, tax_return_person_id: personId, tax_year: year, question_key: questionKey, scope, value });
+      }
+    });
+  }
+  return loadTaxInterview(userId, year, personId);
+}
+
+function caller(permission: "documents.view" | "documents.edit"): number {
+  const auth = getAuthData();
+  if (!auth) throw APIError.unauthenticated("Unauthorized");
+  requirePermission(auth, "module.documents");
+  requirePermission(auth, permission);
+  return parseInt(auth.userID, 10);
+}
+
+function checkYear(year: number): number {
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) throw APIError.invalidArgument("year must be an integer between 2000 and 2100");
+  return year;
+}
+
+interface TaxInterviewQuery {
+  year: Query<number>;
+  tax_return_person?: Query<number>;
+}
+
+export const getTaxInterview = api(
+  { expose: true, method: "GET", path: "/documents/tax/interview", auth: true },
+  async ({ year, tax_return_person }: TaxInterviewQuery): Promise<TaxInterviewResponse> =>
+    loadTaxInterview(caller("documents.view"), checkYear(year), tax_return_person ?? null),
+);
+
+export interface SaveTaxAnswerRequest {
+  year: number;
+  tax_return_person?: number | null;
+  question: string;
+  scope: string;
+  /** Null removes the answer. Amounts in cents. */
+  value: boolean | number | string | null;
+}
+
+export const saveTaxInterviewAnswer = api(
+  { expose: true, method: "POST", path: "/documents/tax/interview/answer", auth: true },
+  async (req: SaveTaxAnswerRequest): Promise<TaxInterviewResponse> =>
+    saveTaxAnswer(caller("documents.edit"), checkYear(req.year), req.tax_return_person ?? null, req.question, req.scope, req.value),
+);
