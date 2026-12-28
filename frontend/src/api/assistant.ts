@@ -651,7 +651,9 @@ export interface TaxFormMissing {
   owner_label: string
   place: string
   previous_cents: number
-  previous_documents: { document_id: number; document_title: string }[]
+  previous_documents: { document_id: number; document_title: string; issuer: string | null }[]
+  /** The kinds of evidence last year's value was read from: what to look for this year. */
+  kinds: { key: string; name: string }[]
 }
 
 export interface TaxFormSkipped {

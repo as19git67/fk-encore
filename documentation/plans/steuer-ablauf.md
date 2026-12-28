@@ -1,6 +1,6 @@
 # Tax return with f4mil: one flow for Belege that were not read right
 
-Status: stages 1 and 2 implemented. Analysis with screenshots in the Claude Doc
+Status: stages 1 to 3 implemented. Analysis with screenshots in the Claude Doc
 "Steuererklärung mit f4mil: Ablauf, Brüche, Vorschlag" (28.12.2026).
 
 ## Problem
@@ -63,8 +63,20 @@ showed that the fixes were spread over the app:
    (`GET /documents/tax/open?year=&tax_return_person=`, `UNCERTAIN_BELOW`),
    the payments from `GET /finance/payment-proof/gaps`, combined in
    `frontend/src/utils/taxOpen.ts`.
-3. **Finding a missing Beleg** from the hint in the worksheet (search with
-   sender, year and kind prefilled; link the found document as that kind).
+3. **Finding a missing Beleg** (implemented). Under "… vorhanden, … noch
+   ohne Wert" in the worksheet every field carries "Beleg suchen": a dialog
+   (`components/documents/TaxFindBelegDialog.vue`) searches this year's
+   documents with last year's kind and sender filled in, and "Übernehmen"
+   makes the found one a Beleg of that kind for the year
+   (`POST /documents/:id/tax/evidence-kind`), after which the Beleg dialog
+   opens on it. Server in `documents/tax-find.ts`
+   (`GET /documents/tax/find?year=&kind=&issuer=&q=`): visible documents
+   dated in the year or the year after, or with the year as tax year, never
+   a Beleg of another year and never one already of this kind for the year;
+   last year's sender first (`sameSender`), then a document type the kind is
+   read from, then the tax year. The missing field names its kinds and last
+   year's senders (`kinds`, `previous_documents[].issuer` in
+   `TaxFormMissing`).
 4. **One tax page** with the views "Belege" and "Formular" (the worksheet),
    one list of Belege, one meaning of "zu prüfen".
 5. **Clean-up**: drop the sum by day, the admin-only "Belegwerte nachlesen" on

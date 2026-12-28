@@ -21,6 +21,7 @@ import { downloadFieldPaymentProofPdf, getFieldPaymentProofs, type FieldProofSum
 import { formatCurrency } from '../../utils/financeFormat'
 import DocumentPreviewDialog from './DocumentPreviewDialog.vue'
 import TaxBelegDialog from './TaxBelegDialog.vue'
+import TaxFindBelegDialog, { type FindBelegTarget } from './TaxFindBelegDialog.vue'
 import TaxValueCheckDialog from './TaxValueCheckDialog.vue'
 import {
   groupFormValues,
@@ -30,7 +31,7 @@ import {
   taxValueSeverity,
   type TaxValueCheckItem,
 } from '../../utils/taxFormValues'
-import type { TaxFormSkipped } from '../../api/assistant'
+import type { TaxFormMissing, TaxFormSkipped } from '../../api/assistant'
 
 const props = defineProps<{
   visible: boolean
@@ -86,6 +87,30 @@ function nextBeleg() {
   const field = openItems.value.find((i) => i.document_id === next)?.field_key ?? null
   belegOpen.value = { documentId: next, fieldKey: field }
 }
+/**
+ * A field with a value last year and none this year: search this year's
+ * documents for its Beleg, with last year's sender and kind filled in. The
+ * one taken opens in the Beleg dialog, read as that kind.
+ */
+const finding = ref<FindBelegTarget | null>(null)
+function findMissing(m: TaxFormMissing) {
+  const previous = worksheet.value?.form?.previous
+  if (!previous) return
+  finding.value = {
+    year: props.year,
+    previousYear: previous.year,
+    field: `${m.anlage_name} · ${m.owner_label}: ${m.place} ${m.label}`,
+    previousCents: m.previous_cents,
+    kinds: m.kinds,
+    previousDocuments: m.previous_documents,
+  }
+}
+function onFound(documentId: number) {
+  finding.value = null
+  belegOpen.value = { documentId, fieldKey: null }
+  void reloadWorksheet()
+}
+
 async function reloadWorksheet() {
   try {
     worksheet.value = await getTaxWorksheet(props.year, props.personId)
@@ -250,7 +275,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
     modal
     :header="`Ausfüllhilfe Steuererklärung ${year}`"
     class="dialog-lg"
-    :close-on-escape="previewId === null && checking === null && belegOpen === null"
+    :close-on-escape="previewId === null && checking === null && belegOpen === null && finding === null"
     @update:visible="emit('update:visible', $event)"
   >
     <Message v-if="error" severity="error" :closable="false">{{ error }}</Message>
@@ -375,6 +400,14 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
               <template v-for="(d, i) in m.previous_documents" :key="d.document_id">
                 {{ i === 0 ? 'aus ' : ', ' }}<a :href="docHref(d.document_id)" @click="preview($event, d.document_id)">{{ d.document_title }}</a>
               </template>
+              <Button
+                v-if="canEdit && m.kinds.length"
+                label="Beleg suchen"
+                icon="pi pi-search"
+                text
+                size="small"
+                @click="findMissing(m)"
+              />
             </li>
           </ul>
         </template>
@@ -497,6 +530,13 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
       @close="checking = null"
       @submit="submitCheck"
       @beleg="(b) => { checking = null; belegOpen = b }"
+    />
+    <TaxFindBelegDialog
+      :target="finding"
+      :person-id="personId"
+      :can-edit="!!canEdit"
+      @close="finding = null"
+      @linked="onFound"
     />
     <TaxBelegDialog
       :document-id="belegOpen?.documentId ?? null"
