@@ -160,7 +160,7 @@ export const linkDocuments = api({ expose: true, method: 'POST', path: '/finance
   const allowed = await readableTransactionIds(Number(auth.userID), transaction_ids)
   if (allowed.length !== transaction_ids.length) throw APIError.permissionDenied('Keine Berechtigung für eine oder mehrere Buchungen')
   await Promise.all(document_ids.map(id => loadVisibleDocument(Number(auth.userID), id)))
-  for (const transaction_id of allowed) for (const document_id of document_ids) await db.execute(sql`INSERT INTO finance_transaction_document (transaction_id, document_id) VALUES (${transaction_id}, ${document_id}) ON CONFLICT DO NOTHING`)
+  for (const transaction_id of allowed) for (const document_id of document_ids) await db.execute(sql`INSERT INTO finance_transaction_document (transaction_id, document_id) VALUES (${transaction_id}, ${document_id}) ON CONFLICT (transaction_id, document_id) DO UPDATE SET linked_by = NULL`)
   // A paper linked to a securities booking settles its depot row: read it
   // into the portfolio without making the user wait for the model.
   void enrichDocumentsOfBookings(allowed).catch(err => console.error('[finance] depot enrichment after link failed:', err))

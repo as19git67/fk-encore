@@ -23,20 +23,21 @@ const USER = 991680;
 const BY_NUMBER = 991681;
 const BY_MODEL = 991682;
 const NOT_PREMIUM = 991683;
-const DOCS = [BY_NUMBER, BY_MODEL, NOT_PREMIUM];
+const RAISED = 991684;
+const DOCS = [BY_NUMBER, BY_MODEL, NOT_PREMIUM, RAISED];
 let readable = 0;
 let hidden = 0;
 
 const never: PremiumPicker = { pick: async () => { throw new Error("model must not be asked"); } };
 
-async function insertDoc(id: number, kind: string | null, refs: Array<{ kind: string; value: string; normalized: string }>, sender: string): Promise<void> {
+async function insertDoc(id: number, kind: string | null, refs: Array<{ kind: string; value: string; normalized: string }>, sender: string, docDate = "2023-12-01"): Promise<void> {
   await db.execute(sql`
     INSERT INTO documents
       (id, user_id, sha256, original_filename, mime_type, size_bytes, disk_path, status, extracted_text,
        tax_role, tax_relevant, tax_year, document_type, title, sender, doc_date, reference_numbers)
     VALUES
       (${id}, ${USER}, ${`sha-${id}`}, 'd.pdf', 'application/pdf', 1, ${`/tmp/d-${id}.pdf`}, 'ready', 'Versicherungsschein Beispieltarif',
-       'beleg', true, 2023, 'vertrag', 'Versicherungsschein', ${sender}, '2023-12-01', ${JSON.stringify(refs.map((r) => ({ ...r, source: "regex" })))}::jsonb)`);
+       'beleg', true, 2023, 'vertrag', 'Versicherungsschein', ${sender}, ${docDate}, ${JSON.stringify(refs.map((r) => ({ ...r, source: "regex" })))}::jsonb)`);
   if (kind) await db.execute(sql`INSERT INTO document_tax_reading (document_id, evidence_kind) VALUES (${id}, ${kind})`);
 }
 
@@ -132,5 +133,42 @@ describe("linking premium debits", () => {
     await rememberUnlinked(aug, BY_NUMBER);
     expect(await linkPremiumBookings(BY_NUMBER, never)).toEqual({ via: "reference", linked: 0 });
     expect(await linkedTo(BY_NUMBER)).not.toContain(aug);
+  });
+
+  it("gives the debits from its date on to a newer Beleg of the same contract, and leaves links set by hand alone", async () => {
+    // Back to a clean state for the contract: all its debits on the old Beleg, by the server.
+    await db.delete(financeDocumentMatchSuggestion).where(eq(financeDocumentMatchSuggestion.document_id, BY_NUMBER));
+    await db.delete(financeTransactionDocument).where(eq(financeTransactionDocument.document_id, BY_NUMBER));
+    await linkPremiumBookings(BY_NUMBER, never);
+    const before = await linkedTo(BY_NUMBER);
+    expect(before).toEqual(expect.arrayContaining([ids.uvJan!, ids.uvJul!]));
+
+    // A Beitragsrechnung after the raise, same Versicherungsnummer, dated in June.
+    await insertDoc(RAISED, "versicherungsbeitrag", [{ kind: "insurance", value: "UV 900.123-4", normalized: "UV9001234" }], "Beispiel Unfall AG", "2025-06-20");
+    await linkPremiumBookings(RAISED, never);
+    const newer = await linkedTo(RAISED);
+    expect(newer).toContain(ids.uvJul!);
+    expect(newer).not.toContain(ids.uvJan!);
+    // Each debit stays with one Beleg only: no double count in the year's value.
+    const older = await linkedTo(BY_NUMBER);
+    expect(older).toContain(ids.uvJan!);
+    expect(older).not.toContain(ids.uvJul!);
+    // The old Beleg run again does not take them back.
+    await linkPremiumBookings(BY_NUMBER, never);
+    expect(await linkedTo(BY_NUMBER)).not.toContain(ids.uvJul!);
+
+    // A new debit after the raise goes to the newer Beleg only.
+    const uv = { creditor_id: "DE00ZZZ00000000901", mandate_ref: "MREF-UV-1", counterparty: "Beispiel Unfall AG" };
+    const sep = await debit(readable, "2025-09-02", "-14.10", { ...uv, purpose: "Beitrag September" }, "uv5");
+    await linkNewBookingToPremiums(sep);
+    expect(await linkedTo(RAISED)).toContain(sep);
+    expect(await linkedTo(BY_NUMBER)).not.toContain(sep);
+
+    // A debit the user linked by hand to the old Beleg stays there.
+    await db.delete(financeTransactionDocument).where(eq(financeTransactionDocument.transaction_id, sep));
+    await db.insert(financeTransactionDocument).values({ transaction_id: sep, document_id: BY_NUMBER });
+    await linkPremiumBookings(RAISED, never);
+    expect(await linkedTo(BY_NUMBER)).toContain(sep);
+    expect(await linkedTo(RAISED)).not.toContain(sep);
   });
 });

@@ -1592,7 +1592,12 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
   als Vorschlag da. Nachholen lässt sich das mit „Abbuchungen suchen“ auf
   der Belegseite und „Versicherungsbeiträge verknüpfen“ über den
   Belegen auf Finanzen › Steuer. Eine von Hand getrennte Abbuchung verknüpft der
-  Server nie wieder.
+  Server nie wieder. Kommt nach einer Beitragsanpassung ein neuer Beleg
+  desselben Vertrags (gleiche Versicherungsnummer), gehören ihm die
+  Abbuchungen ab seinem Datum; die früheren bleiben beim alten Beleg, jede
+  Abbuchung zählt nur einmal. Von Hand gesetzte Verknüpfungen verschiebt
+  der Server nicht. Auf der Belegseite steht die Liste der verknüpften
+  Buchungen unter den Steuerangaben und ist zugeklappt.
 - **Test:** –
 
 ### FIN-STR-04 Wert bestätigen oder korrigieren

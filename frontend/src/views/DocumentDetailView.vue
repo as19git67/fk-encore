@@ -1230,17 +1230,6 @@ onBeforeUnmount(() => {
           <span>{{ doc.summary }}</span>
         </div>
 
-        <PaymentProofSection
-          v-if="openedFromTransactionId === null && (linkedTransactions.length || (doc.tax_role === 'beleg' && auth.hasPermission('finance.view')))"
-          :document-id="docId"
-          :links="linkedTransactions"
-          :finance="auth.hasPermission('finance.view')"
-          @open="(id) => router.push({ name: 'finance-transaction-detail', params: { id } })"
-          @unlink="requestUnlinkTransaction"
-          @share="onLinkShare"
-          @relinked="reloadLinkedTransactions"
-        />
-
         <div class="meta-form">
           <label>
             <span class="label">Titel</span>
@@ -1619,6 +1608,19 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </section>
+
+        <!-- The bookings that pay this document, below the tax card: they
+             serve its tax value (Umsatznachweis). -->
+        <PaymentProofSection
+          v-if="openedFromTransactionId === null && (linkedTransactions.length || (doc.tax_role === 'beleg' && auth.hasPermission('finance.view')))"
+          :document-id="docId"
+          :links="linkedTransactions"
+          :finance="auth.hasPermission('finance.view')"
+          @open="(id) => router.push({ name: 'finance-transaction-detail', params: { id } })"
+          @unlink="requestUnlinkTransaction"
+          @share="onLinkShare"
+          @relinked="reloadLinkedTransactions"
+        />
 
         <!-- What else belongs next to this document, grouped by why (#1478).
              Below the tax card and folded by default; loads after the
