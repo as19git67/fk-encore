@@ -64,7 +64,16 @@ function worksheet(state: Map<number, { status: TaxValueStatus; cents: number }>
     year: 2024,
     form: {
       year: 2024, catalogue_year: 2024, exact: true, joint: false, values: [value], skipped: [],
-      documents_read: 3, documents_unread: 0, previous: null,
+      documents_read: 3, documents_unread: 0,
+      previous: {
+        year: 2023,
+        missing: [{
+          key: 'sonder.spenden', anlage_name: 'Sonderausgaben', label: 'Zuwendungen an steuerbegünstigte Organisationen',
+          owner_label: 'Erklärung', place: 'Zeile 5 · Kz 123', previous_cents: 20000,
+          previous_documents: [{ document_id: 201, document_title: 'Zuwendungsbestätigung 2023', issuer: 'Beispielverein e.V.' }],
+          kinds: [{ key: 'zuwendungsbestaetigung', name: 'Zuwendungsbestätigung (Spendenquittung)' }],
+        }],
+      },
     },
     businesses: [], sections: [], documentCount: 3, tags: [], bookingCount: 0, bookingTotal: 0, depot: null, hints: [],
   }

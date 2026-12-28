@@ -123,8 +123,10 @@ export interface TaxFormMissing {
   owner_label: string;
   place: string;
   previous_cents: number;
-  /** The documents it came from last year. */
-  previous_documents: { document_id: number; document_title: string }[];
+  /** The documents it came from last year, with who sent them. */
+  previous_documents: { document_id: number; document_title: string; issuer: string | null }[];
+  /** The kinds of evidence last year's value was read from: what to look for this year. */
+  kinds: { key: string; name: string }[];
 }
 
 export interface TaxFormSkipped {
@@ -505,10 +507,13 @@ export async function buildTaxFormValues(
     .map((v) => {
       // This year's catalogue says where the field goes now.
       const field = catalogue.fields.find((f) => f.key === v.field.key) ?? v.field;
-      const docs = new Map<number, string>();
+      const docs = new Map<number, { document_title: string; issuer: string | null }>();
+      const kinds = new Map<string, string>();
       for (const c of v.contributions) {
         const r = lastById.get(c.valueId!);
-        if (r) docs.set(r.document_id, title(r));
+        if (!r) continue;
+        docs.set(r.document_id, { document_title: title(r), issuer: r.issuer });
+        kinds.set(r.evidence_kind, findEvidenceKind(r.evidence_kind)?.name ?? r.evidence_kind);
       }
       return {
         key: field.key,
@@ -517,7 +522,8 @@ export async function buildTaxFormValues(
         owner_label: ownerLabel(v.owner, joint, names),
         place: placeLabel(field, v.owner),
         previous_cents: v.cents,
-        previous_documents: [...docs].map(([document_id, document_title]) => ({ document_id, document_title })),
+        previous_documents: [...docs].map(([document_id, d]) => ({ document_id, ...d })),
+        kinds: [...kinds].map(([key, name]) => ({ key, name })),
       };
     });
 

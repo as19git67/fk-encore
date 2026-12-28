@@ -1416,6 +1416,36 @@ export function getTaxOpen(year: number, taxReturnPerson?: number | null): Promi
   return apiFetch(`/documents/tax/open${buildQuery({ year, ...(taxReturnPerson != null ? { tax_return_person: taxReturnPerson } : {}) })}`)
 }
 
+/** A document that may be the missing Beleg of a form field (stage 3 of the tax flow). */
+export interface TaxFindCandidate {
+  document_id: number
+  title: string
+  sender: string | null
+  doc_date: string | null
+  tax_role: TaxRole
+  tax_year: number | null
+  /** The kind it is read as now, if any. */
+  kind_name: string | null
+  reasons: string[]
+}
+
+export interface TaxFindResponse {
+  year: number
+  kind: { key: string; name: string }
+  candidates: TaxFindCandidate[]
+}
+
+/** This year's documents that may be the missing Beleg of `kind`; last year's sender first. */
+export function findTaxBeleg(params: { year: number; kind: string; issuer?: string | null; q?: string; taxReturnPerson?: number | null }): Promise<TaxFindResponse> {
+  return apiFetch(`/documents/tax/find${buildQuery({
+    year: params.year,
+    kind: params.kind,
+    ...(params.issuer ? { issuer: params.issuer } : {}),
+    ...(params.q?.trim() ? { q: params.q.trim() } : {}),
+    ...(params.taxReturnPerson != null ? { tax_return_person: params.taxReturnPerson } : {}),
+  })}`)
+}
+
 /** Where a value stands in a document, as 0..1 rectangles per page (#1532). */
 export interface DocumentTextBoxes {
   /** "no_words": read before word positions were kept; nothing can be marked yet. */

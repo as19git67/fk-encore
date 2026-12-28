@@ -86,7 +86,7 @@ describe("last year in the PDF", () => {
     skipped: [],
     previous: {
       year: 2024,
-      missing: [{ key: "sonder.spenden", anlage_name: "Sonderausgaben", label: "Spenden", owner_label: "Gemeinsam", place: "Zeile 5 · Kz 123", previous_cents: 20000, previous_documents: [{ document_id: 8, document_title: "Zuwendungsbestätigung Beispielverein" }] }],
+      missing: [{ key: "sonder.spenden", anlage_name: "Sonderausgaben", label: "Spenden", owner_label: "Gemeinsam", place: "Zeile 5 · Kz 123", previous_cents: 20000, previous_documents: [{ document_id: 8, document_title: "Zuwendungsbestätigung Beispielverein", issuer: null }], kinds: [] }],
     },
   };
 

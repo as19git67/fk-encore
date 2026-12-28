@@ -962,7 +962,7 @@ describe("tax", () => {
 /** The documents service's answer for 2025, synthetic (amounts in cents). */
 const TAX_FORM = {
   year: 2025, catalogue_year: 2025, exact: true, joint: true, documents_read: 2, documents_unread: 1,
-  previous: { year: 2024, missing: [{ key: "sonder.spenden", anlage_name: "Sonderausgaben", label: "Zuwendungen an steuerbegünstigte Organisationen", owner_label: "Gemeinsam", place: "Zeile 5 · Kz 123", previous_cents: 20000, previous_documents: [{ document_id: 8, document_title: "Zuwendungsbestätigung Beispielverein" }] }] },
+  previous: { year: 2024, missing: [{ key: "sonder.spenden", anlage_name: "Sonderausgaben", label: "Zuwendungen an steuerbegünstigte Organisationen", owner_label: "Gemeinsam", place: "Zeile 5 · Kz 123", previous_cents: 20000, previous_documents: [{ document_id: 8, document_title: "Zuwendungsbestätigung Beispielverein", issuer: null }], kinds: [] }] },
   values: [
     {
       key: "n.bruttoarbeitslohn", anlage: "anlage-n", anlage_name: "Anlage N — Nichtselbstständige Arbeit", label: "Bruttoarbeitslohn",
