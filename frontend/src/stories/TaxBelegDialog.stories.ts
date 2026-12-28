@@ -51,6 +51,7 @@ const base = (over: Partial<TaxBeleg>): TaxBeleg => ({
   tax_role: 'beleg',
   tax_year: 2025,
   tax_reviewed: false,
+  confidence: 0.62,
   sections: ['anlage-n'],
   subject_person_ids: [],
   kind: { key: 'lohnsteuerbescheinigung', name: 'Lohnsteuerbescheinigung', chosen_by: 'model' },
@@ -83,6 +84,10 @@ function handlers(start: TaxBeleg) {
       beleg = { ...beleg, kind: { key: kind.key, name: kind.name, chosen_by: 'user' }, sections: ['haushaltsnahe'], tax_reviewed: true, reading: 'pending', fields: [] }
       pendingReads = 1
       return HttpResponse.json(beleg)
+    }),
+    http.post('/api/documents/:id/tax', () => {
+      beleg = { ...beleg, tax_reviewed: true }
+      return HttpResponse.json({ id: beleg.document_id })
     }),
     http.post('/api/documents/:id/tax/values', async ({ request }) => {
       const body = await request.json() as { field_key: string; value: number }
@@ -142,6 +147,7 @@ export const Handwerkerrechnung: Story = {
     msw: {
       handlers: handlers(base({
         sections: ['haushaltsnahe'],
+        confidence: 0.93,
         subject_person_ids: [1],
         kind: { key: 'handwerkerrechnung', name: 'Handwerkerrechnung', chosen_by: 'model' },
         fields: HANDWERK_FIELDS,

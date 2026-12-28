@@ -359,6 +359,26 @@ function savePersons() {
   })
 }
 
+/**
+ * Classified below 75 % and nobody looked yet: the dialog asks once. Choosing
+ * a kind, changing the year or "Passt so" answers it; the "Noch offen" bar
+ * counts the Beleg until then.
+ */
+const uncertain = computed(() => {
+  const b = beleg.value
+  return !!b && b.tax_role === 'beleg' && !b.tax_reviewed && b.confidence !== null && b.confidence < 0.75
+})
+
+function markReviewed() {
+  const b = beleg.value
+  if (!b || b.tax_year === null) return
+  void run('reviewed', async () => {
+    await updateDocumentTax(b.document_id, { tax_role: 'beleg', tax_year: b.tax_year, tax_sections: b.sections, tax_reviewed: true })
+    apply(await getTaxBeleg(b.document_id))
+    emit('changed')
+  })
+}
+
 function findPremiums() {
   const b = beleg.value
   if (!b) return
@@ -427,6 +447,19 @@ function saveLabel(f: BelegField): string {
             {{ [beleg.sender, beleg.doc_date ? `${beleg.doc_date.slice(8, 10)}.${beleg.doc_date.slice(5, 7)}.${beleg.doc_date.slice(0, 4)}` : null].filter(Boolean).join(' · ') }}
           </span>
         </div>
+
+        <Message v-if="uncertain" severity="warn" size="small" class="beleg__uncertain">
+          <span>Unsicher eingeordnet ({{ Math.round((beleg.confidence ?? 0) * 100) }} %). Stimmen Belegart, Jahr und Personen?</span>
+          <Button
+            v-if="canEdit && beleg.tax_year !== null"
+            label="Passt so"
+            size="small"
+            severity="secondary"
+            :loading="busy === 'reviewed'"
+            :disabled="busy !== null"
+            @click="markReviewed"
+          />
+        </Message>
 
         <div class="beleg__grid">
           <label for="beleg-kind" class="label">Belegart</label>
@@ -654,6 +687,13 @@ function saveLabel(f: BelegField): string {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+}
+
+.beleg__uncertain :deep(.p-message-text) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .beleg__grid {

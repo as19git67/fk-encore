@@ -1361,6 +1361,8 @@ export interface TaxBeleg {
   tax_role: TaxRole
   tax_year: number | null
   tax_reviewed: boolean
+  /** Classification confidence 0..1; below 0.75 and not reviewed the Beleg counts as uncertain. */
+  confidence: number | null
   sections: string[]
   subject_person_ids: number[]
   kind: { key: string; name: string; chosen_by: 'model' | 'user' } | null
@@ -1386,6 +1388,32 @@ export function setTaxEvidenceKind(id: number, kind: string, taxYear?: number): 
 /** A value the reading missed (or got wrong), stated by the user; kept by every re-read. */
 export function stateTaxValue(id: number, fieldKey: string, value: number): Promise<NonNullable<BelegField['value']>> {
   return apiFetch(`/documents/${id}/tax/values`, { method: 'POST', body: JSON.stringify({ id, field_key: fieldKey, value }) })
+}
+
+/** One Beleg with something still open in its year (stage 2 of the tax flow). */
+export interface TaxOpenDocument {
+  document_id: number
+  title: string
+  confidence: number | null
+  /** Classified below 75 % and not looked at yet. */
+  uncertain: boolean
+  /** Read as a Beleg, but none of the kinds on offer fit. */
+  no_kind: boolean
+  /** Values read and not yet confirmed. */
+  unchecked: number
+  /** Values looked for and not found. */
+  missing: number
+}
+
+export interface TaxOpenResponse {
+  year: number
+  documents: TaxOpenDocument[]
+  counts: { uncertain: number; no_kind: number; unchecked: number; missing: number }
+}
+
+/** What is still open in a year: the walk of the "Noch offen" bar. */
+export function getTaxOpen(year: number, taxReturnPerson?: number | null): Promise<TaxOpenResponse> {
+  return apiFetch(`/documents/tax/open${buildQuery({ year, ...(taxReturnPerson != null ? { tax_return_person: taxReturnPerson } : {}) })}`)
 }
 
 /** Where a value stands in a document, as 0..1 rectangles per page (#1532). */
