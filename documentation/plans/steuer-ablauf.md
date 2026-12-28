@@ -1,6 +1,6 @@
 # Tax return with f4mil: one flow for Belege that were not read right
 
-Status: stage 1 implemented. Analysis with screenshots in the Claude Doc
+Status: stages 1 and 2 implemented. Analysis with screenshots in the Claude Doc
 "Steuererklärung mit f4mil: Ablauf, Brüche, Vorschlag" (28.12.2026).
 
 ## Problem
@@ -49,8 +49,20 @@ showed that the fixes were spread over the app:
    `tax-values.ts` makes the next reading take the user's kind without asking
    the model, as long as the document is still a Beleg in one of the kind's
    sections, and a re-read with a chosen kind drops values of other kinds.
-2. **"Noch offen" bar** with a walk through every open item of the year
-   (unchecked values, uncertain Belege below 75 %, missing payments).
+2. **"Noch offen" bar** (implemented). On Finanzen › Steuer, for the chosen
+   year, one line in the sticky stack: values read and not confirmed, values
+   looked for and not found (`rejected`), Belege classified below 75 % that
+   nobody looked at (`tax_reviewed` false), Belege read with no kind although
+   kinds were on offer, and payments the law asks for on an account
+   (`payment = required`) without a linked booking. "n Belege durchgehen"
+   opens the Beleg dialog on the first and walks only the open ones, in the
+   order of the list; a Beleg finished on the way drops out of the walk. Each
+   open card carries a tag with why. The dialog asks "Unsicher eingeordnet
+   (n %)" with "Passt so", which sets `tax_reviewed`; choosing a kind or a
+   year answers it too. Server in `documents/tax-open.ts`
+   (`GET /documents/tax/open?year=&tax_return_person=`, `UNCERTAIN_BELOW`),
+   the payments from `GET /finance/payment-proof/gaps`, combined in
+   `frontend/src/utils/taxOpen.ts`.
 3. **Finding a missing Beleg** from the hint in the worksheet (search with
    sender, year and kind prefilled; link the found document as that kind).
 4. **One tax page** with the views "Belege" and "Formular" (the worksheet),

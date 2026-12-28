@@ -16,6 +16,8 @@ import TaxWorksheetDialog from '../../components/documents/TaxWorksheetDialog.vu
 import TaxBookingsWithoutBeleg from '../../components/finance/TaxBookingsWithoutBeleg.vue'
 import BelegPaymentLine from '../../components/finance/BelegPaymentLine.vue'
 import { getPaymentProofGaps, type PaymentProofGaps } from '../../api/finance'
+import { getTaxOpen, type TaxOpenResponse } from '../../api/documents'
+import { openParts, openWalk, REASON_LABEL } from '../../utils/taxOpen'
 import { useListToolbar } from '../../composables/useListToolbar'
 import type { FilterChip } from '../../components/layout/listToolbar'
 import {
@@ -222,10 +224,34 @@ async function loadPayments() {
 const paymentGap = (id: number) => payments.value?.documents.find((d) => d.document_id === id) ?? null
 const paymentCovered = (id: number) => payments.value?.covered.find((d) => d.document_id === id) ?? null
 
+/**
+ * What is still open in the year (stage 2 of the tax flow): unchecked and
+ * missing values, uncertain Belege, Belege without a kind; the payments come
+ * from `payments`. Advisory like those: a failure hides the bar.
+ */
+const open = ref<TaxOpenResponse | null>(null)
+async function loadOpen() {
+  if (selectedYear.value === null) {
+    open.value = null
+    return
+  }
+  try {
+    open.value = await getTaxOpen(selectedYear.value, taxReturnPersonId.value)
+  } catch {
+    open.value = null
+  }
+}
+const parts = computed(() => openParts(open.value, payments.value))
+const openReasons = (id: number) => {
+  const entry = walk.value.find((e) => e.documentId === id)
+  return (entry?.reasons ?? []).filter((r) => r !== 'payment').map((r) => REASON_LABEL[r]).join(' · ')
+}
+
 async function loadData(quiet = false) {
   if (!quiet) loading.value = true
   error.value = ''
   void loadPayments()
+  void loadOpen()
   try {
     data.value = await listTaxDocuments({
       ...(selectedYear.value != null ? { year: selectedYear.value } : {}),
@@ -278,18 +304,36 @@ async function onBackfillValues() {
  */
 const belegOpen = ref<number | null>(null)
 const listedDocuments = computed(() => [...new Set(grouped.value.flatMap((g) => g.sections.flatMap((s) => s.documents.map((e) => e.document.id))))])
+const walk = computed(() => openWalk(open.value, payments.value, listedDocuments.value))
+/**
+ * "Durchgehen" walks the open Belege as they were when it started; a Beleg
+ * finished on the way drops out, so "Nächster Beleg" never shows one that is
+ * done. Opened from a card, the dialog walks the whole list instead.
+ */
+const walkIds = ref<number[] | null>(null)
+const steps = computed(() => {
+  if (walkIds.value === null) return listedDocuments.value
+  const still = new Set(walk.value.map((e) => e.documentId))
+  return walkIds.value.filter((id) => id === belegOpen.value || still.has(id))
+})
 const belegRemaining = computed(() => {
-  const at = listedDocuments.value.indexOf(belegOpen.value ?? -1)
-  return at < 0 ? 0 : listedDocuments.value.length - at - 1
+  const at = steps.value.indexOf(belegOpen.value ?? -1)
+  return at < 0 ? 0 : steps.value.length - at - 1
 })
 function nextBeleg() {
-  const at = listedDocuments.value.indexOf(belegOpen.value ?? -1)
-  belegOpen.value = listedDocuments.value[at + 1] ?? null
+  const at = steps.value.indexOf(belegOpen.value ?? -1)
+  belegOpen.value = steps.value[at + 1] ?? null
+  if (belegOpen.value === null) walkIds.value = null
+}
+function startWalk() {
+  walkIds.value = walk.value.map((e) => e.documentId)
+  belegOpen.value = walkIds.value[0] ?? null
 }
 /** Back on the list: the card of the last Beleg seen gets the focus. */
 async function closeBeleg() {
   const id = belegOpen.value
   belegOpen.value = null
+  walkIds.value = null
   if (id === null) return
   await nextTick()
   document.querySelector<HTMLElement>(`.document-card[data-doc-id="${id}"]`)?.focus()
@@ -297,6 +341,7 @@ async function closeBeleg() {
 function onCard(event: MouseEvent | KeyboardEvent, sectionSlug: string, docId: number) {
   const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
   if (auth.hasPermission('documents.edit') && !modified) {
+    walkIds.value = null
     belegOpen.value = docId
     return
   }
@@ -346,6 +391,11 @@ function formatDate(dateStr: string | null): string {
   if (Number.isNaN(d.getTime())) return dateStr
   return d.toLocaleDateString('de-DE', { day: '2-digit', month: 'short', year: 'numeric' })
 }
+
+// Values confirmed in the Ausfüllhilfe close items of the bar.
+watch(worksheetOpen, (isOpen) => {
+  if (!isOpen) void loadOpen()
+})
 
 // One watcher over all three so clearing several at once (the toolbar's
 // "Alle entfernen") reloads once instead of three times.
@@ -400,6 +450,29 @@ onMounted(async () => {
 
     <template #notice>
       <ErrorBanner v-if="error" :message="error" closable @retry="reload" @close="error = ''" />
+      <div
+        v-if="selectedYear !== null && open && data && data.total_documents > 0"
+        class="open-bar"
+        :class="{ 'open-bar--done': parts.length === 0 }"
+        role="status"
+      >
+        <template v-if="parts.length > 0">
+          <span class="open-bar__title">Noch offen in {{ selectedYear }}:</span>
+          <span class="open-bar__parts">{{ parts.map((p) => p.label).join(' · ') }}</span>
+          <Button
+            v-if="auth.hasPermission('documents.edit')"
+            :label="walk.length === 1 ? 'Beleg ansehen' : `${walk.length} Belege durchgehen`"
+            icon="pi pi-play"
+            size="small"
+            class="open-bar__go"
+            @click="startWalk"
+          />
+        </template>
+        <template v-else>
+          <i class="pi pi-check-circle" aria-hidden="true" />
+          <span>Alle Belege {{ selectedYear }} geprüft.</span>
+        </template>
+      </div>
       <Message v-if="info" severity="success" @close="info = ''">{{ info }}</Message>
     </template>
 
@@ -508,6 +581,11 @@ onMounted(async () => {
                   >
                     {{ confidencePercent(entry.confidence) }}
                   </span>
+                  <Tag
+                    v-if="openReasons(entry.document.id)"
+                    severity="warn"
+                    :value="openReasons(entry.document.id)"
+                  />
                 </div>
                 <div class="document-meta">
                   <span v-if="entry.document.sender"><i class="pi pi-user" /> {{ entry.document.sender }}</span>
@@ -589,6 +667,24 @@ onMounted(async () => {
   color: var(--p-text-muted-color);
   margin-right: 0.25rem;
 }
+
+/* The "Noch offen" bar: one line in the sticky stack while the year has open items. */
+.open-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--p-content-border-color);
+  border-radius: var(--p-content-border-radius);
+  background: var(--p-content-background);
+  font-size: var(--text-sm);
+}
+.open-bar__title { font-weight: 600; }
+.open-bar__parts { color: var(--p-text-color); }
+.open-bar__go { margin-left: auto; }
+.open-bar--done { color: var(--p-text-muted-color); }
+.open-bar--done .pi { color: var(--p-tag-success-color); }
 
 .groups { display: flex; flex-direction: column; gap: 2rem; }
 

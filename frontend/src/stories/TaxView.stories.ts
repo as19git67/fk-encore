@@ -4,7 +4,7 @@ import { defaultHandlers } from './handlers'
 import { http, HttpResponse, delay } from 'msw'
 import { MOCK_DOCUMENTS } from './mock-data'
 import { routeFromParameters } from './storyRoute'
-import type { ListTaxDocumentsResponse } from '../api/documents'
+import type { ListTaxDocumentsResponse, TaxOpenResponse } from '../api/documents'
 
 /**
  * The Steuerakte (issue #1281): documents sorted into the sections of a tax
@@ -34,7 +34,18 @@ const TAX: ListTaxDocumentsResponse = {
   ],
 }
 
+/** Stage 2 of the tax flow: two Belege still open in the year. */
+const OPEN: TaxOpenResponse = {
+  year: 2024,
+  documents: [
+    { document_id: MOCK_DOCUMENTS[0]!.id, title: 'Beleg', confidence: 0.91, uncertain: false, no_kind: false, unchecked: 2, missing: 1 },
+    { document_id: MOCK_DOCUMENTS[2]!.id, title: 'Beleg', confidence: 0.44, uncertain: true, no_kind: false, unchecked: 0, missing: 0 },
+  ],
+  counts: { uncertain: 1, no_kind: 0, unchecked: 2, missing: 1 },
+}
+
 const taxHandlers = [
+  http.get('/api/documents/tax/open', () => HttpResponse.json(OPEN)),
   http.get('/api/documents/tax/years', () =>
     HttpResponse.json({ years: [{ year: 2024, count: 3 }, { year: 2023, count: 8 }] }),
   ),
@@ -62,6 +73,21 @@ export const NochNichtsZugeordnet: Story = {
         http.get('/api/documents/tax/years', () => HttpResponse.json({ years: [] })),
         http.get('/api/documents/tax', () =>
           HttpResponse.json({ year: null, total_documents: 0, sections: [] }),
+        ),
+        ...taxHandlers,
+      ],
+    },
+  },
+}
+
+/** Every value checked, every Beleg looked at: the bar says so quietly. */
+export const AllesGeprueft: Story = {
+  name: 'Alles geprüft',
+  parameters: {
+    msw: {
+      handlers: [
+        http.get('/api/documents/tax/open', () =>
+          HttpResponse.json({ year: 2024, documents: [], counts: { uncertain: 0, no_kind: 0, unchecked: 0, missing: 0 } }),
         ),
         ...taxHandlers,
       ],

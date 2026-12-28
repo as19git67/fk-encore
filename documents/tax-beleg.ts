@@ -76,6 +76,8 @@ export interface TaxBeleg {
   tax_role: string;
   tax_year: number | null;
   tax_reviewed: boolean;
+  /** The classification's confidence; below `UNCERTAIN_BELOW` and not reviewed, the dialog asks. */
+  confidence: number | null;
   sections: string[];
   subject_person_ids: number[];
   /** The kind the document is read as; null before a reading or when none fit. */
@@ -163,6 +165,7 @@ export async function loadTaxBeleg(userId: number, documentId: number, admin: bo
     tax_role: doc.tax_role,
     tax_year: doc.tax_year ?? null,
     tax_reviewed: doc.tax_reviewed,
+    confidence: doc.classification_confidence ?? null,
     sections: sections.map((s) => s.slug),
     subject_person_ids: persons.map((p) => p.id),
     kind: kind ? { key: kind.key, name: kind.name, chosen_by: reading!.kind_source === "user" ? "user" : "model" } : null,
