@@ -1,0 +1,110 @@
+# Guided tax return: one question at a time
+
+Status: planned. Concept with the question tree in the Claude Doc
+"Geführte Steuererklärung: Fragenbaum" (28.12.2026).
+
+## Idea
+
+A walk through the tax return asks one question after the other. Every answer
+lands in the values the Ausfüllhilfe already shows, so there is no second
+form: the Ausfüllhilfe stays the result, the walk is the way there.
+
+- Every question shows what the app already knows, with its origin: a Beleg
+  that was read, linked bookings, a setting, last year's answer. Mostly the
+  answer is "Stimmt".
+- A gate question in front of a block skips the whole block with all its side
+  branches on "nein". Where the app knows the answer (a Beleg of that kind in
+  the year), the gate is filled in and says why.
+- "Weiß ich noch nicht" puts the question into the bar "Noch offen" and the
+  walk goes on.
+- This year's answers are next year's proposals.
+
+The walk is the second view of the one tax page of stage 4 in
+`steuer-ablauf.md`, next to the worksheet.
+
+## Decisions (28.12.2026)
+
+1. The order of the 13 blocks below stays.
+2. Gate questions with neither last year's answer nor a Beleg are asked
+   together at the end (block 13) as one list, not one by one in their place.
+3. All 13 blocks come in one go, also those for which the app has no
+   proposals yet.
+4. Values without a Beleg (distance to work, home office days) are stored as
+   values of their own per year, person and field, with the source
+   "Angabe im Durchgang", and the worksheet reads them.
+5. After the walk the app checks the return; values it accepts go through
+   without a question, and the worksheet marks every form value that rests on
+   one of them by colour, sums included.
+
+## Order
+
+The answer that decides the most later questions comes first.
+
+1. Who before what: marital status, assessment and children decide for whom
+   every later block runs. Blocks "per person" run twice for a joint
+   assessment.
+2. Income before expenses: Werbungskosten belong to their kind of income.
+3. What reaches the Finanzamt electronically (wage tax certificate, pension
+   notice, health insurance contributions) is only confirmed.
+4. Where a block only pays above a threshold the app computes first and
+   proposes "nein" with the reason: illness costs below the reasonable burden,
+   further insurance when the cap is used up, Anlage KAP without unused
+   allowance.
+5. Last year as the guide rail: what existed last year is asked in its place,
+   what never existed goes to the list in block 13 (decision 2).
+6. Alike things together: all donations as one list, all craftsmen's bills as
+   one list.
+
+## The blocks
+
+Always asked: 1, 9, 10, 13. The others sit behind one gate each.
+
+| Block | Gate | Asks | Side branches |
+| --- | --- | --- | --- |
+| 1 Household and persons | – | marital status in the year, assessment, spouse, church tax per person | marriage or separation in the year |
+| 2 Children, per child | children in the year? | Kindergeld months and Familienkasse, childcare under 14, school fees | from 18: education, living away |
+| 3 Anlage N, per person | wages? | confirm the wage tax certificate, commute, home office days, work equipment, training | second household, wage replacement benefits |
+| 4 Anlage R and R-AV/bAV | pension? | pension notice, Riester and company pension benefits | – |
+| 5 Anlage KAP, per person | KAP pays? | only with unused allowance, foreign tax or losses | – |
+| 6 Anlage V, per property | letting? | rents, allocations, interest, AfA, maintenance, running costs | maintenance spread over up to 5 years |
+| 7 Businesses, per business | business, lease? | EÜR, leased land, asset register with AfA | PV up to 30 kWp tax free: confirm only |
+| 8 Anlage SO | other income? | sale of property or crypto within the holding period | maintenance received (Realsplitting) |
+| 9 Pension and insurance, per person | – | health and care insurance statutory or private, supplementary tariffs, refunds, Basisrente, Riester | liability, accident, disability only when the cap is not used up |
+| 10 Special expenses | – | church tax paid and refunded, donations and parties, maintenance to a former spouse | – |
+| 11 Household services | household costs? | service charge statement, craftsmen (labour share), household help | payment to an account is required: link the booking |
+| 12 Extraordinary burdens | illness, care? | illness, care, disability, support of persons in need | illness costs only above the reasonable burden |
+| 13 Closing | – | list of topics that never occurred, "Noch offen", Belege of last year missing now | – |
+
+## Check after the walk
+
+1. Rules first: sums, caps, tax year of the Beleg, person, payment to an
+   account, deviation from last year above a threshold.
+2. The local model judges only what rules cannot (is this bill a craftsman's
+   service, does the Beleg fit its kind). It says per value "schlüssig",
+   "fraglich" or "fehlt" with one sentence and the Beleg it rests on. It never
+   sets a number.
+3. A value is accepted when every rule passes, the model says "schlüssig" and
+   the reading of the Beleg was certain. It carries "von der App geprüft",
+   apart from "von dir bestätigt".
+4. Completeness from last year and the household: a missing value that existed
+   last year, or a block that does not fit the household, becomes a question
+   in "Noch offen".
+5. The threshold is measured on values the user already confirmed or
+   corrected; the app accepts only in fields where the check was practically
+   never wrong there, and a correction lowers it for that field again.
+
+## Stages
+
+1. **Answers and questions as data**: questions, gates and conditions per
+   block as a catalogue per year next to `documents/tax-forms/`; answers in a
+   table per year, scope (person, child, property, business) and key, with
+   source; the worksheet reads answers without a Beleg as values.
+2. **The walk**: the view "Durchgang" on the tax page, one question per
+   screen, proposals with origin, gates, "später", resume where left.
+3. **Missing fields**: commute, home office, children's details, properties,
+   Anlage SO, extraordinary burdens in the form catalogue, each Kennzahl only
+   with a source from the official form.
+4. **"Lohnt sich" for gates**: unused saver allowance, cap of § 10 Abs. 4
+   EStG, reasonable burden of § 33 Abs. 3 EStG.
+5. **Check after the walk**: rules, model, status "accepted by the app",
+   measured threshold, colour marking in the worksheet.

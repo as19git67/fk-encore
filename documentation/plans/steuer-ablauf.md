@@ -78,7 +78,8 @@ showed that the fixes were spread over the app:
    year's senders (`kinds`, `previous_documents[].issuer` in
    `TaxFormMissing`).
 4. **One tax page** with the views "Belege" and "Formular" (the worksheet),
-   one list of Belege, one meaning of "zu prüfen".
+   one list of Belege, one meaning of "zu prüfen". The guided walk of
+   `steuer-durchgang.md` becomes the second view next to the worksheet.
 5. **Clean-up**: drop the sum by day, the admin-only "Belegwerte nachlesen" on
    the user page, the same font sizes in both lists, documents open the same
    way everywhere.
