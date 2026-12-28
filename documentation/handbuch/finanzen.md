@@ -1607,7 +1607,9 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
   1. Haken: Wert gilt als bestätigt.
   2. Status oder Lupe (unter „Nicht übernommen“ der Stift): Der Beleg
      öffnet sich als Dialog über der Ausfüllhilfe, auf der gelesenen Seite
-     und mit markiertem Betrag.
+     und mit markiertem Betrag. Wo der Wortlaut des Belegs missverständlich
+     ist, steht darüber, was gemeint ist; bei einem Davon-Wert (etwa dem
+     Gewinn aus Aktienveräußerungen) auch der Betrag, in dem er enthalten ist.
   3. Stimmt der Betrag: „Bestätigen“. Sonst den Betrag im Feld ändern, der
      Knopf heißt dann „Korrigieren“.
   4. „… und nächster“ (oder Eingabetaste) speichert und zeigt gleich den
@@ -1619,7 +1621,9 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
 - **Fehler und Grenzfälle:** Findet sich der Betrag nicht im Text des
   Belegs, sind für ihn noch keine Wortpositionen gespeichert oder ist er
   eine Summe von Abbuchungen, bleibt die Markierung aus und der Dialog
-  nennt den Grund.
+  nennt den Grund. Hat ein Davon-Wert denselben Betrag wie sein
+  Gesamtbetrag, obwohl er eine eigene Zeile hat, warnt der Dialog; beim
+  Lesen wird er abgelehnt, wenn der Betrag nur einmal im Beleg steht.
 - **Test:** –
 
 ### FIN-STR-05 Ausfüllhilfe als PDF ablegen

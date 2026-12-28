@@ -48,6 +48,15 @@ import { loadUserGroupIds, visibleDocumentsWhere } from "./visibility";
 /** Corrections above this are typing errors, not tax values (10 Mio. €). */
 const MAX_CENTS = 1_000_000_000;
 
+/** The whole a "davon" value is contained in, as read off the same document. */
+export interface TaxValuePartOf {
+  label: string;
+  /** Null when the whole was not read. */
+  cents: number | null;
+  /** The part has a line of its own, so the same amount for both is worth a second look. */
+  own_line: boolean;
+}
+
 export interface TaxFormContribution {
   /** The stored evidence value: what confirm and correct act on. */
   value_id: number;
@@ -57,6 +66,10 @@ export interface TaxFormContribution {
   evidence_kind_name: string;
   /** The evidence field as the document names it. */
   field_label: string;
+  /** What exactly is meant, where the document's wording can mislead. */
+  field_help: string | null;
+  /** The value of the same document this one is contained in ("davon"). */
+  part_of: TaxValuePartOf | null;
   /** What this document adds to the form value (half of a shared value). */
   cents: number;
   /** The value as stored on the evidence. */
@@ -118,6 +131,10 @@ export interface TaxFormSkipped {
   document_title: string;
   evidence_kind_name: string;
   field_label: string;
+  /** What exactly is meant, where the document's wording can mislead. */
+  field_help: string | null;
+  /** The value of the same document this one is contained in ("davon"). */
+  part_of: TaxValuePartOf | null;
   /** The form field it would feed, if any. */
   form_label: string | null;
   value_cents: number;
@@ -170,6 +187,18 @@ const SECTION_NAMES = new Map<string, string>(TAX_SECTIONS.map((s) => [s.slug, s
 
 function fieldLabel(kind: string, key: string): string {
   return findEvidenceKind(kind)?.fields.find((f) => f.key === key)?.label ?? key;
+}
+
+/** What a stored value means: the field's explanation and the whole it is part of. */
+function fieldMeaning(r: StoredValue, rows: readonly StoredValue[]): { field_help: string | null; part_of: TaxValuePartOf | null } {
+  const field = findEvidenceKind(r.evidence_kind)?.fields.find((f) => f.key === r.field_key);
+  const part = field?.partOf;
+  if (!part) return { field_help: field?.help ?? null, part_of: null };
+  const whole = rows.find((w) => w.document_id === r.document_id && w.field_key === part.field && w.status !== "rejected");
+  return {
+    field_help: field.help ?? null,
+    part_of: { label: fieldLabel(r.evidence_kind, part.field), cents: whole ? Number(whole.value) : null, own_line: part.ownLine },
+  };
 }
 
 function returnCondition(personId: number | null) {
@@ -421,6 +450,7 @@ export async function buildTaxFormValues(
         evidence_kind: r.evidence_kind,
         evidence_kind_name: findEvidenceKind(r.evidence_kind)?.name ?? r.evidence_kind,
         field_label: fieldLabel(r.evidence_kind, r.field_key),
+        ...fieldMeaning(r, rows),
         cents: c.cents,
         value_cents: Number(r.value),
         printed: r.printed,
@@ -492,6 +522,7 @@ export async function buildTaxFormValues(
         document_title: title(r),
         evidence_kind_name: findEvidenceKind(r.evidence_kind)?.name ?? r.evidence_kind,
         field_label: fieldLabel(r.evidence_kind, r.field_key),
+        ...fieldMeaning(r, rows),
         form_label: formKey ? catalogue.fields.find((f) => f.key === formKey)?.label ?? null : null,
         value_cents: Number(r.value),
         printed: r.printed,

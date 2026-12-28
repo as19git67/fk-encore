@@ -18,6 +18,8 @@ const contribution = (id: number, field: string, valueCents: number): TaxFormCon
   evidence_kind: 'handwerkerrechnung',
   evidence_kind_name: 'Handwerkerrechnung',
   field_label: field,
+  field_help: null,
+  part_of: null,
   cents: valueCents,
   value_cents: valueCents,
   printed: null,

@@ -64,11 +64,19 @@ function printedForms(cents: number): string[] {
  * one ("48" inside "48.200,00").
  */
 export function amountAnchored(text: string, cents: number): boolean {
+  return amountOccurrences(text, cents) > 0;
+}
+
+/** How often `cents` stands in `text` as a number of its own, in any printed form. */
+export function amountOccurrences(text: string, cents: number): number {
   const flat = text.replace(/\u00a0/g, " ");
-  return printedForms(cents).some((form) => {
+  // By position: "1.000" and "1.000 00" match at the same spot.
+  const at = new Set<number>();
+  for (const form of printedForms(cents)) {
     const escaped = form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+");
-    return new RegExp(`(?<![\\d.,])${escaped}(?![\\d]|[.,]\\d)`).test(flat);
-  });
+    for (const m of flat.matchAll(new RegExp(`(?<![\\d.,])${escaped}(?![\\d]|[.,]\\d)`, "g"))) at.add(m.index);
+  }
+  return at.size;
 }
 
 /**

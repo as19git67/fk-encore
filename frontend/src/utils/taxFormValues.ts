@@ -3,7 +3,7 @@
  * (documentation/plans/steuer-ausfuellhilfe.md, stage 3): Anlage → owner →
  * fields in the order of the form, and the words for a value's state.
  */
-import type { TaxFormValue, TaxValueStatus } from '../api/assistant'
+import type { TaxFormValue, TaxValuePartOf, TaxValueStatus } from '../api/assistant'
 
 export interface TaxFormGroup {
   /** Anlage and owner, unique within the worksheet. */
@@ -55,6 +55,10 @@ export interface TaxValueCheckItem {
   document_title: string
   evidence_kind_name: string
   field_label: string
+  /** What exactly is meant, where the document's wording can mislead. */
+  field_help: string | null
+  /** The value of the same document this one is contained in ("davon"). */
+  part_of: TaxValuePartOf | null
   value_cents: number
   printed: string | null
   quote: string | null
@@ -62,6 +66,17 @@ export interface TaxValueCheckItem {
   status: TaxValueStatus
   /** Set when the amount is not printed on the Beleg (a sum of bookings). */
   basis: string | null
+  /** What the reading or its plausibility check had to say. */
+  note: string | null
+}
+
+/**
+ * The part was read with the amount of the whole although it has a line of
+ * its own: likely the wrong line.
+ */
+export function readAsWhole(item: Pick<TaxValueCheckItem, 'part_of' | 'value_cents' | 'status'>): boolean {
+  return item.status === 'read' && item.part_of?.own_line === true
+    && item.value_cents > 0 && item.part_of.cents === item.value_cents
 }
 
 /** The values still to check, in the order the worksheet shows them. */
