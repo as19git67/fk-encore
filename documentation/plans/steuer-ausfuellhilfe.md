@@ -191,7 +191,10 @@ Kennzahl naming each document and amount.
   Kennzahlen cleared. `documents/tax-evidence-kinds.ts` lists 15 evidence
   kinds with their fields, the form field each feeds and plausibility
   checks; `evidenceKindsFor` offers the kinds that fit a document's sections
-  and type. `documents/tax-amounts.ts` parses German amounts to cents and
+  and type. A field may carry `help` (what is meant, shown in the check
+  dialog) and `partOf` (the value it is contained in, "davon"); with
+  `ownLine` a part that has the whole's amount is rejected when the text
+  prints that amount only once. `documents/tax-amounts.ts` parses German amounts to cents and
   checks that a number stands in the text on its own (not inside a longer
   one). `documents/tax-form-mapping.ts` sums per field and owner, splits a
   shared certificate half and half under joint assessment, redirects party

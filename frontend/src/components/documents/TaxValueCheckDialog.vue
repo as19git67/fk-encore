@@ -20,13 +20,14 @@ import { useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import InputNumber from 'primevue/inputnumber'
+import Message from 'primevue/message'
 import Tag from 'primevue/tag'
 import PdfViewer from '../PdfViewer.vue'
 import { fetchDocumentBytes, findDocumentTextBoxes } from '../../api/documents'
 import { useMediaQuery } from '../../composables/useBreakpoint'
 import { formatCurrency } from '../../utils/financeFormat'
 import { amountQuery, marksForPage, type PdfHighlight } from '../../utils/pdfHighlight'
-import { eurosToCents, TAX_VALUE_STATUS_LABEL, taxValueSeverity, type TaxValueCheckItem } from '../../utils/taxFormValues'
+import { eurosToCents, readAsWhole, TAX_VALUE_STATUS_LABEL, taxValueSeverity, type TaxValueCheckItem } from '../../utils/taxFormValues'
 
 const props = defineProps<{
   item: TaxValueCheckItem | null
@@ -149,6 +150,7 @@ async function loadMarks(item: TaxValueCheckItem) {
       }
       if (found.boxes.length) {
         marks.value = marksForPage(found.boxes, item.page)
+        if (marks.value.length > 1) markNote.value = `Der Betrag steht an ${marks.value.length} Stellen; alle sind markiert.`
         return
       }
     } catch {
@@ -200,11 +202,23 @@ function onEnter(event: KeyboardEvent) {
             <template v-if="item.quote"> — „{{ item.quote }}“</template>
           </span>
           <span v-if="item.basis" class="sub">Jahreswert: {{ item.basis }}</span>
+          <span v-if="item.note" class="sub">{{ item.note }}</span>
         </div>
         <div class="check-read">
           <span class="read-amount">{{ cents(item.value_cents) }}</span>
           <Tag :severity="taxValueSeverity(item.status)" :value="TAX_VALUE_STATUS_LABEL[item.status]" />
         </div>
+      </div>
+
+      <div v-if="item.field_help || item.part_of" class="check-meaning">
+        <p v-if="item.field_help">{{ item.field_help }}</p>
+        <p v-if="item.part_of && item.part_of.cents !== null">
+          Enthalten in „{{ item.part_of.label }}“: <strong>{{ cents(item.part_of.cents) }}</strong>
+        </p>
+        <Message v-if="readAsWhole(item)" severity="warn" size="small">
+          Gelesen wurde derselbe Betrag wie bei „{{ item.part_of!.label }}“. Prüfe, ob er auf dem Beleg
+          wirklich auch in der eigenen Zeile steht.
+        </Message>
       </div>
 
       <div class="check-pdf">
@@ -275,6 +289,18 @@ function onEnter(event: KeyboardEvent) {
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
+}
+
+.check-meaning {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.check-meaning p {
+  margin: 0;
 }
 
 .check-read {

@@ -582,6 +582,15 @@ export interface TaxWorksheetDepot {
 
 export type TaxValueStatus = 'read' | 'rejected' | 'confirmed' | 'corrected'
 
+/** The whole a "davon" value is contained in, as read off the same document. */
+export interface TaxValuePartOf {
+  label: string
+  /** Null when the whole was not read. */
+  cents: number | null
+  /** The part has a line of its own on the document. */
+  own_line: boolean
+}
+
 /** One document's part of a form value (amounts in cents). */
 export interface TaxFormContribution {
   value_id: number
@@ -590,6 +599,10 @@ export interface TaxFormContribution {
   evidence_kind: string
   evidence_kind_name: string
   field_label: string
+  /** What exactly is meant, where the document's wording can mislead. */
+  field_help: string | null
+  /** The value of the same document this one is contained in ("davon"). */
+  part_of: TaxValuePartOf | null
   /** What the document adds to the form value (half of a shared value). */
   cents: number
   /** The value as stored on the evidence. */
@@ -645,6 +658,10 @@ export interface TaxFormSkipped {
   document_title: string
   evidence_kind_name: string
   field_label: string
+  /** What exactly is meant, where the document's wording can mislead. */
+  field_help: string | null
+  /** The value of the same document this one is contained in ("davon"). */
+  part_of: TaxValuePartOf | null
   form_label: string | null
   value_cents: number
   printed: string | null
