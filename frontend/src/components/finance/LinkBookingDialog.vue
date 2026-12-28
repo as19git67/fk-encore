@@ -10,6 +10,7 @@ import InputText from 'primevue/inputtext'
 import Message from 'primevue/message'
 import { linkDocumentsToTransactions, listTransactions, type Transaction } from '../../api/finance'
 import { formatCurrency } from '../../utils/financeFormat'
+import { searchInputAttrs } from '../../utils/searchInputAttrs'
 
 const props = defineProps<{
   visible: boolean
@@ -84,7 +85,7 @@ onMounted(() => {
     @update:visible="emit('update:visible', $event)"
   >
     <form class="lb__search" @submit.prevent="search">
-      <InputText v-model="term" placeholder="Empfänger, Verwendungszweck oder Betrag" aria-label="Buchung suchen" class="lb__input" />
+      <InputText v-bind="searchInputAttrs" v-model="term" placeholder="Empfänger, Verwendungszweck oder Betrag" aria-label="Buchung suchen" class="lb__input" />
       <Button type="submit" label="Suchen" icon="pi pi-search" :loading="loading" />
     </form>
     <Button
