@@ -19,7 +19,7 @@ const contribution = (id: number, title: string, cents: number, status: Contribu
 const value = (over: Partial<FormValue>): FormValue => ({
   key: "n.bruttoarbeitslohn", anlage: "anlage-n", anlage_name: "Anlage N", label: "Bruttoarbeitslohn",
   owner: "self", owner_label: "Person A (Sie)", line: 5, kennzahl: "110", place: "Zeile 5 · Kz 110", checked: true,
-  source: "Anlage N 2025", form_note: null, prefilled: false, cents: 0, contributions: [], notes: [], open: 0, previous_cents: null,
+  source: "Anlage N 2025", form_note: null, prefilled: false, cents: 0, contributions: [], notes: [], open: 0, previous_cents: null, answers: [],
   ...over,
 });
 

@@ -40,9 +40,10 @@ import { CASH_REASON, OUTSIDE_PERIOD_REASON, mapToForm, type EvidenceValue, type
 import { linkedBookings } from "../finance/payment-proof";
 import { describeChange, paidInYear } from "../finance/payment-proof-calc";
 import { hasFinanceAdmin } from "../finance/account-acl";
-import { findFormField, formCatalogue, placeLabel } from "./tax-forms/catalogue";
+import { findFormField, formCatalogue, kennzahlFor, placeLabel } from "./tax-forms/catalogue";
 import { householdOwner, type LinkedPerson } from "./tax-values";
 import { TAX_SECTIONS } from "./tax-sections";
+import { formAnswers, type FormAnswer } from "./tax-interview/form-answers";
 import { loadUserGroupIds, visibleDocumentsWhere } from "./visibility";
 
 /** Corrections above this are typing errors, not tax values (10 Mio. €). */
@@ -89,6 +90,13 @@ export interface TaxFormContribution {
   basis: string | null;
 }
 
+/** An answer of the guided tax return that feeds a form value without a Beleg. */
+export interface TaxFormAnswer {
+  question: string;
+  label: string;
+  cents: number;
+}
+
 export interface TaxFormValue {
   key: string;
   anlage: string;
@@ -113,6 +121,8 @@ export interface TaxFormValue {
   open: number;
   /** The same field and owner last year, in cents; null when there was none. */
   previous_cents: number | null;
+  /** Answers of the guided tax return in `cents`, beside the Belege ("Angabe im Durchgang"). */
+  answers: TaxFormAnswer[];
 }
 
 /** A field that had a value last year and has none this year. */
@@ -442,10 +452,12 @@ export async function buildTaxFormValues(
   finance: FinanceReader | null = null,
 ): Promise<TaxFormValuesResponse> {
   await checkOwnPerson(userId, personId);
-  const [current, last, counts] = await Promise.all([
+  const [current, last, counts, answers, lastAnswers] = await Promise.all([
     yearMapping(userId, year, personId, finance),
     yearMapping(userId, year - 1, personId, finance),
     readingCounts(userId, year, personId),
+    formAnswers(userId, year, personId),
+    formAnswers(userId, year - 1, personId),
   ]);
   const { rows, joint, mapping } = current;
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -455,6 +467,13 @@ export async function buildTaxFormValues(
   // Last year by field and owner. A joint value of last year that is single
   // now (or the other way round) does not match: the owners differ.
   const lastByKey = new Map(last.mapping.values.map((v) => [`${v.field.key}|${v.owner}`, v]));
+  const lastAnswered = answerSums(lastAnswers);
+  const previousCents = (key: string, owner: string): number | null => {
+    const k = `${key}|${owner}`;
+    const fromBelege = lastByKey.get(k)?.cents ?? null;
+    const fromAnswers = lastAnswered.get(k)?.cents ?? null;
+    return fromBelege === null && fromAnswers === null ? null : (fromBelege ?? 0) + (fromAnswers ?? 0);
+  };
 
   const values: TaxFormValue[] = mapping.values.map((v) => {
     const contributions = v.contributions.map((c): TaxFormContribution => {
@@ -496,11 +515,48 @@ export async function buildTaxFormValues(
       contributions,
       notes: v.notes,
       open: contributions.filter((c) => c.status === "read").length,
-      previous_cents: lastByKey.get(`${v.field.key}|${v.owner}`)?.cents ?? null,
+      previous_cents: previousCents(v.field.key, v.owner),
+      answers: [],
     };
   });
 
-  const now = new Set(mapping.values.map((v) => `${v.field.key}|${v.owner}`));
+  // Answers of the guided tax return: beside the Belege of their field, or a
+  // value of their own where no Beleg feeds the field.
+  for (const [k, sum] of answerSums(answers)) {
+    const [key, owner] = k.split("|") as [string, string];
+    const items = sum.items.map((a) => ({ question: a.question, label: a.label, cents: a.cents }));
+    const value = values.find((v) => v.key === key && v.owner === owner);
+    if (value) {
+      value.cents += sum.cents;
+      value.answers.push(...items);
+      continue;
+    }
+    const field = catalogue.fields.find((f) => f.key === key);
+    if (!field) continue;
+    values.push({
+      key,
+      anlage: field.anlage,
+      anlage_name: SECTION_NAMES.get(field.anlage) ?? field.anlage,
+      label: field.label,
+      owner,
+      owner_label: ownerLabel(owner, joint, names),
+      line: field.line,
+      kennzahl: kennzahlFor(field, owner),
+      place: placeLabel(field, owner),
+      checked: field.source !== null,
+      source: field.source,
+      form_note: field.formNote,
+      prefilled: field.prefilled,
+      cents: sum.cents,
+      contributions: [],
+      notes: [],
+      open: 0,
+      previous_cents: previousCents(key, owner),
+      answers: items,
+    });
+  }
+
+  const now = new Set(values.map((v) => `${v.key}|${v.owner}`));
   const lastById = new Map(last.rows.map((r) => [r.id, r]));
   const missing: TaxFormMissing[] = last.mapping.values
     .filter((v) => v.cents !== 0 && !now.has(`${v.field.key}|${v.owner}`))
@@ -526,6 +582,23 @@ export async function buildTaxFormValues(
         kinds: [...kinds].map(([key, name]) => ({ key, name })),
       };
     });
+
+  for (const [k, sum] of lastAnswered) {
+    const [key, owner] = k.split("|") as [string, string];
+    if (now.has(k) || lastByKey.has(k)) continue;
+    const field = catalogue.fields.find((f) => f.key === key);
+    if (!field) continue;
+    missing.push({
+      key,
+      anlage_name: SECTION_NAMES.get(field.anlage) ?? field.anlage,
+      label: field.label,
+      owner_label: ownerLabel(owner, joint, names),
+      place: placeLabel(field, owner),
+      previous_cents: sum.cents,
+      previous_documents: [],
+      kinds: [],
+    });
+  }
 
   // The cash flag of each document, to say where "bar bezahlt" was read.
   const cashFlags = new Map(rows.filter((r) => r.field_key === "bargeld" && r.status !== "rejected").map((r) => [r.document_id, r]));
@@ -567,8 +640,21 @@ export async function buildTaxFormValues(
     skipped,
     documents_read: counts.read,
     documents_unread: counts.unread,
-    previous: last.mapping.values.length ? { year: year - 1, missing } : null,
+    previous: last.mapping.values.length || lastAnswers.length ? { year: year - 1, missing } : null,
   };
+}
+
+/** Answers summed by form field and owner. */
+function answerSums(answers: readonly FormAnswer[]): Map<string, { cents: number; items: FormAnswer[] }> {
+  const out = new Map<string, { cents: number; items: FormAnswer[] }>();
+  for (const a of answers) {
+    const k = `${a.formKey}|${a.owner}`;
+    const sum = out.get(k) ?? { cents: 0, items: [] };
+    sum.cents += a.cents;
+    sum.items.push(a);
+    out.set(k, sum);
+  }
+  return out;
 }
 
 /** The stored value, if the document it was read from is visible to the caller. */

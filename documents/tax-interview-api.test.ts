@@ -1,0 +1,91 @@
+/**
+ * The guided tax return: answers stored per year, question and scope,
+ * proposals from the household and last year, amounts feeding the
+ * worksheet. Synthetic users and persons only.
+ */
+
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { eq, inArray, sql } from "drizzle-orm";
+import db from "../db/database";
+import { taxReturnAnswer, userSubjectPersons } from "../db/schema";
+import { buildTaxFormValues } from "./tax-form-values";
+import { loadTaxInterview, saveTaxAnswer } from "./tax-interview-api";
+
+const SINGLE = 991770;
+const FAMILY = 991771;
+const USERS = [SINGLE, FAMILY];
+const YEAR = 2034;
+
+async function reset() {
+  for (const id of USERS) {
+    await db.execute(sql`INSERT INTO users (id, email, name, password_hash)
+      VALUES (${id}, ${`u${id}@test.local`}, ${`User${id}`}, 'x') ON CONFLICT (id) DO NOTHING`);
+  }
+  await db.delete(taxReturnAnswer).where(inArray(taxReturnAnswer.user_id, USERS));
+  await db.delete(userSubjectPersons).where(inArray(userSubjectPersons.user_id, USERS));
+}
+
+describe("tax interview", () => {
+  beforeEach(reset);
+  afterAll(async () => {
+    await reset();
+    await db.execute(sql`DELETE FROM users WHERE id IN (${SINGLE}, ${FAMILY})`);
+  });
+
+  it("starts with the household and asks unknown gates at the end", async () => {
+    const r = await loadTaxInterview(SINGLE, YEAR, null);
+    expect(r.persons.map((p) => p.scope)).toEqual(["self"]);
+    expect(r.next).toMatchObject({ question: "haushalt.familienstand", scope: "return" });
+    expect(r.steps.filter((s) => s.deferred).length).toBe(9);
+    expect(r.proposals).toEqual([]);
+  });
+
+  it("stores, changes and removes an answer, and moves on", async () => {
+    let r = await saveTaxAnswer(SINGLE, YEAR, null, "haushalt.familienstand", "return", "ledig");
+    expect(r.next).toMatchObject({ question: "haushalt.religion", scope: "self" });
+    r = await saveTaxAnswer(SINGLE, YEAR, null, "haushalt.familienstand", "return", "geschieden");
+    expect(r.answers).toEqual([{ question: "haushalt.familienstand", scope: "return", value: "geschieden" }]);
+    r = await saveTaxAnswer(SINGLE, YEAR, null, "haushalt.familienstand", "return", null);
+    expect(r.answers).toEqual([]);
+  });
+
+  it("refuses a value of the wrong kind and a scope the question does not have", async () => {
+    await expect(saveTaxAnswer(SINGLE, YEAR, null, "haushalt.familienstand", "return", "kompliziert")).rejects.toThrow(/one of/);
+    await expect(saveTaxAnswer(SINGLE, YEAR, null, "arbeit.gate", "self", 1)).rejects.toThrow(/true or false/);
+    await expect(saveTaxAnswer(SINGLE, YEAR, null, "arbeit.gate", "spouse", true)).rejects.toThrow(/not spouse/);
+    await expect(saveTaxAnswer(SINGLE, YEAR, null, "n.weitere_werbungskosten", "self", 12.5)).rejects.toThrow(/cents/);
+    await expect(saveTaxAnswer(SINGLE, YEAR, null, "gibt.es.nicht", "return", true)).rejects.toThrow(/unknown question/);
+  });
+
+  it("proposes from the household and from last year", async () => {
+    await db.insert(userSubjectPersons).values([
+      { user_id: FAMILY, full_name: "Partner Beispiel", relation_tag: "ehepartner", relation_kind: "spouse" },
+      { user_id: FAMILY, full_name: "Kind Beispiel", relation_tag: "kind", relation_kind: "child", birth_date: "2014-05-01" },
+    ]);
+    await saveTaxAnswer(FAMILY, YEAR - 1, null, "vorsorge.kv_art", "spouse", "gesetzlich");
+    const r = await loadTaxInterview(FAMILY, YEAR, null);
+    const [child] = await db.select({ id: userSubjectPersons.id }).from(userSubjectPersons)
+      .where(eq(userSubjectPersons.full_name, "Kind Beispiel"));
+    expect(r.persons.map((p) => p.scope)).toEqual(["self", "spouse"]);
+    expect(r.children).toEqual([{ scope: `child:${child!.id}`, label: "Kind Beispiel" }]);
+    const proposal = (q: string, scope: string) => r.proposals.find((p) => p.question === q && p.scope === scope);
+    expect(proposal("haushalt.familienstand", "return")?.value).toBe("verheiratet");
+    expect(proposal("kinder.gate", "return")?.value).toBe(true);
+    expect(proposal("kind.volljaehrig", `child:${child!.id}`)?.value).toBe(true);
+    expect(proposal("vorsorge.kv_art", "spouse")).toMatchObject({ value: "gesetzlich", reason: `Antwort ${YEAR - 1}` });
+    // The gate the app proposes "ja" for is asked in its place.
+    expect(r.steps.find((s) => s.question === "kinder.gate")!.deferred).toBe(false);
+  });
+
+  it("feeds an amount without a Beleg into the worksheet, and next year's missing list", async () => {
+    await saveTaxAnswer(SINGLE, YEAR, null, "arbeit.gate", "self", true);
+    await saveTaxAnswer(SINGLE, YEAR, null, "n.weitere_werbungskosten", "self", 1600);
+    const form = await buildTaxFormValues(SINGLE, YEAR, null);
+    const v = form.values.find((x) => x.key === "werbungskosten.sonstige");
+    expect(v).toMatchObject({ owner: "self", cents: 1600, contributions: [], open: 0 });
+    expect(v!.answers).toEqual([{ question: "n.weitere_werbungskosten", label: expect.any(String), cents: 1600 }]);
+
+    const next = await buildTaxFormValues(SINGLE, YEAR + 1, null);
+    expect(next.previous?.missing).toEqual([expect.objectContaining({ key: "werbungskosten.sonstige", previous_cents: 1600, kinds: [] })]);
+  });
+});

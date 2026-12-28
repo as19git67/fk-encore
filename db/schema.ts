@@ -5204,6 +5204,41 @@ export const documentTaxValue = pgTable(
   ],
 );
 
+/**
+ * An answer of the guided tax return (documentation/plans/steuer-durchgang.md),
+ * per year, return, question and whom it is about. Answers that need no Beleg
+ * (distance to work, home office days) live here; an amount with a `formKey`
+ * in `documents/tax-interview/questions.ts` feeds the worksheet as a value
+ * of its own. `tax_return_person_id` is the Steuerakte of a subject person,
+ * NULL for the user's own return.
+ */
+export const taxReturnAnswer = pgTable(
+  "tax_return_answer",
+  {
+    id: serial("id").primaryKey(),
+    user_id: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tax_return_person_id: integer("tax_return_person_id").references(() => userSubjectPersons.id, { onDelete: "cascade" }),
+    tax_year: integer("tax_year").notNull(),
+    question_key: text("question_key").notNull(),
+    /** `return`, `self`, `spouse` or `child:<subject person id>`. */
+    scope: text("scope").notNull(),
+    value: jsonb("value").notNull().$type<boolean | number | string>(),
+    source: text("source").$type<"walk">().notNull().default("walk"),
+    updated_at: timestamp("updated_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("tax_return_answer_key").on(
+      table.user_id,
+      sql`coalesce(${table.tax_return_person_id}, 0)`,
+      table.tax_year,
+      table.question_key,
+      table.scope,
+    ),
+  ],
+);
+
 /** Which evidence kind a document was read as; NULL when none of the candidates fit. */
 export const documentTaxReading = pgTable("document_tax_reading", {
   document_id: integer("document_id")

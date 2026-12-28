@@ -364,6 +364,13 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
                       <span v-if="c.basis" class="sub">Jahreswert: {{ c.basis }}</span>
                       <span v-if="c.note" class="sub">{{ c.note }}</span>
                     </li>
+                    <li v-for="a in v.answers ?? []" :key="a.question">
+                      <div class="contrib-head">
+                        <span>Angabe im Durchgang</span>
+                        <span class="amount">{{ cents(a.cents) }}</span>
+                      </div>
+                      <span class="sub">{{ a.label }}, ohne Beleg</span>
+                    </li>
                   </ul>
                   <div v-if="canProof && proofOf(v.key, v.owner)" class="proof-line">
                     <Button

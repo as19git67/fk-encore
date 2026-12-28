@@ -1,6 +1,6 @@
 # Guided tax return: one question at a time
 
-Status: planned. Concept with the question tree in the Claude Doc
+Status: stage 1 implemented. Concept with the question tree in the Claude Doc
 "Geführte Steuererklärung: Fragenbaum" (28.12.2026).
 
 ## Idea
@@ -95,10 +95,22 @@ Always asked: 1, 9, 10, 13. The others sit behind one gate each.
 
 ## Stages
 
-1. **Answers and questions as data**: questions, gates and conditions per
-   block as a catalogue per year next to `documents/tax-forms/`; answers in a
-   table per year, scope (person, child, property, business) and key, with
-   source; the worksheet reads answers without a Beleg as values.
+1. **Answers and questions as data** (implemented). The 13 blocks with
+   gates, questions, conditions (`when`) and, for an amount, the form field
+   it feeds (`formKey`) are data in `documents/tax-interview/questions.ts`;
+   the order is the pure `walkSteps` in `walk.ts` (unknown gates go to the
+   closing list, a "ja" brings the block back in its place). Answers in
+   `tax_return_answer` (migration 0343) per user, Steuerakte, year, question
+   and scope (`return`, `self`, `spouse`, `child:<id>`); `GET
+   /documents/tax/interview` returns the catalogue, answers, proposals with
+   their reason (last year's answer, a Beleg of the block's kinds, spouse and
+   children of the subject persons, age from the birth date) and the steps,
+   `POST /documents/tax/interview/answer` stores one, checked against the
+   question's kind and scope (`documents/tax-interview-api.ts`). Amounts with
+   a `formKey` feed the worksheet as "Angabe im Durchgang"
+   (`tax-interview/form-answers.ts`, `answers` on `TaxFormValue`), also as
+   last year's value. Properties and businesses are asked once per return
+   until the app knows them as things of their own.
 2. **The walk**: the view "Durchgang" on the tax page, one question per
    screen, proposals with origin, gates, "später", resume where left.
 3. **Missing fields**: commute, home office, children's details, properties,
