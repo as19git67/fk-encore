@@ -65,6 +65,10 @@ const day = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice
       <span v-if="premiumNote" class="loose__muted">{{ premiumNote }}</span>
     </div>
 
+    <span v-if="gaps.unread" class="loose__muted">
+      {{ gaps.unread === 1 ? '1 Beleg ist' : `${gaps.unread} Belege sind` }} noch nicht ausgelesen. Ob dafür eine Zahlung nötig ist, steht erst danach fest.
+    </span>
+
     <ul v-if="open && gaps.bookings.length" class="loose__list">
       <li v-for="b in gaps.bookings" :key="b.transaction_id" class="loose__booking">
         <RouterLink :to="{ name: 'finance-transaction-detail', params: { id: String(b.transaction_id) } }">
