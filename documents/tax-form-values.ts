@@ -64,6 +64,8 @@ export interface TaxFormContribution {
   document_title: string;
   evidence_kind: string;
   evidence_kind_name: string;
+  /** The evidence field's key: the Beleg dialog opens on it. */
+  field_key: string;
   /** The evidence field as the document names it. */
   field_label: string;
   /** What exactly is meant, where the document's wording can mislead. */
@@ -130,6 +132,7 @@ export interface TaxFormSkipped {
   document_id: number;
   document_title: string;
   evidence_kind_name: string;
+  field_key: string;
   field_label: string;
   /** What exactly is meant, where the document's wording can mislead. */
   field_help: string | null;
@@ -460,6 +463,7 @@ export async function buildTaxFormValues(
         document_title: title(r),
         evidence_kind: r.evidence_kind,
         evidence_kind_name: findEvidenceKind(r.evidence_kind)?.name ?? r.evidence_kind,
+        field_key: r.field_key,
         field_label: fieldLabel(r.evidence_kind, r.field_key),
         ...fieldMeaning(r, rows),
         cents: c.cents,
@@ -532,6 +536,7 @@ export async function buildTaxFormValues(
         document_id: r.document_id,
         document_title: title(r),
         evidence_kind_name: findEvidenceKind(r.evidence_kind)?.name ?? r.evidence_kind,
+        field_key: r.field_key,
         field_label: fieldLabel(r.evidence_kind, r.field_key),
         ...fieldMeaning(r, rows),
         form_label: formKey ? catalogue.fields.find((f) => f.key === formKey)?.label ?? null : null,

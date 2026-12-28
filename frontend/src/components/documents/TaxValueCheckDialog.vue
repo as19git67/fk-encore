@@ -41,6 +41,8 @@ const emit = defineEmits<{
   close: []
   /** `cents` null confirms the value as read; a number corrects it. */
   submit: [payload: { valueId: number; cents: number | null; next: boolean }]
+  /** Kind, year or person are wrong: open the whole Beleg on this value. */
+  beleg: [target: { documentId: number; fieldKey: string | null }]
 }>()
 
 const router = useRouter()
@@ -203,6 +205,14 @@ function onEnter(event: KeyboardEvent) {
           </span>
           <span v-if="item.basis" class="sub">Jahreswert: {{ item.basis }}</span>
           <span v-if="item.note" class="sub">{{ item.note }}</span>
+          <Button
+            class="beleg-link"
+            label="Belegart, Jahr oder Person falsch?"
+            icon="pi pi-file-edit"
+            link
+            size="small"
+            @click="emit('beleg', { documentId: item.document_id, fieldKey: item.field_key ?? null })"
+          />
         </div>
         <div class="check-read">
           <span class="read-amount">{{ cents(item.value_cents) }}</span>
@@ -289,6 +299,11 @@ function onEnter(event: KeyboardEvent) {
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
+}
+
+.beleg-link {
+  align-self: flex-start;
+  padding-left: 0;
 }
 
 .check-meaning {

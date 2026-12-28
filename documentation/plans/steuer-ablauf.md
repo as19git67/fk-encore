@@ -1,0 +1,60 @@
+# Tax return with f4mil: one flow for Belege that were not read right
+
+Status: stage 1 implemented. Analysis with screenshots in the Claude Doc
+"Steuererklärung mit f4mil: Ablauf, Brüche, Vorschlag" (28.12.2026).
+
+## Problem
+
+Playing a tax return through with Belege the model did not read perfectly
+showed that the fixes were spread over the app:
+
+- The check dialog of the Ausfüllhilfe corrects only an amount and the cash
+  flag.
+- The kind of evidence (Belegart) could not be changed anywhere; a wrong kind
+  meant wrong fields and wrong lines on the form.
+- Year, Anlage and person could only be changed on the tax card at the bottom
+  of the document page, by ticking sections.
+- A Beleg the worksheet misses had no path from the hint to the document.
+- "zu prüfen" meant three different things; the same Belege appeared in two
+  lists; "Steuerrelevante Buchungen nach Tag" showed a sum unrelated to any
+  Kennzahl.
+
+## Decisions (28.12.2026)
+
+1. The user chooses the Belegart instead of ticking sections; the sections
+   follow from the kind.
+2. The Ausfüllhilfe and the tax page become one page with two views.
+3. The sum "Steuerrelevante Buchungen nach Tag" goes.
+4. A Beleg counts as uncertain below 75 % classification confidence.
+
+## Stages
+
+1. **Beleg dialog** (implemented). `components/documents/TaxBelegDialog.vue`
+   over the page it is opened from: the document with the focused value
+   marked, Belegart (model's guess or the user's choice), tax year,
+   Bezugspersonen, every value of the kind (confirm, correct, state one that
+   was not read), the payment where the Finanzamt asks for it, the debits for
+   kinds whose value is a sum of bookings, and "Kein Steuerbeleg". Enter saves
+   and moves to the next open value, "Nächster Beleg" walks the host's list.
+   Opened from the Ausfüllhilfe (document link of a value, and "Belegart, Jahr
+   oder Person falsch?" in the check dialog), from a card on Finanzen › Steuer
+   (with the right to edit; a modifier key still opens the document page) and
+   from "Belegart und Werte" on the document's tax card.
+   Server in `documents/tax-beleg.ts`: `GET /documents/:id/tax/beleg`,
+   `POST /documents/:id/tax/evidence-kind` (role `beleg`, sections from the
+   kind via `sectionsForKind`, tax fields pinned, re-read queued) and
+   `POST /documents/:id/tax/values` (a value stated by the user, stored as
+   `corrected`). `document_tax_reading.kind_source` (migration 0342) says
+   whether the kind is the model's or the user's; `chosenKind` in
+   `tax-values.ts` makes the next reading take the user's kind without asking
+   the model, as long as the document is still a Beleg in one of the kind's
+   sections, and a re-read with a chosen kind drops values of other kinds.
+2. **"Noch offen" bar** with a walk through every open item of the year
+   (unchecked values, uncertain Belege below 75 %, missing payments).
+3. **Finding a missing Beleg** from the hint in the worksheet (search with
+   sender, year and kind prefilled; link the found document as that kind).
+4. **One tax page** with the views "Belege" and "Formular" (the worksheet),
+   one list of Belege, one meaning of "zu prüfen".
+5. **Clean-up**: drop the sum by day, the admin-only "Belegwerte nachlesen" on
+   the user page, the same font sizes in both lists, documents open the same
+   way everywhere.

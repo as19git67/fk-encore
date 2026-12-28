@@ -1323,6 +1323,71 @@ export function correctTaxValue(id: number, valueCents: number): Promise<TaxValu
   return apiFetch(`/documents/tax/values/${id}/correct`, { method: 'POST', body: JSON.stringify({ id, value_cents: valueCents }) })
 }
 
+/** One field of a Beleg's kind with what is stored for it (`GET /documents/:id/tax/beleg`). */
+export interface BelegField {
+  key: string
+  label: string
+  kind: 'amount' | 'flag' | 'month'
+  help: string | null
+  hint: string | null
+  /** Where the value goes: "Anlage N · … · Zeile 6 · Kz 110"; null for values that only steer a rule. */
+  form: string | null
+  part_of: { key: string; label: string; own_line: boolean } | null
+  /** Cents for an amount, 0/1 for a flag, `yyyymm` for a month; null when nothing was read. */
+  value: {
+    id: number
+    value: number
+    status: TaxValueStatus
+    printed: string | null
+    quote: string | null
+    page: number | null
+    note: string | null
+  } | null
+}
+
+export interface BelegKindOption {
+  key: string
+  name: string
+  payment: 'required' | 'useful' | null
+  amount_from: 'bookings' | 'months' | null
+}
+
+/** Everything one tax document means for the return, for the Beleg dialog. */
+export interface TaxBeleg {
+  document_id: number
+  title: string
+  sender: string | null
+  doc_date: string | null
+  tax_role: TaxRole
+  tax_year: number | null
+  tax_reviewed: boolean
+  sections: string[]
+  subject_person_ids: number[]
+  kind: { key: string; name: string; chosen_by: 'model' | 'user' } | null
+  /** `pending` while a reading is queued or running. */
+  reading: 'pending' | 'done' | 'never'
+  read_at: string | null
+  kinds: BelegKindOption[]
+  fields: BelegField[]
+}
+
+export function getTaxBeleg(id: number): Promise<TaxBeleg> {
+  return apiFetch(`/documents/${id}/tax/beleg`)
+}
+
+/** The user names the kind of evidence: the document is read again as that kind. */
+export function setTaxEvidenceKind(id: number, kind: string, taxYear?: number): Promise<TaxBeleg> {
+  return apiFetch(`/documents/${id}/tax/evidence-kind`, {
+    method: 'POST',
+    body: JSON.stringify({ id, kind, ...(taxYear !== undefined ? { tax_year: taxYear } : {}) }),
+  })
+}
+
+/** A value the reading missed (or got wrong), stated by the user; kept by every re-read. */
+export function stateTaxValue(id: number, fieldKey: string, value: number): Promise<NonNullable<BelegField['value']>> {
+  return apiFetch(`/documents/${id}/tax/values`, { method: 'POST', body: JSON.stringify({ id, field_key: fieldKey, value }) })
+}
+
 /** Where a value stands in a document, as 0..1 rectangles per page (#1532). */
 export interface DocumentTextBoxes {
   /** "no_words": read before word positions were kept; nothing can be marked yet. */
