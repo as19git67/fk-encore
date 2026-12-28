@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { TaxFormValue } from '../api/assistant'
 import type { TaxFormContribution } from '../api/assistant'
-import { eurosToCents, groupFormValues, nextOpenItem, openCheckItems, TAX_VALUE_STATUS_LABEL, taxValueSeverity } from './taxFormValues'
+import { eurosToCents, groupFormValues, nextOpenItem, openCheckItems, readAsWhole, TAX_VALUE_STATUS_LABEL, taxValueSeverity } from './taxFormValues'
 
 const value = (key: string, anlage: string, owner: string): TaxFormValue => ({
   key,
@@ -106,5 +106,21 @@ describe('nextOpenItem', () => {
 
   it('never returns the value just saved, even if it stayed open', () => {
     expect(nextOpenItem([item(1), item(2)], 1, [item(1)])).toBeNull()
+  })
+})
+
+describe('readAsWhole', () => {
+  const part = { label: 'Höhe der Kapitalerträge', cents: 150000, own_line: true }
+
+  it('flags an unchecked part that carries the amount of its whole', () => {
+    expect(readAsWhole({ status: 'read', value_cents: 150000, part_of: part })).toBe(true)
+    expect(readAsWhole({ status: 'read', value_cents: 30000, part_of: part })).toBe(false)
+    expect(readAsWhole({ status: 'confirmed', value_cents: 150000, part_of: part })).toBe(false)
+    expect(readAsWhole({ status: 'read', value_cents: 0, part_of: { ...part, cents: 0 } })).toBe(false)
+  })
+
+  it('leaves an invoice for labour alone unflagged', () => {
+    expect(readAsWhole({ status: 'read', value_cents: 150000, part_of: { ...part, own_line: false } })).toBe(false)
+    expect(readAsWhole({ status: 'read', value_cents: 150000, part_of: null })).toBe(false)
   })
 })

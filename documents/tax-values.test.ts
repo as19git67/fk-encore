@@ -37,6 +37,8 @@ import { queueTaxValuesBackfill } from "./tax-values-api";
 const LOHN = findEvidenceKind("lohnsteuerbescheinigung")!;
 const HANDWERK = findEvidenceKind("handwerkerrechnung")!;
 
+const BANK = findEvidenceKind("jahressteuerbescheinigung")!;
+
 const LOHN_TEXT = [
   "Ausdruck der elektronischen Lohnsteuerbescheinigung für 2025",
   "Beispiel GmbH, Beispielstraße 1, 12345 Musterstadt",
@@ -47,6 +49,29 @@ const LOHN_TEXT = [
 ].join("\n");
 
 describe("checkReadValues", () => {
+  it("rejects the share gains read off the line of the Kapitalerträge", () => {
+    const total = "Höhe der Kapitalerträge 1.500,00\nZeile 7 Anlage KAP";
+    const read = (gains: string, text: string) => checkReadValues(BANK, {
+      values: [{ field: "gewinne_aktien", printed: gains, quote: null }, { field: "ertraege", printed: "1.500,00", quote: null }],
+    }, text).map((v) => [v.field, v.status]);
+
+    // The certificate has no amount for the gains: the total was taken.
+    const wrong = checkReadValues(BANK, {
+      values: [{ field: "ertraege", printed: "1.500,00", quote: null }, { field: "gewinne_aktien", printed: "1.500,00", quote: null }],
+    }, total);
+    expect(wrong.map((v) => [v.field, v.status])).toEqual([["ertraege", "read"], ["gewinne_aktien", "rejected"]]);
+    expect(wrong[1]!.note).toContain("Höhe der Kapitalerträge");
+
+    // All of it from shares, or a part of it: a line of its own.
+    expect(read("1.500,00", `${total}\ndavon: Gewinne aus der Veräußerung von Aktien 1.500,00`)).toEqual([["gewinne_aktien", "read"], ["ertraege", "read"]]);
+    expect(read("300,00", `${total}\ndavon: Gewinne aus der Veräußerung von Aktien 300,00`)).toEqual([["gewinne_aktien", "read"], ["ertraege", "read"]]);
+
+    // An invoice for labour alone has no second line and stays.
+    expect(checkReadValues(HANDWERK, {
+      values: [{ field: "arbeitskosten", printed: "250,00", quote: null }, { field: "rechnungsbetrag", printed: "250,00", quote: null }],
+    }, "Wartung Heizung 250,00").map((v) => v.status)).toEqual(["read", "read"]);
+  });
+
   it("keeps what stands in the text and rejects what does not, with the reason", () => {
     const values = checkReadValues(LOHN, {
       values: [

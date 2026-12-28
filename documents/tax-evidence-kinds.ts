@@ -28,6 +28,18 @@ export interface EvidenceField {
   kind: "amount" | "flag" | "month";
   /** The form field (catalogue key) the value feeds; null for values that only steer a rule. */
   formKey: string | null;
+  /**
+   * For the user checking the value: what exactly is meant, where the
+   * wording on the document can be taken for something else.
+   */
+  help?: string;
+  /**
+   * The value is contained in another one of the same document ("davon").
+   * `ownLine`: the document prints it on a line of its own, so an amount
+   * that is the whole's and stands in the text only once was read off the
+   * wrong line. An invoice for labour alone has no such line.
+   */
+  partOf?: { field: string; ownLine: boolean };
 }
 
 export interface EvidenceKind {
@@ -109,10 +121,22 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
     documentTypes: ["bescheinigung"],
     recognise: "Steuerbescheinigung eines Kreditinstituts über Kapitalerträge des Jahres (nach amtlichem Muster), oft mit Verlustbescheinigung. Nicht die Erträgnisaufstellung.",
     fields: [
-      { key: "ertraege", label: "Höhe der Kapitalerträge", kind: "amount", formKey: "kap.ertraege" },
-      { key: "gewinne_aktien", label: "Gewinn aus Kapitalerträgen im Sinne des § 20 Abs. 2 Satz 1 Nr. 1 EStG (Aktienveräußerung)", kind: "amount", formKey: "kap.gewinne_aktien" },
-      { key: "verluste_aktien", label: "Verlust aus der Veräußerung von Aktien, nicht ausgeglichen", hint: "Verlustbescheinigung", kind: "amount", formKey: "kap.verluste_aktien" },
-      { key: "verluste_sonstige", label: "Verlust ohne Verlust aus der Veräußerung von Aktien, nicht ausgeglichen", hint: "Verlustbescheinigung", kind: "amount", formKey: "kap.verluste_sonstige" },
+      {
+        key: "ertraege", label: "Höhe der Kapitalerträge", kind: "amount", formKey: "kap.ertraege",
+        help: "Der Gesamtbetrag aller Kapitalerträge: Zinsen, Dividenden und Veräußerungsgewinne zusammen. Gewinne aus Aktienverkäufen sind darin schon enthalten.",
+      },
+      {
+        // The official Muster I prints it below the total as "davon: Gewinne
+        // aus der Veräußerung von Aktien im Sinne des § 20 Abs. 2 Satz 1 Nr. 1
+        // EStG"; the paragraph alone does not tell a reader it is shares only.
+        key: "gewinne_aktien", label: "Davon: Gewinn aus Aktienveräußerungen",
+        hint: "eigene Zeile „davon: Gewinn(e) aus Aktienveräußerungen“ oder „… im Sinne des § 20 Abs. 2 Satz 1 Nr. 1 EStG“ unter der Höhe der Kapitalerträge; nie die Höhe der Kapitalerträge selbst; fehlt die Zeile oder ist sie leer, weglassen",
+        kind: "amount", formKey: "kap.gewinne_aktien",
+        partOf: { field: "ertraege", ownLine: true },
+        help: "Gemeint ist nur der Gewinn aus dem Verkauf von Aktien, nicht die gesamte Höhe der Kapitalerträge. Er steht in einer eigenen Zeile darunter („davon: Gewinne aus der Veräußerung von Aktien im Sinne des § 20 Abs. 2 Satz 1 Nr. 1 EStG“). Fehlt die Zeile oder ist sie leer, trage 0 ein.",
+      },
+      { key: "verluste_aktien", label: "Verlust aus der Veräußerung von Aktien, nicht ausgeglichen", hint: "Verlustbescheinigung", kind: "amount", formKey: "kap.verluste_aktien", help: "Nur Verluste aus dem Verkauf von Aktien, die die Bank nicht mehr verrechnen konnte." },
+      { key: "verluste_sonstige", label: "Verlust ohne Verlust aus der Veräußerung von Aktien, nicht ausgeglichen", hint: "Verlustbescheinigung", kind: "amount", formKey: "kap.verluste_sonstige", help: "Alle übrigen Verluste, die die Bank nicht mehr verrechnen konnte, zum Beispiel aus Fonds. Verluste aus Aktienverkäufen stehen in einer eigenen Zeile." },
       { key: "sparer_pauschbetrag", label: "In Anspruch genommener Sparer-Pauschbetrag", kind: "amount", formKey: "kap.sparer_pauschbetrag" },
       { key: "kapitalertragsteuer", label: "Kapitalertragsteuer", kind: "amount", formKey: "kap.kapitalertragsteuer" },
       { key: "solidaritaetszuschlag", label: "Solidaritätszuschlag", kind: "amount", formKey: "kap.solidaritaetszuschlag" },
@@ -120,6 +144,7 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
       { key: "auslaendische_steuer", label: "Summe der anrechenbaren noch nicht angerechneten ausländischen Steuer", kind: "amount", formKey: "kap.auslaendische_steuer" },
     ],
     checks: [
+      (v) => atMost(v.gewinne_aktien, v.ertraege, 1, "Gewinn aus Aktienveräußerungen über der Höhe der Kapitalerträge"),
       (v) => atMost(v.kapitalertragsteuer, v.ertraege, 0.25, "Kapitalertragsteuer über 25 % der Kapitalerträge"),
       (v) => atMost(v.solidaritaetszuschlag, v.kapitalertragsteuer, 0.055, "Solidaritätszuschlag über 5,5 % der Kapitalertragsteuer"),
       // The Freigrenze of § 3 SolZG 1995 applies to the assessed income tax
@@ -191,7 +216,7 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
     documentTypes: ["rechnung", "beleg"],
     recognise: "Rechnung eines Handwerksbetriebs für Arbeiten im Haushalt (Reparatur, Wartung, Modernisierung, Schornsteinfeger).",
     fields: [
-      { key: "arbeitskosten", label: "Arbeits-, Fahrt- und Maschinenkosten (Lohnanteil)", hint: "oft „davon Lohnkosten“ oder getrennt ausgewiesen", kind: "amount", formKey: "haushaltsnahe.handwerker" },
+      { key: "arbeitskosten", label: "Arbeits-, Fahrt- und Maschinenkosten (Lohnanteil)", hint: "oft „davon Lohnkosten“ oder getrennt ausgewiesen", kind: "amount", formKey: "haushaltsnahe.handwerker", partOf: { field: "rechnungsbetrag", ownLine: false }, help: "Nur Arbeits-, Fahrt- und Maschinenkosten mit Umsatzsteuer. Material zählt nicht." },
       { key: "material", label: "Materialkosten", kind: "amount", formKey: null },
       { key: "rechnungsbetrag", label: "Rechnungsbetrag brutto", kind: "amount", formKey: null },
       { key: "bargeld", label: "Barzahlung", hint: "1 nur, wenn der Beleg sagt, dass bar bezahlt wurde (z. B. „Betrag bar erhalten“); 0 bei Überweisung oder Lastschrift. Zahlungsbedingungen, Skonto bei Barzahlung, eine Bankverbindung oder der Hinweis, dass Barzahlungen nicht begünstigt sind, sagen nicht, dass bar bezahlt wurde", kind: "flag", formKey: null },
@@ -206,7 +231,7 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
     documentTypes: ["rechnung", "beleg"],
     recognise: "Rechnung für eine Dienstleistung im Haushalt: Gartenpflege, Reinigung, Winterdienst, Pflege- oder Betreuungsleistung.",
     fields: [
-      { key: "arbeitskosten", label: "Kosten der Dienstleistung ohne Material", kind: "amount", formKey: "haushaltsnahe.dienstleistungen" },
+      { key: "arbeitskosten", label: "Kosten der Dienstleistung ohne Material", kind: "amount", formKey: "haushaltsnahe.dienstleistungen", partOf: { field: "rechnungsbetrag", ownLine: false }, help: "Nur die Kosten der Dienstleistung mit Umsatzsteuer. Material zählt nicht." },
       { key: "rechnungsbetrag", label: "Rechnungsbetrag brutto", kind: "amount", formKey: null },
       { key: "bargeld", label: "Barzahlung", hint: "1 nur, wenn der Beleg sagt, dass bar bezahlt wurde (z. B. „Betrag bar erhalten“); 0 bei Überweisung oder Lastschrift. Zahlungsbedingungen, Skonto bei Barzahlung, eine Bankverbindung oder der Hinweis, dass Barzahlungen nicht begünstigt sind, sagen nicht, dass bar bezahlt wurde", kind: "flag", formKey: null },
     ],

@@ -122,6 +122,21 @@ describe("values by form field", () => {
     expect(r).toMatchObject({ year: YEAR, exact: true, joint: false, documents_read: 3, documents_unread: 1 });
   });
 
+  it("says which value of the same document a part is contained in", async () => {
+    await value(LOHN_B, "jahressteuerbescheinigung", "ertraege", 150000, "self");
+    await value(LOHN_B, "jahressteuerbescheinigung", "gewinne_aktien", 30000, "self");
+    await value(LOHN_A, "jahressteuerbescheinigung", "gewinne_aktien", 20000, "self");
+    const r = await buildTaxFormValues(USER, YEAR);
+    const byDoc = Object.fromEntries(r.values.find((v) => v.key === "kap.gewinne_aktien")!.contributions.map((c) => [c.document_id, c]));
+    expect(byDoc[LOHN_B]!.part_of).toEqual({ label: "Höhe der Kapitalerträge", cents: 150000, own_line: true });
+    expect(byDoc[LOHN_B]!.field_help).toContain("nur der Gewinn aus dem Verkauf von Aktien");
+    // Never the total of another certificate.
+    expect(byDoc[LOHN_A]!.part_of).toMatchObject({ cents: null });
+    expect(r.values.find((v) => v.key === "n.bruttoarbeitslohn")!.contributions[0]).toMatchObject({ field_help: null, part_of: null });
+    // The invoice total was rejected: it is not quoted as the whole.
+    expect(r.values.find((v) => v.key === "haushaltsnahe.handwerker")!.contributions[0]!.part_of).toMatchObject({ cents: null, own_line: false });
+  });
+
   it("lists a rejected value for correction, and leaves out what only steers a rule", async () => {
     const r = await buildTaxFormValues(USER, YEAR);
     expect(r.skipped.map((s) => [s.value_id, s.field_label, s.reason])).toEqual([

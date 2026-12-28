@@ -37,7 +37,7 @@ import {
   documents,
   userSubjectPersons,
 } from "../db/schema";
-import { amountAnchored, centsColumnAfter, parseGermanAmountCents } from "./tax-amounts";
+import { amountAnchored, amountOccurrences, centsColumnAfter, parseGermanAmountCents } from "./tax-amounts";
 import { parseMonth } from "./kindergeld";
 import { statesCashPayment } from "./tax-form-mapping";
 import {
@@ -296,6 +296,17 @@ export function checkReadValues(kind: EvidenceKind, raw: unknown, text: string):
       status: anchored && !unfounded ? "read" : "rejected",
       note: !anchored ? "Zitat steht nicht im Text" : unfounded ? "Zitat sagt nicht, dass bar bezahlt wurde" : null,
     });
+  }
+
+  // The whole's amount given for its part ("davon"), and the text prints it
+  // once: the part's own line is missing or empty, the number is the whole's.
+  for (const v of out) {
+    const part = field(kind, v.field)?.partOf;
+    if (v.status !== "read" || !part?.ownLine || v.value === 0) continue;
+    const whole = out.find((w) => w.field === part.field && w.status === "read");
+    if (whole?.value !== v.value || amountOccurrences(text, v.value) > 1) continue;
+    v.status = "rejected";
+    v.note = `Der Betrag ist „${field(kind, part.field)!.label}“; eine eigene Zeile für diesen Wert steht nicht im Text`;
   }
 
   // Pairs that cannot both be right: the values stay, with what to check.
