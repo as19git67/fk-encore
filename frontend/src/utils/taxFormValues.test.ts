@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { TaxFormValue } from '../api/assistant'
-import { eurosToCents, groupFormValues, TAX_VALUE_STATUS_LABEL, taxValueSeverity } from './taxFormValues'
+import type { TaxFormContribution } from '../api/assistant'
+import { eurosToCents, groupFormValues, nextOpenItem, openCheckItems, TAX_VALUE_STATUS_LABEL, taxValueSeverity } from './taxFormValues'
 
 const value = (key: string, anlage: string, owner: string): TaxFormValue => ({
   key,
@@ -56,5 +57,54 @@ describe('eurosToCents', () => {
     expect(eurosToCents(null)).toBeNull()
     expect(eurosToCents(-1)).toBeNull()
     expect(eurosToCents(Number.NaN)).toBeNull()
+  })
+})
+
+const contribution = (value_id: number, status: TaxFormContribution['status']): TaxFormContribution => ({
+  value_id,
+  document_id: value_id * 10,
+  document_title: `Beleg ${value_id}`,
+  evidence_kind: 'beispiel',
+  evidence_kind_name: 'Beispielbeleg',
+  field_label: 'Betrag',
+  cents: 1000,
+  value_cents: 1000,
+  printed: '10,00',
+  quote: null,
+  page: 1,
+  status,
+  note: null,
+  basis: null,
+})
+
+describe('openCheckItems', () => {
+  it('lists the unchecked contributions in the order of the worksheet', () => {
+    const a = { ...value('n.a', 'n', 'self'), contributions: [contribution(1, 'read'), contribution(2, 'confirmed')] }
+    const b = { ...value('k.a', 'k', 'self'), contributions: [contribution(3, 'read')] }
+    const c = { ...value('n.b', 'n', 'self'), contributions: [contribution(4, 'read')] }
+    // n.b belongs to the first group (Anlage n), so it comes before Anlage k.
+    expect(openCheckItems([a, b, c]).map((i) => i.value_id)).toEqual([1, 4, 3])
+  })
+})
+
+describe('nextOpenItem', () => {
+  const item = (id: number) => contribution(id, 'read')
+
+  it('takes the next value after the current one that is still open', () => {
+    const before = [item(1), item(2), item(3)]
+    expect(nextOpenItem(before, 1, [item(2), item(3)])?.value_id).toBe(2)
+  })
+
+  it('skips values checked meanwhile and wraps around to the start', () => {
+    const before = [item(1), item(2), item(3)]
+    expect(nextOpenItem(before, 2, [item(1)])?.value_id).toBe(1)
+  })
+
+  it('is null when nothing is open any more', () => {
+    expect(nextOpenItem([item(1)], 1, [])).toBeNull()
+  })
+
+  it('never returns the value just saved, even if it stayed open', () => {
+    expect(nextOpenItem([item(1), item(2)], 1, [item(1)])).toBeNull()
   })
 })

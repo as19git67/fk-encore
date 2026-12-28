@@ -1597,18 +1597,29 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
 
 ### FIN-STR-04 Wert bestätigen oder korrigieren
 
-- **Wo:** Haken „bestätigen“ und Stift „korrigieren“ je Wert in der
-  Ausfüllhilfe; „Nicht bar bezahlt“ bei einem Wert unter „Nicht
+- **Wo:** Haken „bestätigen“ sowie Status („ausgelesen, ungeprüft“) und
+  Lupe „am Beleg prüfen“ je Wert in der Ausfüllhilfe; Stift und „Nicht
+  bar bezahlt“ bei einem Wert unter „Nicht
   übernommen“
 - **Recht:** `write` auf dem Dokument
 - **Vorbedingung:** gelesene Werte
 - **Schritte:**
   1. Haken: Wert gilt als bestätigt.
-  2. Stift: Betrag eingeben, „Speichern“; „Abbrechen“ verwirft.
+  2. Status oder Lupe (unter „Nicht übernommen“ der Stift): Der Beleg
+     öffnet sich als Dialog über der Ausfüllhilfe, auf der gelesenen Seite
+     und mit markiertem Betrag.
+  3. Stimmt der Betrag: „Bestätigen“. Sonst den Betrag im Feld ändern, der
+     Knopf heißt dann „Korrigieren“.
+  4. „… und nächster“ (oder Eingabetaste) speichert und zeigt gleich den
+     nächsten ungeprüften Wert; „Abbrechen“ oder Esc führt zurück an
+     dieselbe Stelle der Ausfüllhilfe.
 - **Ergebnis:** Status `confirmed` bzw. `corrected`; eine neue Lesung
   überschreibt beide nicht mehr; Korrekturen dienen als Beispiele für
   spätere Lesungen desselben Absenders.
-- **Fehler und Grenzfälle:** keine
+- **Fehler und Grenzfälle:** Findet sich der Betrag nicht im Text des
+  Belegs, sind für ihn noch keine Wortpositionen gespeichert oder ist er
+  eine Summe von Abbuchungen, bleibt die Markierung aus und der Dialog
+  nennt den Grund.
 - **Test:** –
 
 ### FIN-STR-05 Ausfüllhilfe als PDF ablegen

@@ -44,3 +44,52 @@ export function eurosToCents(euros: number | null | undefined): number | null {
   if (euros === null || euros === undefined || !Number.isFinite(euros) || euros < 0) return null
   return Math.round(euros * 100)
 }
+
+/**
+ * A value to check against its Beleg in the check dialog: a contribution to
+ * a form value, or a value the worksheet skipped.
+ */
+export interface TaxValueCheckItem {
+  value_id: number
+  document_id: number
+  document_title: string
+  evidence_kind_name: string
+  field_label: string
+  value_cents: number
+  printed: string | null
+  quote: string | null
+  page: number | null
+  status: TaxValueStatus
+  /** Set when the amount is not printed on the Beleg (a sum of bookings). */
+  basis: string | null
+}
+
+/** The values still to check, in the order the worksheet shows them. */
+export function openCheckItems(values: readonly TaxFormValue[]): TaxValueCheckItem[] {
+  const out: TaxValueCheckItem[] = []
+  for (const g of groupFormValues(values)) {
+    for (const v of g.values) {
+      for (const c of v.contributions) if (c.status === 'read') out.push(c)
+    }
+  }
+  return out
+}
+
+/**
+ * The value to check after `currentId`: the next one in the order before the
+ * save that is still open now, else the first still open before it.
+ */
+export function nextOpenItem(
+  before: readonly TaxValueCheckItem[],
+  currentId: number,
+  now: readonly TaxValueCheckItem[],
+): TaxValueCheckItem | null {
+  const open = new Map(now.map((i) => [i.value_id, i]))
+  const at = before.findIndex((i) => i.value_id === currentId)
+  const order = at < 0 ? before : [...before.slice(at + 1), ...before.slice(0, at)]
+  for (const i of order) {
+    const item = open.get(i.value_id)
+    if (item && item.value_id !== currentId) return item
+  }
+  return now.find((i) => i.value_id !== currentId) ?? null
+}

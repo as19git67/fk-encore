@@ -14,6 +14,7 @@ import {
   clampChunkIndex,
   pageNumbersInChunk,
 } from '../utils/pdfPageChunks'
+import type { PdfHighlight } from '../utils/pdfHighlight'
 import { anchorScrollDelta, captureViewAnchor, type ClientPoint, type ViewAnchor } from '../utils/viewAnchor'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
@@ -23,6 +24,16 @@ const props = defineProps<{
   data: Uint8Array | null
   /** Optional external error message (e.g. fetch failure). */
   errorMessage?: string | null
+  /**
+   * Spots to mark on the pages, in 0..1 page coordinates (top-left origin),
+   * as `GET /documents/:id/text-boxes` answers them.
+   */
+  highlights?: readonly PdfHighlight[]
+  /**
+   * The page to open on. With highlights, the viewer scrolls the first mark
+   * on this page (or the first mark at all) into the middle of the view.
+   */
+  focusPage?: number | null
 }>()
 
 const ZOOM_STEPS: readonly number[] = [0.5, 0.66, 0.75, 0.9, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4]
@@ -133,6 +144,7 @@ async function destroyDoc() {
 
 async function loadDocument(bytes: Uint8Array) {
   await destroyDoc()
+  focused = false
   internalError.value = null
   passwordPrompt.value = false
   passwordWrong.value = false
@@ -158,6 +170,7 @@ async function loadDocument(bytes: Uint8Array) {
     totalPages.value = doc.numPages
     chunkIndex.value = 0
     await buildChunk()
+    await focusTarget()
   } catch (err: any) {
     if (err?.name !== 'PasswordException') {
       internalError.value = err?.message || 'PDF konnte nicht geladen werden'
@@ -578,6 +591,62 @@ async function goToChunk(index: number) {
 function prevChunk() { void goToChunk(chunkIndex.value - 1) }
 function nextChunk() { void goToChunk(chunkIndex.value + 1) }
 
+// ─── Highlights ─────────────────────────────────────────────────────────────
+
+function highlightsOn(pageNumber: number): readonly PdfHighlight[] {
+  return (props.highlights ?? []).filter((h) => h.page === pageNumber)
+}
+
+/** Whether the target was already brought into view for this document and these marks. */
+let focused = false
+
+/** The mark to show first: on `focusPage` if it has one, else the first mark. */
+function targetHighlight(): PdfHighlight | null {
+  const marks = props.highlights ?? []
+  return marks.find((h) => h.page === props.focusPage) ?? marks[0] ?? null
+}
+
+/**
+ * Open the document where the caller pointed: the page of the first mark (or
+ * `focusPage`), with that mark in the middle of the view. Once per document
+ * and set of marks — scrolling on afterwards is the user's.
+ */
+async function focusTarget() {
+  if (focused || !pdfDoc.value) return
+  const mark = targetHighlight()
+  const page = mark?.page ?? props.focusPage ?? null
+  if (page === null || page < 1 || page > totalPages.value) return
+  focused = true
+  await goToPage(page)
+  if (!mark) return
+  await nextTick()
+  const pageEl = pageEls.get(page)
+  const entry = pages.value.find((p) => p.pageNumber === page)
+  if (!pageEl || !entry) return
+  const pageRect = pageEl.getBoundingClientRect()
+  // The mark's middle, in client coordinates, from the page box it sits in.
+  const markY = pageRect.top + (mark.y + mark.h / 2) * entry.height
+  const markX = pageRect.left + (mark.x + mark.w / 2) * entry.width
+  const scroller = scrollParentOf(pageEl)
+  if (scroller) {
+    const box = scroller.getBoundingClientRect()
+    scroller.scrollTop += markY - (box.top + scroller.clientHeight / 2)
+  } else {
+    window.scrollBy({ top: markY - window.innerHeight / 2, behavior: 'instant' })
+  }
+  const wrapper = containerRef.value
+  if (wrapper && wrapper.scrollWidth > wrapper.clientWidth) {
+    const box = wrapper.getBoundingClientRect()
+    wrapper.scrollLeft += markX - (box.left + wrapper.clientWidth / 2)
+  }
+  updateVisiblePages()
+}
+
+watch(() => [props.highlights, props.focusPage] as const, () => {
+  focused = false
+  void focusTarget()
+})
+
 // ─── Zoom ───────────────────────────────────────────────────────────────────
 
 function zoomIn() {
@@ -884,6 +953,18 @@ onBeforeUnmount(() => {
             <div
               :ref="(el) => setTextEl(p.pageNumber, el as Element | null)"
               class="textLayer"
+            />
+            <div
+              v-for="(h, i) in highlightsOn(p.pageNumber)"
+              :key="i"
+              class="pdf-highlight"
+              :style="{
+                left: `${h.x * 100}%`,
+                top: `${h.y * 100}%`,
+                width: `${h.w * 100}%`,
+                height: `${h.h * 100}%`,
+              }"
+              aria-hidden="true"
             />
             <div v-if="!p.rendered" class="page-placeholder">
               <i class="pi pi-spin pi-spinner" />
@@ -1201,6 +1282,21 @@ onBeforeUnmount(() => {
    sizes runs relative to the --scale-factor set on the container in JS.
    Mirrors pdfjs-dist/web/pdf_viewer.css; spans are created dynamically so
    they need :deep() to escape Vue's scoped-style attribute. */
+.pdf-highlight {
+  position: absolute;
+  /* A marker pen over the value: see-through, so the digits stay legible,
+     with a little room around them. Above the text layer, but never in the
+     way of selecting text. */
+  margin: -2px;
+  padding: 2px;
+  box-sizing: content-box;
+  background: rgba(255, 196, 0, 0.35);
+  outline: 2px solid rgba(230, 120, 0, 0.9);
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 2;
+}
+
 .textLayer {
   position: absolute;
   inset: 0;
