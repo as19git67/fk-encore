@@ -45,7 +45,7 @@ export async function decideSuggestion(id: number, outcome: Exclude<MatchOutcome
   if (!suggestion) return false
   await db.transaction(async (tx) => {
     await tx.update(financeDocumentMatchSuggestion).set({ outcome, decided_at: new Date().toISOString() }).where(eq(financeDocumentMatchSuggestion.id, id))
-    if (outcome === 'accepted') await tx.insert(financeTransactionDocument).values({ transaction_id: suggestion.transaction_id, document_id: suggestion.document_id }).onConflictDoNothing()
+    if (outcome === 'accepted') await tx.insert(financeTransactionDocument).values({ transaction_id: suggestion.transaction_id, document_id: suggestion.document_id }).onConflictDoUpdate({ target: [financeTransactionDocument.transaction_id, financeTransactionDocument.document_id], set: { linked_by: null } })
   })
   // An accepted debit of an insurance premium brings the rest of its mandate.
   if (outcome === 'accepted') void linkPremiumBookingsQuietly(suggestion.document_id)

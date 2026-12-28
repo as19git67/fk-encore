@@ -185,3 +185,41 @@ export function parsePick(answer: unknown, groups: readonly RecurringGroup[]): R
   if (!Number.isInteger(n) || n < 1 || n > groups.length) return null;
   return groups[n - 1]!;
 }
+
+/**
+ * A premium Beleg that may claim a debit. Belege of the same contract
+ * (`sameContract`) replace each other: a Beitragsanpassung brings a new
+ * Beitragsrechnung, and from its date on the debits are its own.
+ */
+export interface PremiumClaim {
+  documentId: number;
+  docDate: string | null;
+  sender: string | null;
+  /** Normalised document numbers (`usableReferences` applies). */
+  references: readonly string[];
+}
+
+/** Two Belege of one contract: a shared number, or neither has one and the sender is the same. */
+export function sameContract(a: PremiumClaim, b: PremiumClaim): boolean {
+  const ra = usableReferences(a.references);
+  const rb = new Set(usableReferences(b.references));
+  if (ra.length || rb.size) return ra.some((r) => rb.has(r));
+  const sa = normalizeText(a.sender);
+  return sa !== "" && sa === normalizeText(b.sender);
+}
+
+/**
+ * Which of one contract's Belege a debit belongs to: the newest dated no
+ * later than the debit plus `leadDays` (a paper often comes shortly after
+ * the first new debit); before all of them, the oldest. Undated Belege count
+ * as the oldest; on the same date the later document wins.
+ */
+export function owningClaim(bookingDate: string, claims: readonly PremiumClaim[], leadDays: number): number {
+  const sorted = [...claims].sort((a, b) =>
+    (a.docDate ?? "").localeCompare(b.docDate ?? "") || a.documentId - b.documentId);
+  const day = bookingDate.slice(0, 10);
+  const limit = new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10) + leadDays)).toISOString().slice(0, 10);
+  let owner = sorted[0]!.documentId;
+  for (const c of sorted) if ((c.docDate ?? "") <= limit) owner = c.documentId;
+  return owner;
+}

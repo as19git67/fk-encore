@@ -31,7 +31,10 @@ import {
   PICK_SYSTEM,
   recurringGroups,
   referenceHits,
+  owningClaim,
+  sameContract,
   type PremiumBooking,
+  type PremiumClaim,
 } from "./premium-link-match";
 
 export const PREMIUM_KINDS = EVIDENCE_KINDS.filter((k) => k.amountFrom === "bookings").map((k) => k.key);
@@ -39,8 +42,8 @@ export const PREMIUM_KINDS = EVIDENCE_KINDS.filter((k) => k.amountFrom === "book
 /** Kinds of document number that a premium debit carries in its purpose. */
 const REFERENCE_KINDS = new Set(["insurance", "contract", "customer"]);
 
-/** Debits from this long before the document count (a premium paid ahead of the paper). */
-const LOOKBACK_DAYS = 62;
+/** A newer Beleg of the same contract takes the debits from this long before its date on. */
+const LEAD_DAYS = 31;
 
 export interface PremiumPicker {
   pick(prompt: string, system: string): Promise<unknown>;
@@ -103,15 +106,17 @@ async function loadPremiumDocument(documentId: number): Promise<PremiumDocument 
   };
 }
 
-/** Debits on accounts the owner may read, from shortly before the document on. */
+/**
+ * Debits on accounts the owner may read, of any date: which Beleg of a
+ * contract a debit belongs to is decided per debit (`owningClaim`), so a
+ * newer Beitragsrechnung finds its contract by a number printed on debits
+ * from before its date.
+ */
 async function ownersDebits(doc: PremiumDocument): Promise<PremiumBooking[]> {
   const admin = hasFinanceAdmin({ permissions: await getPermissionsForUser(doc.user_id) });
   const access = admin
     ? sql`TRUE`
     : sql`EXISTS (SELECT 1 FROM finance_account_access aa WHERE aa.account_id = t.account_id AND aa.user_id = ${doc.user_id})`;
-  const from = doc.doc_date
-    ? sql`t.booking_date >= (${doc.doc_date}::date - ${LOOKBACK_DAYS}::int)`
-    : sql`TRUE`;
   const res = await db.execute<{
     id: string; booking_date: string; amount: string; purpose: string | null; counterparty: string | null;
     counterparty_iban: string | null; mandate_ref: string | null; creditor_id: string | null; end_to_end_ref: string | null;
@@ -119,7 +124,7 @@ async function ownersDebits(doc: PremiumDocument): Promise<PremiumBooking[]> {
     SELECT t.id, t.booking_date::text AS booking_date, t.amount, t.purpose, t.counterparty, t.counterparty_iban,
            t.mandate_ref, t.creditor_id, t.end_to_end_ref
       FROM finance_transaction t
-     WHERE t.amount < 0 AND ${access} AND ${from}
+     WHERE t.amount < 0 AND ${access}
      ORDER BY t.booking_date, t.id
      LIMIT 20000`);
   return res.rows.map((r) => ({ ...r, id: Number(r.id), amount: Number(r.amount) }));
@@ -141,14 +146,76 @@ async function linkedIds(documentId: number): Promise<Set<number>> {
   return new Set(rows.map((r) => Number(r.id)));
 }
 
-async function link(documentId: number, bookings: readonly PremiumBooking[], skip: Set<number>): Promise<number> {
+/** The contract's Belege that already hold links on these debits, with who made each link. */
+async function rivalClaims(documentId: number, bookingIds: readonly number[]): Promise<{
+  claims: PremiumClaim[];
+  links: Map<number, Array<{ documentId: number; auto: boolean }>>;
+}> {
+  const links = new Map<number, Array<{ documentId: number; auto: boolean }>>();
+  if (!bookingIds.length) return { claims: [], links };
+  const res = await db.execute<{
+    transaction_id: string; document_id: number; linked_by: string | null;
+    doc_date: string | null; sender: string | null; refs: Array<{ kind: string; normalized: string }> | null;
+  }>(sql`
+    SELECT l.transaction_id, l.document_id, l.linked_by, d.doc_date::text AS doc_date, d.sender, d.reference_numbers AS refs
+      FROM finance_transaction_document l
+      JOIN documents d ON d.id = l.document_id
+      JOIN document_tax_reading r ON r.document_id = l.document_id
+     WHERE l.transaction_id IN (${sql.join(bookingIds.map((id) => sql`${id}`), sql`, `)})
+       AND l.document_id <> ${documentId}
+       AND r.evidence_kind IN (${sql.join(PREMIUM_KINDS.map((k) => sql`${k}`), sql`, `)})`);
+  const claims = new Map<number, PremiumClaim>();
+  for (const r of res.rows) {
+    const id = Number(r.document_id);
+    claims.set(id, {
+      documentId: id,
+      docDate: r.doc_date,
+      sender: r.sender,
+      references: (r.refs ?? []).filter((x) => REFERENCE_KINDS.has(x.kind)).map((x) => x.normalized),
+    });
+    const list = links.get(Number(r.transaction_id)) ?? [];
+    list.push({ documentId: id, auto: r.linked_by === "auto" });
+    links.set(Number(r.transaction_id), list);
+  }
+  return { claims: [...claims.values()], links };
+}
+
+/**
+ * Links the debits to the Beleg — each debit only to the one Beleg of its
+ * contract it belongs to (`owningClaim`): a newer Beitragsrechnung takes the
+ * debits from its date on, and the older Beleg's links on them go, if the
+ * server made them. A link set by hand on another Beleg keeps the debit there.
+ */
+async function link(doc: PremiumDocument, bookings: readonly PremiumBooking[], skip: Set<number>): Promise<number> {
   const fresh = bookings.filter((b) => !skip.has(b.id));
   if (!fresh.length) return 0;
-  await db
-    .insert(financeTransactionDocument)
-    .values(fresh.map((b) => ({ transaction_id: b.id, document_id: documentId })))
-    .onConflictDoNothing();
-  return fresh.length;
+  const self: PremiumClaim = { documentId: doc.id, docDate: doc.doc_date, sender: doc.sender, references: doc.references };
+  const rivals = await rivalClaims(doc.id, fresh.map((b) => b.id));
+  const contract = rivals.claims.filter((c) => sameContract(self, c));
+  const mine: PremiumBooking[] = [];
+  const takeFrom: Array<{ transactionId: number; documentId: number }> = [];
+  for (const b of fresh) {
+    const held = (rivals.links.get(b.id) ?? []).filter((l) => contract.some((c) => c.documentId === l.documentId));
+    if (held.some((l) => !l.auto)) continue;
+    if (owningClaim(b.booking_date, [self, ...contract], LEAD_DAYS) !== doc.id) continue;
+    mine.push(b);
+    for (const l of held) takeFrom.push({ transactionId: b.id, documentId: l.documentId });
+  }
+  if (!mine.length) return 0;
+  await db.transaction(async (tx) => {
+    for (const t of takeFrom) {
+      await tx.delete(financeTransactionDocument).where(and(
+        eq(financeTransactionDocument.transaction_id, t.transactionId),
+        eq(financeTransactionDocument.document_id, t.documentId),
+        eq(financeTransactionDocument.linked_by, "auto"),
+      ));
+    }
+    await tx
+      .insert(financeTransactionDocument)
+      .values(mine.map((b) => ({ transaction_id: b.id, document_id: doc.id, linked_by: "auto" as const })))
+      .onConflictDoNothing();
+  });
+  return mine.length;
 }
 
 /**
@@ -167,11 +234,11 @@ export async function linkPremiumBookings(documentId: number, picker: PremiumPic
 
   const hits = referenceHits(doc.references, usable);
   if (hits.length) {
-    return { via: "reference", linked: await link(documentId, expandByMandate(hits, usable), skip) };
+    return { via: "reference", linked: await link(doc, expandByMandate(hits, usable), skip) };
   }
   const earlier = usable.filter((b) => already.has(b.id));
   if (earlier.length) {
-    return { via: "mandate", linked: await link(documentId, expandByMandate(earlier, usable), skip) };
+    return { via: "mandate", linked: await link(doc, expandByMandate(earlier, usable), skip) };
   }
 
   const groups = recurringGroups(usable, doc);
@@ -179,7 +246,7 @@ export async function linkPremiumBookings(documentId: number, picker: PremiumPic
   const group = parsePick(await picker.pick(buildPickPrompt(doc, groups), PICK_SYSTEM), groups);
   if (!group) return { via: "none", linked: 0 };
   if (paysStatedPremium(group, doc.premiums)) {
-    return { via: "model", linked: await link(documentId, group.bookings, skip) };
+    return { via: "model", linked: await link(doc, group.bookings, skip) };
   }
   // The model's pick without a matching amount: the newest debit as a
   // suggestion; accepting it links the rest of the mandate.
@@ -235,14 +302,18 @@ export async function linkNewBookingToPremiums(transactionId: number): Promise<n
     const refs = (r.refs ?? []).filter((x) => REFERENCE_KINDS.has(x.kind)).map((x) => x.normalized);
     if (referenceHits(refs, [booking]).length) docIds.add(Number(r.document_id));
   }
-  let linked = 0;
-  for (const documentId of docIds) {
-    const [owner] = await db.select({ user_id: documents.user_id }).from(documents).where(eq(documents.id, documentId));
-    if (!owner || !(await mayRead(owner.user_id, tx.account_id))) continue;
-    if ((await rejectedIds(documentId)).has(tx.id)) continue;
-    linked += await link(documentId, [booking], await linkedIds(documentId));
+  // Oldest Beleg first: a newer one of the same contract then takes the
+  // debit over from its date on (`link`).
+  const docs = (await Promise.all([...docIds].map(loadPremiumDocument)))
+    .filter((d): d is PremiumDocument => d !== null)
+    .sort((a, b) => (a.doc_date ?? "").localeCompare(b.doc_date ?? "") || a.id - b.id);
+  for (const doc of docs) {
+    if (!(await mayRead(doc.user_id, tx.account_id))) continue;
+    if ((await rejectedIds(doc.id)).has(tx.id)) continue;
+    await link(doc, [booking], await linkedIds(doc.id));
   }
-  return linked;
+  const res2 = await db.execute(sql`SELECT 1 FROM finance_transaction_document WHERE transaction_id = ${tx.id} AND linked_by = 'auto'`);
+  return res2.rows.length;
 }
 
 async function mayRead(userId: number, accountId: number): Promise<boolean> {

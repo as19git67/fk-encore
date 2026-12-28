@@ -97,6 +97,19 @@ accepted suggestion, and on request: „Abbuchungen suchen“ on the Beleg,
 accounts the Beleg's owner may read are searched. A pair the user unlinked
 by hand is stored as a rejected suggestion and never linked again.
 
+A contract's Beleg is replaced in time — after a Beitragsanpassung comes a
+new Beitragsrechnung. Two premium Belege are the same contract when they
+share a document number, or have none and the same sender
+(`sameContract`). Each debit belongs to one of them only (`owningClaim`):
+the newest dated no later than 31 days after the debit (the paper often
+follows the first new debit), before all of them the oldest. Linking a
+newer Beleg moves the debits from its date on, and only those the server
+linked (`finance_transaction_document.linked_by = 'auto'`, migration 0341);
+a link set by hand or by an accepted suggestion (`linked_by` NULL) keeps its
+debit where it is. A year with a change sums both Belege, each debit once.
+Debits are searched at any date, so a newer Beleg finds its contract by a
+number printed on debits from before its date.
+
 ## Where it lives
 
 - Calculation without the database: `finance/payment-proof-calc.ts`

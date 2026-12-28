@@ -5,8 +5,10 @@ import {
   expandByMandate,
   parsePick,
   paysStatedPremium,
+  owningClaim,
   recurringGroups,
   referenceHits,
+  sameContract,
   usableReferences,
   type PremiumBooking,
 } from "./premium-link-match";
@@ -82,5 +84,26 @@ describe("premium debits", () => {
     expect(parsePick("1", groups)).toBeNull();
     expect(buildPickPrompt({ sender: "Beispiel Leben", text: "Versicherungsschein", premiums: [950] }, groups))
       .toContain("1. Empfänger: Beispiel Leben; Beträge: 9.50 €; 2 Abbuchungen 2025-01-02 bis 2025-02-02");
+  });
+});
+
+describe("a newer Beleg of the same contract", () => {
+  const old = { documentId: 1, docDate: "2024-12-01", sender: "Beispiel Unfall AG", references: ["UV9001234"] };
+  const raised = { documentId: 2, docDate: "2025-06-20", sender: "Beispiel Unfall AG", references: ["UV9001234"] };
+  const other = { documentId: 3, docDate: "2025-01-10", sender: "Beispiel Unfall AG", references: ["UV9009999"] };
+
+  it("is the same contract by a shared number, or by the sender when neither has one", () => {
+    expect(sameContract(old, raised)).toBe(true);
+    expect(sameContract(old, other)).toBe(false);
+    expect(sameContract({ ...old, references: [] }, { ...raised, references: [] })).toBe(true);
+    expect(sameContract({ ...old, references: [] }, { ...raised, references: [], sender: "Musterwerk" })).toBe(false);
+  });
+
+  it("owns the debits from shortly before its date on; earlier ones stay with the old Beleg", () => {
+    expect(owningClaim("2025-05-01", [old, raised], 31)).toBe(1);
+    expect(owningClaim("2025-06-01", [old, raised], 31)).toBe(2);
+    expect(owningClaim("2025-07-01", [old, raised], 31)).toBe(2);
+    // Before every Beleg: the oldest.
+    expect(owningClaim("2024-01-01", [raised, old], 31)).toBe(1);
   });
 });

@@ -47,6 +47,8 @@ const editing = ref<number | null>(null)
 const draft = ref<number | null>(null)
 const saving = ref(false)
 const searching = ref(false)
+/** The list of bookings is folded by default: the sum below says what counts. */
+const listOpen = ref(false)
 const searchNote = ref<string | null>(null)
 
 const SEARCH_NOTES: Record<string, string> = {
@@ -131,7 +133,18 @@ async function download() {
 <template>
   <section class="proof" aria-label="Zahlung und Umsatznachweis">
     <div class="proof__head">
-      <span class="label">{{ links.length ? 'Verknüpfte Buchungen' : 'Zahlung' }}</span>
+      <button
+        v-if="links.length"
+        type="button"
+        class="proof__toggle"
+        :aria-expanded="listOpen"
+        aria-controls="proof-list"
+        @click="listOpen = !listOpen"
+      >
+        <i :class="listOpen ? 'pi pi-chevron-down' : 'pi pi-chevron-right'" aria-hidden="true" />
+        <span class="label">Verknüpfte Buchungen ({{ links.length }})</span>
+      </button>
+      <span v-else class="label">Zahlung</span>
       <Button
         v-if="finance && hasPayments"
         label="Umsatznachweis"
@@ -155,7 +168,7 @@ async function download() {
     </div>
     <p v-if="searchNote" class="proof__note">{{ searchNote }}</p>
 
-    <ul v-if="links.length" class="proof__list">
+    <ul v-if="links.length && listOpen" id="proof-list" class="proof__list">
       <li v-for="tx in links" :key="tx.transaction_id" class="proof__row">
         <Button
           :label="`${tx.counterparty ?? 'Buchung'} · ${day(tx.booking_date)}`"
@@ -239,6 +252,26 @@ async function download() {
   background: color-mix(in srgb, var(--p-primary-color) 6%, transparent);
   border: 1px solid var(--p-content-border-color);
   border-radius: 6px;
+}
+.proof__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.proof__toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+.proof__toggle .pi {
+  font-size: var(--text-xs);
+  color: var(--p-text-muted-color);
 }
 .proof__note {
   margin: 0;
