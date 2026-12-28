@@ -12,7 +12,9 @@ import EmptyState from '../../components/layout/EmptyState.vue'
 import PageSkeleton from '../../components/layout/PageSkeleton.vue'
 import ErrorBanner from '../../components/layout/ErrorBanner.vue'
 import TaxWorksheetDialog from '../../components/documents/TaxWorksheetDialog.vue'
-import PaymentProofGaps from '../../components/finance/PaymentProofGaps.vue'
+import TaxBookingsWithoutBeleg from '../../components/finance/TaxBookingsWithoutBeleg.vue'
+import BelegPaymentLine from '../../components/finance/BelegPaymentLine.vue'
+import { getPaymentProofGaps, type PaymentProofGaps } from '../../api/finance'
 import { useListToolbar } from '../../composables/useListToolbar'
 import type { FilterChip } from '../../components/layout/listToolbar'
 import {
@@ -200,9 +202,29 @@ async function loadYears() {
   }
 }
 
+/**
+ * Payment status of the Belege the Finanzamt asks a payment for, shown beside
+ * each Beleg; advisory, a failure leaves the list as it is.
+ */
+const payments = ref<PaymentProofGaps | null>(null)
+async function loadPayments() {
+  if (selectedYear.value === null || !auth.hasPermission('finance.view')) {
+    payments.value = null
+    return
+  }
+  try {
+    payments.value = await getPaymentProofGaps(selectedYear.value, taxReturnPersonId.value)
+  } catch {
+    payments.value = null
+  }
+}
+const paymentGap = (id: number) => payments.value?.documents.find((d) => d.document_id === id) ?? null
+const paymentCovered = (id: number) => payments.value?.covered.find((d) => d.document_id === id) ?? null
+
 async function loadData() {
   loading.value = true
   error.value = ''
+  void loadPayments()
   try {
     data.value = await listTaxDocuments({
       ...(selectedYear.value != null ? { year: selectedYear.value } : {}),
@@ -399,10 +421,10 @@ onMounted(async () => {
     </template>
 
     <div class="content">
-    <PaymentProofGaps
-      v-if="selectedYear !== null && auth.hasPermission('finance.view')"
-      :year="selectedYear"
-      :person-id="taxReturnPersonId"
+    <TaxBookingsWithoutBeleg
+      v-if="payments"
+      :gaps="payments"
+      @changed="loadPayments"
     />
     <PageSkeleton v-if="loading && !data" variant="list" :count="6" />
 
@@ -462,6 +484,16 @@ onMounted(async () => {
                     <i class="pi pi-tag" /> Steuerjahr {{ entry.document.tax_year }}
                   </span>
                 </div>
+                <BelegPaymentLine
+                  v-if="payments && selectedYear !== null && (paymentGap(entry.document.id) || paymentCovered(entry.document.id))"
+                  :document-id="entry.document.id"
+                  :year="selectedYear"
+                  :title="entry.document.title || entry.document.original_filename"
+                  :sender="entry.document.sender"
+                  :gap="paymentGap(entry.document.id)"
+                  :covered="paymentCovered(entry.document.id)"
+                  @changed="loadPayments"
+                />
                 <div v-if="entry.document.tags.length > 0" class="document-tags">
                   <Chip v-for="tag in entry.document.tags" :key="tag" :label="tag" />
                 </div>

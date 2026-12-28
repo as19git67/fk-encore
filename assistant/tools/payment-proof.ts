@@ -28,7 +28,7 @@ export interface Gaps { year: number; documents_total: number; documents_ok: num
 
 /** The gaps as the model reads them: every Beleg and booking with its hint, nothing to judge. */
 export function paymentProofsText(g: Gaps): string {
-  const out = [`Payment proofs ${g.year}: ${g.documents_ok} of ${g.documents_total} Belege that need or should show a payment are covered by linked bookings of the year.`];
+  const out = [`Payment proofs ${g.year}: ${g.documents_ok} of ${g.documents_total} Belege the Finanzamt asks a payment for are covered by linked bookings of the year.`];
   if (g.unread) out.push(`${g.unread} Beleg(e) not read yet: whether they need a payment is unknown.`);
   if (g.documents.length) {
     out.push("\n== Belege with a gap ==");
@@ -57,7 +57,7 @@ export function paymentProofsText(g: Gaps): string {
 export const paymentProofs: ToolSpec = {
   name: "payment_proofs",
   kind: "read",
-  summary: "Whether the Belege of a tax year are backed by payments: for Handwerker, haushaltsnahe Dienstleistungen and Kinderbetreuung a payment to an account is required, for donations, church tax, medical costs and school fees it is useful proof. Lists the Belege without a matching booking of the year (with candidate bookings), payments in another year, in cash or by an unsplit collective transfer, and tax-relevant bookings without a Beleg. Use it for 'Zahlungsnachweis', 'Umsatznachweis', 'kann ich die Zahlung belegen', 'fehlen Belege für die Steuer'.",
+  summary: "Whether the Belege of a tax year are backed by payments: for Handwerker, haushaltsnahe Dienstleistungen and Kinderbetreuung a payment to an account is required; other Belege (donations, medical costs, …) are not listed. Lists the Belege without a matching booking of the year (with candidate bookings), payments in another year, in cash or by an unsplit collective transfer, and tax-relevant bookings without a Beleg. Use it for 'Zahlungsnachweis', 'Umsatznachweis', 'kann ich die Zahlung belegen', 'fehlen Belege für die Steuer'.",
   permissions: ["module.finance", "finance.view", "documents.view"],
   source: "hand",
   parameters: {

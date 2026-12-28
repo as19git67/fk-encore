@@ -94,7 +94,7 @@ const day = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice
 
 /** Hints worth a line here; the PDF carries all of them. */
 const hints = computed(() => proof.value?.hints ?? [])
-const hasPayments = computed(() => (proof.value?.accounts.length ?? 0) > 0 || (proof.value?.other_years.length ?? 0) > 0)
+const hasPayments = computed(() => (proof.value?.accounts.length ?? 0) > 0 || (proof.value?.turn_of_year.length ?? 0) > 0)
 
 function startEdit(link: LinkedBooking) {
   editing.value = link.transaction_id

@@ -3678,7 +3678,7 @@ export interface PaymentProof {
   documents: { ref: string; id: number; title: string; paid_cents: number; expected_cents: number | null; form_cents: number | null; form_label: string | null }[]
   accounts: PaymentProofAccount[]
   sum_cents: number
-  other_years: PaymentProofRow[]
+  turn_of_year: PaymentProofRow[]
   form_cents: number | null
   form_label: string | null
   hints: PaymentProofHint[]
@@ -3700,6 +3700,8 @@ export interface PaymentProofGaps {
     hints: PaymentProofHint[]
     suggestions: { suggestion_id: number; transaction_id: number; booking_date: string; amount: string; counterparty: string | null; score: number }[]
   }[]
+  /** Belege whose payment is in order. */
+  covered: { document_id: number; paid_cents: number; bookings: number }[]
   bookings: { transaction_id: number; booking_date: string; amount: string; counterparty: string | null; purpose: string | null; account_label: string }[]
   unread: number
 }

@@ -502,7 +502,8 @@ für den Cloud-Lehrer (`documents.edit`), Hilfe zu den Aktionen, Löschen
 - **Ergebnis:** Ein PDF neben dem Beleg: je Konto (Bank, IBAN, Inhaber) die
   Buchungen mit Datum, Valuta, Empfänger, Verwendungszweck und Betrag, die
   Summe des Steuerjahres, der Betrag fürs Formular und die Hinweise.
-  Zahlungen anderer Jahre stehen getrennt und zählen nicht. Jede Seite sagt
+  Zahlungen anderer Jahre stehen nicht darin, außer innerhalb von zehn
+  Tagen um den Jahreswechsel: die stehen getrennt und zählen nicht. Jede Seite sagt
   im Fuß, dass das PDF aus den Kontoumsätzen erstellt ist und kein Dokument
   der Bank. Beim Export einer Sammelmappe legt „Umsatznachweis je Dokument“
   dasselbe PDF neben jedes Dokument.
