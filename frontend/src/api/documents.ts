@@ -1323,6 +1323,19 @@ export function correctTaxValue(id: number, valueCents: number): Promise<TaxValu
   return apiFetch(`/documents/tax/values/${id}/correct`, { method: 'POST', body: JSON.stringify({ id, value_cents: valueCents }) })
 }
 
+/** Where a value stands in a document, as 0..1 rectangles per page (#1532). */
+export interface DocumentTextBoxes {
+  /** "no_words": read before word positions were kept; nothing can be marked yet. */
+  status: 'ok' | 'no_words'
+  boxes: { page: number; x: number; y: number; w: number; h: number }[]
+  pages: number[]
+}
+
+/** Find `q` — an amount in any printed form, or a phrase — on the document's pages. */
+export function findDocumentTextBoxes(id: number, q: string): Promise<DocumentTextBoxes> {
+  return apiFetch(`/documents/${id}/text-boxes?q=${encodeURIComponent(q)}`)
+}
+
 export function backfillDocumentTax() {
   return apiFetch<{ queued: number }>('/documents/tax/backfill', { method: 'POST' })
 }

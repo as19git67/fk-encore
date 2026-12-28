@@ -13,7 +13,6 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
-import InputNumber from 'primevue/inputnumber'
 import Message from 'primevue/message'
 import Tag from 'primevue/tag'
 import { getTaxWorksheet, storeTaxWorksheetPdf, type TaxWorksheet, type TaxWorksheetPdfResult } from '../../api/assistant'
@@ -21,7 +20,16 @@ import { confirmTaxValue, correctTaxValue } from '../../api/documents'
 import { downloadFieldPaymentProofPdf, getFieldPaymentProofs, type FieldProofSummary } from '../../api/finance'
 import { formatCurrency } from '../../utils/financeFormat'
 import DocumentPreviewDialog from './DocumentPreviewDialog.vue'
-import { eurosToCents, groupFormValues, TAX_VALUE_STATUS_LABEL, taxValueSeverity } from '../../utils/taxFormValues'
+import TaxValueCheckDialog from './TaxValueCheckDialog.vue'
+import {
+  groupFormValues,
+  nextOpenItem,
+  openCheckItems,
+  TAX_VALUE_STATUS_LABEL,
+  taxValueSeverity,
+  type TaxValueCheckItem,
+} from '../../utils/taxFormValues'
+import type { TaxFormSkipped } from '../../api/assistant'
 
 const props = defineProps<{
   visible: boolean
@@ -105,19 +113,45 @@ function cents(n: number): string {
 const formGroups = computed(() => groupFormValues(worksheet.value?.form?.values ?? []))
 const openValues = computed(() => (worksheet.value?.form?.values ?? []).reduce((n, v) => n + v.open, 0))
 
-/** The evidence value being corrected, and the amount typed for it (EUR). */
-const editing = ref<number | null>(null)
-const editAmount = ref<number | null>(null)
+/** The value whose change is being stored. */
 const saving = ref<number | null>(null)
 
-function startCorrect(valueId: number, valueCents: number) {
-  editing.value = valueId
-  editAmount.value = valueCents / 100
+/**
+ * The value being checked against its Beleg in the check dialog. Checking
+ * happens over the worksheet, so closing the dialog leaves the user on the
+ * line they were at.
+ */
+const checking = ref<TaxValueCheckItem | null>(null)
+const checkError = ref('')
+const openItems = computed(() => openCheckItems(worksheet.value?.form?.values ?? []))
+const remaining = computed(() => openItems.value.filter((i) => i.value_id !== checking.value?.value_id).length)
+
+function startCheck(item: TaxValueCheckItem) {
+  checkError.value = ''
+  checking.value = item
 }
 
-function cancelCorrect() {
-  editing.value = null
-  editAmount.value = null
+/** A skipped value has no page and is never a sum of bookings. */
+function skippedItem(s: TaxFormSkipped): TaxValueCheckItem {
+  return { ...s, page: null, basis: null }
+}
+
+/** Confirm or correct from the check dialog, then stay on it with the next open value or close it. */
+async function submitCheck({ valueId, cents, next }: { valueId: number; cents: number | null; next: boolean }) {
+  if (saving.value !== null) return
+  const before = openItems.value
+  saving.value = valueId
+  checkError.value = ''
+  try {
+    if (cents === null) await confirmTaxValue(valueId)
+    else await correctTaxValue(valueId, cents)
+    worksheet.value = await getTaxWorksheet(props.year, props.personId)
+    checking.value = next ? nextOpenItem(before, valueId, openItems.value) : null
+  } catch (e) {
+    checkError.value = e instanceof Error ? e.message : 'Der Wert konnte nicht gespeichert werden'
+  } finally {
+    saving.value = null
+  }
 }
 
 /** Store the change, then read the worksheet again: the sums and notes follow from it. */
@@ -127,7 +161,6 @@ async function change(valueId: number, action: () => Promise<unknown>) {
   error.value = ''
   try {
     await action()
-    cancelCorrect()
     worksheet.value = await getTaxWorksheet(props.year, props.personId)
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Der Wert konnte nicht gespeichert werden'
@@ -143,15 +176,6 @@ function confirmValue(valueId: number) {
 /** The invoice was not paid in cash: the cash flag read off it becomes 0. */
 function notCash(flagId: number) {
   void change(flagId, () => correctTaxValue(flagId, 0))
-}
-
-function saveCorrection(valueId: number) {
-  const value = eurosToCents(editAmount.value)
-  if (value === null) {
-    error.value = 'Bitte einen Betrag in Euro eingeben'
-    return
-  }
-  void change(valueId, () => correctTaxValue(valueId, value))
 }
 
 async function load() {
@@ -193,7 +217,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
     modal
     :header="`Ausfüllhilfe Steuererklärung ${year}`"
     class="dialog-lg"
-    :close-on-escape="previewId === null"
+    :close-on-escape="previewId === null && checking === null"
     @update:visible="emit('update:visible', $event)"
   >
     <Message v-if="error" severity="error" :closable="false">{{ error }}</Message>
@@ -241,8 +265,18 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
                       <div class="contrib-head">
                         <a :href="docHref(c.document_id)" @click="preview($event, c.document_id)">{{ c.document_title }}</a>
                         <span class="amount">{{ cents(c.cents) }}<template v-if="!c.basis && c.cents !== c.value_cents"> (Hälfte von {{ cents(c.value_cents) }})</template></span>
-                        <Tag class="chip" :severity="taxValueSeverity(c.status)" :value="TAX_VALUE_STATUS_LABEL[c.status]" />
-                        <template v-if="canEdit && editing !== c.value_id">
+                        <button
+                          v-if="canEdit"
+                          type="button"
+                          class="status-button"
+                          :aria-label="`${c.field_label} am Beleg prüfen`"
+                          v-tooltip.top="'Am Beleg prüfen'"
+                          @click="startCheck(c)"
+                        >
+                          <Tag class="chip" :severity="taxValueSeverity(c.status)" :value="TAX_VALUE_STATUS_LABEL[c.status]" />
+                        </button>
+                        <Tag v-else class="chip" :severity="taxValueSeverity(c.status)" :value="TAX_VALUE_STATUS_LABEL[c.status]" />
+                        <template v-if="canEdit">
                           <Button
                             v-if="c.status === 'read'"
                             icon="pi pi-check"
@@ -255,13 +289,13 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
                             @click="confirmValue(c.value_id)"
                           />
                           <Button
-                            icon="pi pi-pencil"
+                            icon="pi pi-search"
                             text
                             rounded
                             size="small"
-                            :aria-label="`${c.field_label} korrigieren`"
-                            v-tooltip.top="'Korrigieren'"
-                            @click="startCorrect(c.value_id, c.value_cents)"
+                            :aria-label="`${c.field_label} am Beleg prüfen oder korrigieren`"
+                            v-tooltip.top="'Am Beleg prüfen oder korrigieren'"
+                            @click="startCheck(c)"
                           />
                         </template>
                       </div>
@@ -271,19 +305,6 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
                       </span>
                       <span v-if="c.basis" class="sub">Jahreswert: {{ c.basis }}</span>
                       <span v-if="c.note" class="sub">{{ c.note }}</span>
-                      <div v-if="editing === c.value_id" class="correct">
-                        <InputNumber
-                          v-model="editAmount"
-                          mode="currency"
-                          currency="EUR"
-                          locale="de-DE"
-                          :min="0"
-                          :input-props="{ 'aria-label': `${c.field_label} laut Beleg in Euro` }"
-                          @keydown.enter="saveCorrection(c.value_id)"
-                        />
-                        <Button label="Abbrechen" severity="secondary" text size="small" @click="cancelCorrect" />
-                        <Button label="Speichern" size="small" :loading="saving === c.value_id" @click="saveCorrection(c.value_id)" />
-                      </div>
                     </li>
                   </ul>
                   <div v-if="canProof && proofOf(v.key, v.owner)" class="proof-line">
@@ -341,28 +362,15 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
                 @click="notCash(s.cash_flag_value_id)"
               />
               <Button
-                v-if="canEdit && s.status === 'rejected' && editing !== s.value_id"
+                v-if="canEdit && s.status === 'rejected'"
                 icon="pi pi-pencil"
                 text
                 rounded
                 size="small"
                 :aria-label="`${s.field_label} korrigieren`"
                 v-tooltip.top="'Wert laut Beleg eintragen'"
-                @click="startCorrect(s.value_id, s.value_cents)"
+                @click="startCheck(skippedItem(s))"
               />
-              <div v-if="editing === s.value_id" class="correct">
-                <InputNumber
-                  v-model="editAmount"
-                  mode="currency"
-                  currency="EUR"
-                  locale="de-DE"
-                  :min="0"
-                  :input-props="{ 'aria-label': `${s.field_label} laut Beleg in Euro` }"
-                  @keydown.enter="saveCorrection(s.value_id)"
-                />
-                <Button label="Abbrechen" severity="secondary" text size="small" @click="cancelCorrect" />
-                <Button label="Speichern" size="small" :loading="saving === s.value_id" @click="saveCorrection(s.value_id)" />
-              </div>
             </li>
           </ul>
         </template>
@@ -448,6 +456,14 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
       />
     </template>
     <DocumentPreviewDialog :document-id="previewId" @close="previewId = null" />
+    <TaxValueCheckDialog
+      :item="checking"
+      :remaining="remaining"
+      :saving="saving !== null"
+      :error="checkError"
+      @close="checking = null"
+      @submit="submitCheck"
+    />
   </Dialog>
 </template>
 
@@ -558,12 +574,17 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
   font-variant-numeric: tabular-nums;
 }
 
-.correct {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1);
-  margin-top: var(--space-1);
+.status-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: var(--p-tag-border-radius, 6px);
+  cursor: pointer;
+}
+
+.status-button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .docs {

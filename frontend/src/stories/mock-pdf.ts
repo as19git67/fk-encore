@@ -61,3 +61,58 @@ export function makeMultiPagePdf(pageCount = 6): Uint8Array {
 
   return new TextEncoder().encode(body + xref)
 }
+
+/**
+ * A one-page invoice of an invented craftsman, for the Ausfüllhilfe's check
+ * dialog: the labour costs stand at a known place, which `INVOICE_AMOUNT_BOX`
+ * names in the 0..1 coordinates the text-box search answers.
+ */
+export function makeInvoicePdf(): Uint8Array {
+  const lines: Array<[number, number, number, string]> = [
+    // [x, y from top, size, text]
+    [72, 90, 18, 'Beispiel Handwerk GmbH'],
+    [72, 112, 10, 'Beispielstrasse 1, 12345 Musterstadt'],
+    [72, 180, 14, 'Rechnung Nr. 0000-0000'],
+    [72, 240, 11, 'Material'],
+    [400, 240, 11, '312,80 EUR'],
+    [72, 262, 11, 'Arbeitskosten (Lohn, Anfahrt)'],
+    [400, 262, 11, '1.234,50 EUR'],
+    [72, 284, 11, 'Umsatzsteuer 19 %'],
+    [400, 284, 11, '293,99 EUR'],
+    [72, 318, 12, 'Gesamtbetrag'],
+    [400, 318, 12, '1.841,29 EUR'],
+  ]
+  const text = lines
+    .map(([x, y, size, t]) => `BT /F1 ${size} Tf ${x} ${842 - y} Td (${t}) Tj ET`)
+    .join('\n') + '\n'
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] ' +
+      '/Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 4 0 R >>',
+    `<< /Length ${text.length} >>\nstream\n${text}endstream`,
+  ]
+  let body = '%PDF-1.4\n'
+  const offsets: number[] = []
+  objects.forEach((obj, index) => {
+    offsets.push(body.length)
+    body += `${index + 1} 0 obj\n${obj}\nendobj\n`
+  })
+  const xrefOffset = body.length
+  const xref = [
+    'xref',
+    `0 ${objects.length + 1}`,
+    '0000000000 65535 f ',
+    ...offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n `),
+    'trailer',
+    `<< /Size ${objects.length + 1} /Root 1 0 R >>`,
+    'startxref',
+    String(xrefOffset),
+    '%%EOF',
+    '',
+  ].join('\n')
+  return new TextEncoder().encode(body + xref)
+}
+
+/** Where "1.234,50 EUR" stands on `makeInvoicePdf`'s page. */
+export const INVOICE_AMOUNT_BOX = { page: 1, x: 400 / 595, y: 251 / 842, w: 70 / 595, h: 14 / 842 }
