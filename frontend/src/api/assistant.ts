@@ -595,6 +595,8 @@ export interface TaxValuePartOf {
 export interface TaxFormContribution {
   value_id: number
   document_id: number
+  /** The field of the Beleg's kind, for opening the Beleg dialog on it. */
+  field_key: string
   document_title: string
   evidence_kind: string
   evidence_kind_name: string
@@ -655,6 +657,8 @@ export interface TaxFormMissing {
 export interface TaxFormSkipped {
   value_id: number
   document_id: number
+  /** The field of the Beleg's kind, for opening the Beleg dialog on it. */
+  field_key: string
   document_title: string
   evidence_kind_name: string
   field_label: string

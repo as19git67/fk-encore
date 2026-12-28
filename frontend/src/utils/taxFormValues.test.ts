@@ -63,6 +63,7 @@ describe('eurosToCents', () => {
 const contribution = (value_id: number, status: TaxFormContribution['status']): TaxFormContribution => ({
   value_id,
   document_id: value_id * 10,
+  field_key: 'betrag',
   document_title: `Beleg ${value_id}`,
   evidence_kind: 'beispiel',
   evidence_kind_name: 'Beispielbeleg',

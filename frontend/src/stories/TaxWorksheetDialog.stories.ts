@@ -14,6 +14,7 @@ import { INVOICE_AMOUNT_BOX, makeInvoicePdf } from './mock-pdf'
 const contribution = (id: number, field: string, valueCents: number): TaxFormContribution => ({
   value_id: id,
   document_id: 100 + id,
+  field_key: 'arbeitskosten',
   document_title: `Rechnung Beispiel ${id}`,
   evidence_kind: 'handwerkerrechnung',
   evidence_kind_name: 'Handwerkerrechnung',

@@ -20,6 +20,7 @@ import { confirmTaxValue, correctTaxValue } from '../../api/documents'
 import { downloadFieldPaymentProofPdf, getFieldPaymentProofs, type FieldProofSummary } from '../../api/finance'
 import { formatCurrency } from '../../utils/financeFormat'
 import DocumentPreviewDialog from './DocumentPreviewDialog.vue'
+import TaxBelegDialog from './TaxBelegDialog.vue'
 import TaxValueCheckDialog from './TaxValueCheckDialog.vue'
 import {
   groupFormValues,
@@ -59,6 +60,38 @@ function preview(event: MouseEvent, id: number) {
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
   event.preventDefault()
   previewId.value = id
+}
+
+/**
+ * The Beleg behind a value, opened over the Ausfüllhilfe with everything that
+ * can be wrong about it: kind, year, person, every value, payment. Without
+ * the right to edit, the link shows the quick preview instead.
+ */
+const belegOpen = ref<{ documentId: number; fieldKey: string | null } | null>(null)
+function openBeleg(event: MouseEvent, documentId: number, fieldKey: string | null) {
+  if (!props.canEdit) return preview(event, documentId)
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  checking.value = null
+  belegOpen.value = { documentId, fieldKey }
+}
+/** The Belege with values still open, in the worksheet's order. */
+const openDocuments = computed(() => [...new Set(openItems.value.map((i) => i.document_id))])
+const belegRemaining = computed(() => openDocuments.value.filter((id) => id !== belegOpen.value?.documentId).length)
+function nextBeleg() {
+  const docs = openDocuments.value
+  const at = docs.indexOf(belegOpen.value?.documentId ?? -1)
+  const next = [...docs.slice(at + 1), ...docs.slice(0, Math.max(at, 0))].find((id) => id !== belegOpen.value?.documentId)
+  if (next === undefined) { belegOpen.value = null; return }
+  const field = openItems.value.find((i) => i.document_id === next)?.field_key ?? null
+  belegOpen.value = { documentId: next, fieldKey: field }
+}
+async function reloadWorksheet() {
+  try {
+    worksheet.value = await getTaxWorksheet(props.year, props.personId)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Die Ausfüllhilfe konnte nicht geladen werden'
+  }
 }
 
 const worksheet = ref<TaxWorksheet | null>(null)
@@ -217,7 +250,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
     modal
     :header="`Ausfüllhilfe Steuererklärung ${year}`"
     class="dialog-lg"
-    :close-on-escape="previewId === null && checking === null"
+    :close-on-escape="previewId === null && checking === null && belegOpen === null"
     @update:visible="emit('update:visible', $event)"
   >
     <Message v-if="error" severity="error" :closable="false">{{ error }}</Message>
@@ -263,7 +296,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
                   <ul class="contribs">
                     <li v-for="c in v.contributions" :key="c.value_id">
                       <div class="contrib-head">
-                        <a :href="docHref(c.document_id)" @click="preview($event, c.document_id)">{{ c.document_title }}</a>
+                        <a :href="docHref(c.document_id)" @click="openBeleg($event, c.document_id, c.field_key)">{{ c.document_title }}</a>
                         <span class="amount">{{ cents(c.cents) }}<template v-if="!c.basis && c.cents !== c.value_cents"> (Hälfte von {{ cents(c.value_cents) }})</template></span>
                         <button
                           v-if="canEdit"
@@ -350,7 +383,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
           <h4>Nicht übernommen</h4>
           <ul class="plain">
             <li v-for="s in worksheet.form.skipped" :key="s.value_id">
-              <a :href="docHref(s.document_id)" @click="preview($event, s.document_id)">{{ s.document_title }}</a>:
+              <a :href="docHref(s.document_id)" @click="openBeleg($event, s.document_id, s.field_key)">{{ s.document_title }}</a>:
               {{ s.field_label }}<template v-if="s.printed"> „{{ s.printed }}“</template> — {{ s.reason }}
               <Button
                 v-if="canEdit && s.cash_flag_value_id !== null"
@@ -463,6 +496,15 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
       :error="checkError"
       @close="checking = null"
       @submit="submitCheck"
+      @beleg="(b) => { checking = null; belegOpen = b }"
+    />
+    <TaxBelegDialog
+      :document-id="belegOpen?.documentId ?? null"
+      :focus-field="belegOpen?.fieldKey ?? null"
+      :remaining="belegRemaining"
+      @close="belegOpen = null"
+      @changed="reloadWorksheet"
+      @next="nextBeleg"
     />
   </Dialog>
 </template>

@@ -5210,6 +5210,12 @@ export const documentTaxReading = pgTable("document_tax_reading", {
     .primaryKey()
     .references(() => documents.id, { onDelete: "cascade" }),
   evidence_kind: text("evidence_kind"),
+  /**
+   * `user` once the user chose the kind in the Beleg dialog: the next
+   * reading takes it instead of asking the model, as long as the document is
+   * still evidence of one of the kind's sections.
+   */
+  kind_source: text("kind_source").$type<"model" | "user">().notNull().default("model"),
   read_at: timestamp("read_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
 });
 

@@ -43,6 +43,7 @@ import { statesCashPayment } from "./tax-form-mapping";
 import {
   checkEvidenceValues,
   evidenceKindsFor,
+  findEvidenceKind,
   type EvidenceField,
   type EvidenceKind,
 } from "./tax-evidence-kinds";
@@ -401,13 +402,29 @@ async function loadEvidenceDocument(documentId: number): Promise<EvidenceDocumen
   return { ...row, text: row.text ?? "", sections: sections.map((s) => s.slug) };
 }
 
+/**
+ * The kind the user chose in the Beleg dialog, while the document is still
+ * evidence to read and still in one of the kind's sections; null otherwise,
+ * and then the model picks among the candidates again.
+ */
+export async function chosenKind(doc: Pick<EvidenceDocument, "id" | "taxRole" | "taxYear" | "text" | "sections">): Promise<EvidenceKind | null> {
+  if (doc.taxRole !== "beleg" || doc.taxYear === null || !doc.text.trim()) return null;
+  const [row] = await db
+    .select({ kind: documentTaxReading.evidence_kind, source: documentTaxReading.kind_source })
+    .from(documentTaxReading)
+    .where(eq(documentTaxReading.document_id, doc.id));
+  if (row?.source !== "user" || !row.kind) return null;
+  const kind = findEvidenceKind(row.kind);
+  return kind && kind.sections.some((s) => doc.sections.includes(s)) ? kind : null;
+}
+
 /** The kinds a document could be read as; empty when it is no evidence to read. */
 export function candidateKinds(doc: Pick<EvidenceDocument, "taxRole" | "taxYear" | "documentType" | "text" | "sections">): EvidenceKind[] {
   if (doc.taxRole !== "beleg" || doc.taxYear === null || !doc.text.trim()) return [];
   return evidenceKindsFor(doc.sections, doc.documentType);
 }
 
-async function linkedPersons(documentId: number): Promise<LinkedPerson[]> {
+export async function linkedPersons(documentId: number): Promise<LinkedPerson[]> {
   return db
     .select({ id: userSubjectPersons.id, relationKind: userSubjectPersons.relation_kind })
     .from(documentSubjectPersons)
@@ -494,8 +511,9 @@ export interface TaxValuesResult {
 export async function runTaxValues(documentId: number, reader: TaxValueReader = modelReader): Promise<TaxValuesResult | null> {
   const doc = await loadEvidenceDocument(documentId);
   if (!doc) return null;
-  const kinds = candidateKinds(doc);
-  const kind = kinds.length ? await reader.pickKind(kinds, doc.text) : null;
+  const chosen = await chosenKind(doc);
+  const kinds = chosen ? [chosen] : candidateKinds(doc);
+  const kind = chosen ?? (kinds.length ? await reader.pickKind(kinds, doc.text) : null);
   const examples = kind ? await correctionExamples(doc, kind.key) : [];
   const values = kind ? checkReadValues(kind, await reader.readValues(kind, doc.taxYear!, doc.text, examples), doc.text) : [];
 
@@ -522,14 +540,21 @@ export async function runTaxValues(documentId: number, reader: TaxValueReader = 
     await tx
       .delete(documentTaxValue)
       .where(and(eq(documentTaxValue.document_id, documentId), inArray(documentTaxValue.status, ["read", "rejected"])));
+    // The user said what the Beleg is: what was confirmed or stated for
+    // another kind no longer belongs to it.
+    if (chosen) {
+      await tx
+        .delete(documentTaxValue)
+        .where(and(eq(documentTaxValue.document_id, documentId), ne(documentTaxValue.evidence_kind, chosen.key)));
+    }
     // What the user confirmed or corrected wins over a new reading.
     if (rows.length) await tx.insert(documentTaxValue).values(rows).onConflictDoNothing();
     await tx
       .insert(documentTaxReading)
-      .values({ document_id: documentId, evidence_kind: kind?.key ?? null })
+      .values({ document_id: documentId, evidence_kind: kind?.key ?? null, kind_source: chosen ? "user" : "model" })
       .onConflictDoUpdate({
         target: documentTaxReading.document_id,
-        set: { evidence_kind: kind?.key ?? null, read_at: sql`now()` },
+        set: { evidence_kind: kind?.key ?? null, kind_source: chosen ? "user" : "model", read_at: sql`now()` },
       });
   });
 
@@ -556,7 +581,7 @@ export async function queueTaxValuesIfEvidence(documentId: number, priority = TA
     .select({ id: documentTaxReading.document_id })
     .from(documentTaxReading)
     .where(eq(documentTaxReading.document_id, documentId))).length > 0;
-  if (!candidateKinds(doc).length && !wasRead) return false;
+  if (!candidateKinds(doc).length && !wasRead && !(await chosenKind(doc))) return false;
   await enqueueDocumentScan(documentId, ["tax_values"], priority);
   return true;
 }

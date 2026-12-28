@@ -71,6 +71,7 @@ import DocumentFollowUpDialog from '../components/DocumentFollowUpDialog.vue'
 import FileButton from '../components/collections/FileButton.vue'
 import { useMediaQuery } from '../composables/useBreakpoint'
 import RelatedDocumentsCard from '../components/documents/RelatedDocumentsCard.vue'
+import TaxBelegDialog from '../components/documents/TaxBelegDialog.vue'
 import { listDuplicatesForDocument, REFERENCE_KIND_LABELS, type ReferenceKind, type ReferenceNumber } from '../api/documents'
 import {
   getCollection,
@@ -473,6 +474,18 @@ function searchDocumentTypes(event: { query: string }) {
 watch(selectedDocumentTypeOption, (v) => {
   form.value.document_type = v ? v.slug : null
 })
+
+/** The Beleg dialog: kind of evidence, year, person and every value of it. */
+const belegOpen = ref(false)
+async function refreshAfterBeleg() {
+  const id = docId.value
+  if (!Number.isFinite(id)) return
+  try {
+    doc.value = await getDocument(id)
+  } catch {
+    // The card keeps what it showed; the next visit reads it again.
+  }
+}
 
 async function load() {
   const id = docId.value
@@ -1535,13 +1548,28 @@ onBeforeUnmount(() => {
             <div v-else-if="doc.tax_role === 'keine'" class="tax-empty-hint">
               {{ TAX_ROLE_HINTS.keine }}
             </div>
-            <Button
-              v-if="auth.hasPermission('documents.edit')"
-              icon="pi pi-pencil"
-              label="Bearbeiten"
-              text
-              size="small"
-              @click="editingTax = true"
+            <div class="tax-actions">
+              <Button
+                v-if="auth.hasPermission('documents.edit')"
+                icon="pi pi-pencil"
+                label="Bearbeiten"
+                text
+                size="small"
+                @click="editingTax = true"
+              />
+              <Button
+                v-if="auth.hasPermission('documents.edit') && doc.tax_role !== 'keine'"
+                icon="pi pi-file-edit"
+                label="Belegart und Werte"
+                text
+                size="small"
+                @click="belegOpen = true"
+              />
+            </div>
+            <TaxBelegDialog
+              :document-id="belegOpen ? doc.id : null"
+              @close="belegOpen = false"
+              @changed="refreshAfterBeleg"
             />
           </div>
 
@@ -1843,6 +1871,12 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.tax-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 /* Page frame and title: PageLayout (issue #1272). */
 
 .propose-link {

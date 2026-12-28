@@ -11,6 +11,7 @@ import ListToolbar from '../../components/layout/ListToolbar.vue'
 import EmptyState from '../../components/layout/EmptyState.vue'
 import PageSkeleton from '../../components/layout/PageSkeleton.vue'
 import ErrorBanner from '../../components/layout/ErrorBanner.vue'
+import TaxBelegDialog from '../../components/documents/TaxBelegDialog.vue'
 import TaxWorksheetDialog from '../../components/documents/TaxWorksheetDialog.vue'
 import TaxBookingsWithoutBeleg from '../../components/finance/TaxBookingsWithoutBeleg.vue'
 import BelegPaymentLine from '../../components/finance/BelegPaymentLine.vue'
@@ -221,8 +222,8 @@ async function loadPayments() {
 const paymentGap = (id: number) => payments.value?.documents.find((d) => d.document_id === id) ?? null
 const paymentCovered = (id: number) => payments.value?.covered.find((d) => d.document_id === id) ?? null
 
-async function loadData() {
-  loading.value = true
+async function loadData(quiet = false) {
+  if (!quiet) loading.value = true
   error.value = ''
   void loadPayments()
   try {
@@ -267,6 +268,39 @@ async function onBackfillValues() {
   } finally {
     readingValues.value = false
   }
+}
+
+/**
+ * A card opens the Beleg dialog over the list: kind, year, person, values and
+ * payment are fixed right there, and "Nächster Beleg" walks the list. Without
+ * the right to edit, and with a modifier key, the card leaves for the
+ * document page as before.
+ */
+const belegOpen = ref<number | null>(null)
+const listedDocuments = computed(() => [...new Set(grouped.value.flatMap((g) => g.sections.flatMap((s) => s.documents.map((e) => e.document.id))))])
+const belegRemaining = computed(() => {
+  const at = listedDocuments.value.indexOf(belegOpen.value ?? -1)
+  return at < 0 ? 0 : listedDocuments.value.length - at - 1
+})
+function nextBeleg() {
+  const at = listedDocuments.value.indexOf(belegOpen.value ?? -1)
+  belegOpen.value = listedDocuments.value[at + 1] ?? null
+}
+/** Back on the list: the card of the last Beleg seen gets the focus. */
+async function closeBeleg() {
+  const id = belegOpen.value
+  belegOpen.value = null
+  if (id === null) return
+  await nextTick()
+  document.querySelector<HTMLElement>(`.document-card[data-doc-id="${id}"]`)?.focus()
+}
+function onCard(event: MouseEvent | KeyboardEvent, sectionSlug: string, docId: number) {
+  const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
+  if (auth.hasPermission('documents.edit') && !modified) {
+    belegOpen.value = docId
+    return
+  }
+  void openDocument(sectionSlug, docId)
 }
 
 async function openDocument(sectionSlug: string, docId: number) {
@@ -455,8 +489,8 @@ onMounted(async () => {
               tabindex="0"
               :data-doc-id="entry.document.id"
               :data-anchor="anchorKey(taxAnchorKind(sec.slug), entry.document.id)"
-              @click="openDocument(sec.slug, entry.document.id)"
-              @keydown.enter="openDocument(sec.slug, entry.document.id)"
+              @click="onCard($event, sec.slug, entry.document.id)"
+              @keydown.enter="onCard($event, sec.slug, entry.document.id)"
             >
               <div class="document-icon"><i class="pi pi-file-pdf" /></div>
               <div class="document-body">
@@ -504,6 +538,13 @@ onMounted(async () => {
       </section>
     </div>
     </div>
+    <TaxBelegDialog
+      :document-id="belegOpen"
+      :remaining="belegRemaining"
+      @close="closeBeleg"
+      @changed="loadData(true)"
+      @next="nextBeleg"
+    />
     <TaxWorksheetDialog
       v-if="selectedYear !== null"
       v-model:visible="worksheetOpen"
