@@ -38,6 +38,7 @@ import {
   userSubjectPersons,
 } from "../db/schema";
 import { amountAnchored, amountOccurrences, centsColumnAfter, parseGermanAmountCents } from "./tax-amounts";
+import { parseMonth } from "./kindergeld";
 import { statesCashPayment } from "./tax-form-mapping";
 import {
   checkEvidenceValues,
@@ -111,7 +112,7 @@ export function parseKindAnswer(raw: unknown, kinds: readonly EvidenceKind[]): E
 }
 
 function describeField(f: EvidenceField): string {
-  const what = f.kind === "flag" ? "ja/nein" : "Betrag";
+  const what = f.kind === "flag" ? "ja/nein" : f.kind === "month" ? "Monat und Jahr" : "Betrag";
   return `- "${f.key}" (${what}): ${f.label}${f.hint ? ` — ${f.hint}` : ""}`;
 }
 
@@ -157,6 +158,7 @@ export function buildValuesPrompt(kind: EvidenceKind, year: number, text: string
     '"flags": [{"field": "<key>", "value": true|false, "quote": "<die Stelle, die es sagt>"}]}.\n' +
     "Nur Felder, die im Text stehen; ein Feld, das fehlt, lässt du weg. " +
     "Beträge in Euro mit Komma, wie gedruckt (z. B. \"1.234,56\"). " +
+    (kind.fields.some((f) => f.kind === "month") ? "Monat und Jahr wie gedruckt (z. B. \"03/2025\" oder \"März 2025\"). " : "") +
     "Stehen Euro und Cent in getrennten Spalten (\"1.234  56\"), gehören beide zum Betrag: \"1.234,56\". " +
     "Steht ein Betrag für mehrere Personen getrennt da, nimm den Gesamtbetrag. " +
     `Ein Zitat ist eine Zeile, höchstens ${MAX_QUOTE_CHARS} Zeichen.\n\n` +
@@ -175,7 +177,8 @@ const MAX_PRINTED_CHARS = 40;
  * writes one quote until `max_tokens` and the JSON never closes.
  */
 export function valuesSchema(kind: EvidenceKind): Record<string, unknown> {
-  const amounts = kind.fields.filter((f) => f.kind === "amount").map((f) => f.key);
+  // A month is printed like an amount: a short string the code parses.
+  const amounts = kind.fields.filter((f) => f.kind === "amount" || f.kind === "month").map((f) => f.key);
   const flags = kind.fields.filter((f) => f.kind === "flag").map((f) => f.key);
   const quote = { type: ["string", "null"], maxLength: MAX_QUOTE_CHARS };
   const list = (keys: string[], value: Record<string, unknown>) => keys.length === 0 ? { type: "array", maxItems: 0 } : ({
@@ -231,12 +234,27 @@ export function checkReadValues(kind: EvidenceKind, raw: unknown, text: string):
 
   for (const e of entries(raw, "values")) {
     const field = fieldOf(e.field);
-    if (!field || field.kind !== "amount" || seen.has(field.key)) continue;
+    if (!field || (field.kind !== "amount" && field.kind !== "month") || seen.has(field.key)) continue;
     const printed = str(e.printed) ?? (typeof e.printed === "number" ? String(e.printed).replace(".", ",") : null);
     // "null", "-", "k. A.": the model saying the field is not there, in a string.
     if (printed === null || /^(?:null|none|undefined|n\/?a|k\.?\s*a\.?|[-–—]+|keine?|fehlt|nicht vorhanden)$/i.test(printed)) continue;
     seen.add(field.key);
     const quote = str(e.quote);
+    if (field.kind === "month") {
+      const month = parseMonth(printed);
+      // A month is kept only as printed: one the model worked out ("the
+      // month before") does not stand in the text.
+      const anchored = month !== null && squash(text).includes(squash(printed));
+      out.push({
+        field: field.key,
+        value: month ?? 0,
+        printed,
+        quote,
+        status: anchored ? "read" : "rejected",
+        note: month === null ? "Monat nicht lesbar" : anchored ? null : "Monat steht nicht im Text",
+      });
+      continue;
+    }
     const parsed = parseGermanAmountCents(printed);
     if (parsed === null) {
       out.push({ field: field.key, value: 0, printed, quote, status: "rejected", note: "Zahl nicht lesbar" });

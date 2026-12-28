@@ -21,7 +21,11 @@ export interface EvidenceField {
   /** As printed on the document. */
   label: string;
   hint?: string;
-  kind: "amount" | "flag";
+  /**
+   * `month` is a month and year as printed ("03/2025", "März 2025"), kept
+   * as `yyyymm` (documents/kindergeld.ts).
+   */
+  kind: "amount" | "flag" | "month";
   /** The form field (catalogue key) the value feeds; null for values that only steer a rule. */
   formKey: string | null;
   /**
@@ -62,8 +66,14 @@ export interface EvidenceKind {
    * premiums paid in instalments that no annual certificate sums up. The
    * value read off the Beleg (one instalment) stays beside it; a value the
    * user corrected wins. Never extrapolated from the instalment.
+   *
+   * `months` — the months of the tax year the Beleg's period covers (its
+   * `month` fields `ab_monat`, `bis_monat`, `aufgehoben_ab`) times the
+   * year's rate: a Kindergeldbescheid from 2019 still sets the claim of
+   * 2025 (documents/kindergeld.ts). Such a Beleg counts in every year its
+   * period reaches, whatever its own tax year.
    */
-  amountFrom?: "bookings";
+  amountFrom?: "bookings" | "months";
   /** Pairs of values that cannot both be right; each returns a reason or null. */
   checks?: readonly ((v: Readonly<Record<string, number>>) => string | null)[];
 }
@@ -290,6 +300,27 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
     fields: [
       { key: "betreuung", label: "Betreuungskosten ohne Verpflegung", kind: "amount", formKey: "kind.betreuungskosten" },
       { key: "verpflegung", label: "Verpflegungskosten", hint: "zählen nicht, nur getrennt erkennen", kind: "amount", formKey: null },
+    ],
+  },
+  {
+    // Zeile 6 asks for the claim of the year, not the payout: the amount on
+    // the Bescheid only steers the years before 2023, when the rate still
+    // depended on the child's position among its siblings.
+    key: "kindergeldbescheid",
+    name: "Kindergeldbescheid",
+    sections: ["anlage-kind"],
+    documentTypes: ["bescheid"],
+    amountFrom: "months",
+    recognise: "Bescheid der Familienkasse über die Festsetzung, Änderung oder Aufhebung von Kindergeld für ein Kind, mit Kindergeldnummer und Zeitraum.",
+    fields: [
+      { key: "monatsbetrag", label: "Festgesetztes Kindergeld je Monat", hint: "der Betrag für einen Monat, keine Nachzahlung und keine Summe", kind: "amount", formKey: "kind.kindergeld_anspruch" },
+      { key: "ab_monat", label: "Kindergeld festgesetzt ab (Monat und Jahr)", kind: "month", formKey: null },
+      { key: "bis_monat", label: "Kindergeld festgesetzt bis (Monat und Jahr)", hint: "nur wenn der Bescheid ein Ende nennt", kind: "month", formKey: null },
+      { key: "aufgehoben_ab", label: "Festsetzung aufgehoben ab (Monat und Jahr)", hint: "nur bei einem Aufhebungsbescheid: der erste Monat ohne Kindergeld", kind: "month", formKey: null },
+    ],
+    checks: [
+      (v) => v.monatsbetrag !== undefined && (v.monatsbetrag < 10000 || v.monatsbetrag > 40000) ? "Kindergeld je Monat nicht zwischen 100 und 400 €" : null,
+      (v) => v.ab_monat !== undefined && v.bis_monat !== undefined && v.bis_monat < v.ab_monat ? "Ende des Zeitraums vor seinem Beginn" : null,
     ],
   },
   {

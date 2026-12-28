@@ -16,6 +16,8 @@
  * - Wahlleistungen and Beitragserstattungen of a health insurer go into
  *   different lines for statutory and private insurance; the note says which.
  * - Anlage AV has no field for the contributions: the provider transmits them.
+ * - Zeile 7 of the Anlage Kind (the Familienkasse) is a name, no amount: the
+ *   worksheet states it beside the Kindergeld of Zeile 6.
  */
 
 import type { FormField } from "./catalogue";
@@ -45,6 +47,9 @@ const HA = edition("Anlage Haushaltsnahe Aufwendungen", "035009_25");
 const AGB = edition("Anlage Außergewöhnliche Belastungen", "035007_25");
 const KIND = edition("Anlage Kind", "034025_25");
 const V = edition("Anlage V", "034032_25");
+// Lines 6 and 7 were added later, read from the print 2025AnlKind021NET
+// (September 2025) on 28.12.2026; the FMS site itself was not reachable.
+const KIND_KINDERGELD = "Anlage Kind 2025, Vordruck 034025_25, Druck 2025AnlKind021NET (September 2025), Zeilen 6–7 geprüft am 28.12.2026";
 
 const at = (line: number | null, kennzahl: string | null, source: string, more: Partial<Place> = {}): Place =>
   ({ line, kennzahl, source, ...more });
@@ -111,6 +116,7 @@ const ENTRIES: readonly (Entry & { place?: Place })[] = [
   { key: "agb.pflegekosten", anlage: "aussergewoehnliche", label: "Pflegekosten", kind: "amount", scope: "return", prefilled: false, place: at(27, "304", AGB) },
 
   // ── Anlage Kind ────────────────────────────────────────────────────────
+  { key: "kind.kindergeld_anspruch", anlage: "anlage-kind", label: "Anspruch auf Kindergeld oder vergleichbare Leistungen", kind: "amount", scope: "child", prefilled: false, place: at(6, "15", KIND_KINDERGELD, { formNote: "Der Anspruch für das ganze Jahr, nicht der ausgezahlte Betrag und gleich, an wen er ging. In Zeile 7 die für die Kindergeldfestsetzung zuständige Familienkasse." }) },
   { key: "kind.betreuungskosten", anlage: "anlage-kind", label: "Kinderbetreuungskosten", kind: "amount", scope: "child", prefilled: false, place: at(67, "51", KIND, { formNote: "Berücksichtigungsfähige Gesamtaufwendungen der Eltern; steuerfreier Ersatz in Zeile 68 (Kz 79)." }) },
   { key: "kind.schulgeld", anlage: "anlage-kind", label: "Schulgeld", kind: "amount", scope: "child", prefilled: false, place: at(56, "24", KIND, { formNote: "Berücksichtigungsfähige Gesamtaufwendungen der Eltern." }) },
 

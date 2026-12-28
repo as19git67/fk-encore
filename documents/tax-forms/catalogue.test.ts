@@ -57,7 +57,7 @@ describe("catalogue 2025", () => {
   const kz = (key: string) => findFormField(2025, key)!;
 
   it("names the Vordruck every field was checked against", () => {
-    for (const f of fields) expect(f.source, f.key).toMatch(/^Anlage .+ 2025, Vordruck \d{6}[a-z]?_25, FMS-Ausgabe 2025\/4\.1\.1\.0/);
+    for (const f of fields) expect(f.source, f.key).toMatch(/^Anlage .+ 2025, Vordruck \d{6}[a-z]?_25, (?:FMS-Ausgabe 2025\/4\.1\.1\.0|Druck 2025Anl\w+NET)/);
   });
 
   // Pinned as read off the official 2025 Vordrucke: a change here is a change of the form, not of the code.
@@ -75,6 +75,7 @@ describe("catalogue 2025", () => {
     ["haushaltsnahe.handwerker", 9, "214", null],
     ["agb.krankheitskosten", 24, "302", null],
     ["kind.betreuungskosten", 67, "51", null],
+    ["kind.kindergeld_anspruch", 6, "15", null],
   ])("%s: Zeile %i, Kz %s (Person B %s)", (key, line, kennzahl, spouse) => {
     expect(kz(key)).toMatchObject({ line, kennzahl, kennzahlSpouse: spouse });
   });

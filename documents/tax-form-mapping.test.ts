@@ -261,3 +261,67 @@ describe("mapToForm: premiums paid in instalments", () => {
     expect(find(none, "vorsorge.unfall_haftpflicht_risiko", "return")!.notes.join(" ")).toMatch(/noch nicht erfasst/);
   });
 });
+
+describe("Kindergeld (Anlage Kind, Zeile 6)", () => {
+  const kg = (documentId: number, fields: Record<string, number>, owner: EvidenceValue["owner"] = "child:7", status: EvidenceValue["status"] = "read") =>
+    Object.entries(fields).map(([field, value]) => v(documentId, "kindergeldbescheid", field, value, owner, status));
+  const claim = (m: ReturnType<typeof mapToForm>, owner = "child:7") => find(m, "kind.kindergeld_anspruch", owner);
+
+  it("counts the months of the year an old Bescheid still covers at the year's rate", () => {
+    const m = mapToForm(2025, kg(1, { monatsbetrag: 21900, ab_monat: 201901 }), { joint: true, issuers: new Map([[1, "Familienkasse Musterstadt"]]) });
+    const c = claim(m)!;
+    expect(c.cents).toBe(12 * 25500);
+    expect(c).toMatchObject({ kennzahl: "15" });
+    expect(c.field.line).toBe(6);
+    expect(c.contributions[0]!.basis).toBe("12 Monate (01/2025–12/2025) × 255,00 € (Satz 2025, § 66 Abs. 1 EStG)");
+    expect(c.notes).toContain("Zeile 7: zuständige Familienkasse laut Bescheid: Familienkasse Musterstadt.");
+    expect(c.notes.some((n) => n.startsWith("Kein Ende im Bescheid gelesen"))).toBe(true);
+    expect(c.notes.some((n) => n.startsWith("§ 31 EStG"))).toBe(true);
+  });
+
+  it("stops at the end of the period and at the month before a cancellation", () => {
+    expect(claim(mapToForm(2025, kg(1, { monatsbetrag: 25500, ab_monat: 202503, bis_monat: 202509 }), { joint: false }))!.cents).toBe(7 * 25500);
+    const cancelled = claim(mapToForm(2025, kg(1, { monatsbetrag: 25500, ab_monat: 201901, aufgehoben_ab: 202508 }), { joint: false }))!;
+    expect(cancelled.cents).toBe(7 * 25500);
+    expect(cancelled.notes.some((n) => n.startsWith("Kein Ende"))).toBe(false);
+  });
+
+  it("counts months two Bescheide cover only once, for the newer one", () => {
+    const m = mapToForm(2025, [...kg(1, { monatsbetrag: 25000, ab_monat: 201901 }), ...kg(2, { monatsbetrag: 25500, ab_monat: 202501 })], { joint: false });
+    const c = claim(m)!;
+    expect(c.cents).toBe(12 * 25500);
+    expect(c.contributions.map((x) => [x.documentId, x.cents])).toEqual([[2, 12 * 25500], [1, 0]]);
+    expect(c.contributions[1]!.basis).toContain("schon durch einen neueren Bescheid abgedeckt");
+  });
+
+  it("leaves out a Bescheid whose period does not reach the year, and asks for a start it could not read", () => {
+    const m = mapToForm(2025, [
+      ...kg(1, { monatsbetrag: 25000, ab_monat: 201901, bis_monat: 202412 }),
+      ...kg(2, { monatsbetrag: 25500 }),
+      ...kg(3, { ab_monat: 202501 }, "child:7", "rejected"),
+      v(3, "kindergeldbescheid", "monatsbetrag", 25500, "child:7"),
+    ], { joint: false });
+    expect(claim(m)).toBeUndefined();
+    expect(m.skipped.map((s) => [s.value.documentId, s.reason.slice(0, 25)])).toEqual([
+      [3, "Anspruch aus dem Zeitraum"],
+      [2, "Anspruch aus dem Zeitraum"],
+      [1, "Zeitraum des Bescheids re"],
+    ]);
+  });
+
+  it("needs the Bescheid's amount before 2023, when the rate depended on the child", () => {
+    const m = mapToForm(2021, kg(1, { monatsbetrag: 21900, ab_monat: 201901 }), { joint: false });
+    expect(claim(m)!.cents).toBe(12 * 21900);
+    expect(claim(m)!.notes.some((n) => n.includes("wievielte Kind"))).toBe(true);
+    const misread = mapToForm(2021, [...kg(1, { ab_monat: 201901 }), v(1, "kindergeldbescheid", "monatsbetrag", 21900, "child:7", "rejected")], { joint: false });
+    expect(claim(misread)).toBeUndefined();
+    // From 2023 on the misread amount does not matter: the law gives the rate.
+    const now = mapToForm(2025, [...kg(1, { ab_monat: 201901 }), v(1, "kindergeldbescheid", "monatsbetrag", 99, "child:7", "rejected")], { joint: false });
+    expect(claim(now)!.cents).toBe(12 * 25500);
+  });
+
+  it("asks which child when the Bescheid names none", () => {
+    const m = mapToForm(2025, kg(1, { monatsbetrag: 25500, ab_monat: 202501 }, "none"), { joint: true });
+    expect(claim(m, "child:?")!.notes).toContain("Kind zuordnen: der Beleg nennt kein Kind des Haushalts.");
+  });
+});
