@@ -12,7 +12,6 @@
  * year's answer is this year's proposal.
  */
 
-import type { TaxSectionSlug } from "../tax-sections";
 
 /**
  * Whom an answer is about:
@@ -60,8 +59,11 @@ export interface InterviewBlock {
   questions: InterviewQuestion[];
   /** A Beleg of one of these kinds in the year, or last year's "ja", answers the gate in advance. */
   evidenceKinds: string[];
-  /** The sections of the form the block fills. */
-  anlagen: TaxSectionSlug[];
+  /**
+   * The sections of the form the block fills (slugs from TAX_SECTIONS). A plain string
+   * because Encore cannot parse `TaxSectionSlug` in an API type; a test checks the slugs.
+   */
+  anlagen: string[];
 }
 
 const UNMARRIED = ["ledig", "verwitwet", "geschieden", "getrennt"];

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { INTERVIEW_BLOCKS, findQuestion } from "./questions";
+import { TAX_SECTIONS } from "../tax-sections";
 import { answerKey, nextStep, walkSteps, type AnswerValue, type WalkState } from "./walk";
 
 function state(answers: Record<string, AnswerValue> = {}, extra: Partial<WalkState> = {}): WalkState {
@@ -9,6 +10,13 @@ function state(answers: Record<string, AnswerValue> = {}, extra: Partial<WalkSta
 const keys = (s: WalkState) => walkSteps(s).map((x) => `${x.question}|${x.scope}`);
 
 describe("question catalogue", () => {
+  it("names only known form sections", () => {
+    const slugs = new Set<string>(TAX_SECTIONS.map((s) => s.slug));
+    for (const block of INTERVIEW_BLOCKS) {
+      for (const slug of block.anlagen) expect(slugs.has(slug), `${block.key}: ${slug}`).toBe(true);
+    }
+  });
+
   it("has 13 blocks in order with unique keys", () => {
     expect(INTERVIEW_BLOCKS.map((b) => b.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     const all = INTERVIEW_BLOCKS.flatMap((b) => [...(b.gate ? [b.gate.key] : []), ...b.questions.map((q) => q.key)]);
