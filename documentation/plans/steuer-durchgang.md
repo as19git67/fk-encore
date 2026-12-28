@@ -1,6 +1,6 @@
 # Guided tax return: one question at a time
 
-Status: stage 1 implemented. Concept with the question tree in the Claude Doc
+Status: stages 1 and 2 implemented. Concept with the question tree in the Claude Doc
 "Geführte Steuererklärung: Fragenbaum" (28.12.2026).
 
 ## Idea
@@ -111,8 +111,18 @@ Always asked: 1, 9, 10, 13. The others sit behind one gate each.
    (`tax-interview/form-answers.ts`, `answers` on `TaxFormValue`), also as
    last year's value. Properties and businesses are asked once per return
    until the app knows them as things of their own.
-2. **The walk**: the view "Durchgang" on the tax page, one question per
-   screen, proposals with origin, gates, "später", resume where left.
+2. **The walk** (implemented): `components/documents/TaxInterviewWalk.vue`,
+   for now in a dialog behind "Durchgang" on Finanzen › Steuer until stage 4
+   of `steuer-ablauf.md` makes it the second view. One question per screen
+   with block, person and help; the proposal with its reason and "Stimmt";
+   Ja/Nein and choices store on the tap, amounts, counts and dates on
+   "Weiter"; the gates without proposal come as one list "Zum Schluss" with
+   "Alle übrigen: Nein"; "Alle Fragen" lists the blocks (skipped, done, open,
+   later) and jumps to any question. "Weiß ich noch nicht" stores the
+   question without a value (`source = 'later'`, migration 0344, `later` on
+   the request and on each step); the walk passes it, and the tax page shows
+   "n Fragen auf später" with "Fortsetzen". Reopening resumes at the first
+   open question. Navigation rules in `frontend/src/utils/taxInterview.ts`.
 3. **Missing fields**: commute, home office, children's details, properties,
    Anlage SO, extraordinary burdens in the form catalogue, each Kennzahl only
    with a source from the official form.

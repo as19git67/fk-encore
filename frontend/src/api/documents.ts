@@ -1795,3 +1795,84 @@ export function deleteDocumentFollowUp(documentId: number) {
     method: 'DELETE',
   })
 }
+
+// ── Guided tax return (documentation/plans/steuer-durchgang.md) ──────────────
+
+export type InterviewScopeKind = 'return' | 'person' | 'child'
+export type InterviewAnswerKind = 'flag' | 'choice' | 'amount' | 'count' | 'date'
+export type InterviewValue = boolean | number | string
+
+export interface InterviewQuestion {
+  key: string
+  label: string
+  help?: string
+  kind: InterviewAnswerKind
+  options?: { value: string; label: string }[]
+  scope?: InterviewScopeKind
+  formKey?: string
+}
+
+export interface InterviewBlock {
+  key: string
+  number: number
+  title: string
+  scope: InterviewScopeKind
+  gate: InterviewQuestion | null
+  questions: InterviewQuestion[]
+  evidenceKinds: string[]
+  anlagen: string[]
+}
+
+export interface InterviewKey {
+  question: string
+  scope: string
+}
+
+export interface InterviewAnswer extends InterviewKey {
+  value: InterviewValue
+}
+
+export interface InterviewProposal extends InterviewAnswer {
+  /** Where it comes from: "Antwort 2024", "Beleg 2025: lohnsteuerbescheinigung". */
+  reason: string
+}
+
+export interface InterviewStep {
+  block: string
+  question: string
+  /** `return`, `self`, `spouse` or `child:<id>`. */
+  scope: string
+  gate: boolean
+  /** A gate asked in the closing list rather than in its place. */
+  deferred: boolean
+  value: InterviewValue | null
+  later: boolean
+}
+
+export interface TaxInterview {
+  year: number
+  persons: { scope: string; label: string }[]
+  children: { scope: string; label: string }[]
+  blocks: InterviewBlock[]
+  answers: InterviewAnswer[]
+  later: InterviewKey[]
+  proposals: InterviewProposal[]
+  steps: InterviewStep[]
+  next: InterviewStep | null
+}
+
+export function getTaxInterview(year: number, taxReturnPerson?: number | null): Promise<TaxInterview> {
+  return apiFetch(`/documents/tax/interview${buildQuery({ year, ...(taxReturnPerson != null ? { tax_return_person: taxReturnPerson } : {}) })}`)
+}
+
+/** Stores one answer; `value: null` removes it, `later` puts the question off. Returns the walk anew. */
+export function saveTaxInterviewAnswer(req: {
+  year: number
+  tax_return_person?: number | null
+  question: string
+  scope: string
+  value: InterviewValue | null
+  later?: boolean
+}): Promise<TaxInterview> {
+  return apiFetch('/documents/tax/interview/answer', { method: 'POST', body: JSON.stringify(req) })
+}

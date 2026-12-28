@@ -26,6 +26,8 @@ export interface WalkState {
   children: readonly string[];
   /** Blocks whose gate the app knows to be "ja": a Beleg of their kinds this year, or "ja" last year. */
   known: ReadonlySet<string>;
+  /** Questions put off with "Weiß ich noch nicht", by `${question}|${scope}`. */
+  later?: ReadonlySet<string>;
 }
 
 export interface WalkStep {
@@ -37,6 +39,8 @@ export interface WalkStep {
   /** A gate asked in the closing list rather than in its place. */
   deferred: boolean;
   value: AnswerValue | null;
+  /** "Weiß ich noch nicht": without an answer, but the walk goes on past it. */
+  later: boolean;
 }
 
 export const answerKey = (question: string, scope: string): string => `${question}|${scope}`;
@@ -76,7 +80,8 @@ function holds(question: InterviewQuestion, scope: string, state: WalkState): bo
 }
 
 function step(block: InterviewBlock, question: InterviewQuestion, scope: string, state: WalkState, gate = false, deferred = false): WalkStep {
-  return { block: block.key, question: question.key, scope, gate, deferred, value: state.answers.get(answerKey(question.key, scope)) ?? null };
+  const key = answerKey(question.key, scope);
+  return { block: block.key, question: question.key, scope, gate, deferred, value: state.answers.get(key) ?? null, later: state.later?.has(key) ?? false };
 }
 
 /** The questions of a block for the instances its gate let through. */
@@ -121,7 +126,7 @@ export function walkSteps(state: WalkState): WalkStep[] {
   return steps;
 }
 
-/** The first question still without an answer, or null when the walk is through. */
+/** The first question still without an answer and not put off, or null when the walk is through. */
 export function nextStep(steps: readonly WalkStep[]): WalkStep | null {
-  return steps.find((s) => s.value === null) ?? null;
+  return steps.find((s) => s.value === null && !s.later) ?? null;
 }

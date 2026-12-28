@@ -29,6 +29,11 @@ export interface InterviewScopeLabel {
   label: string;
 }
 
+export interface InterviewKey {
+  question: string;
+  scope: string;
+}
+
 export interface InterviewAnswer {
   question: string;
   scope: string;
@@ -46,6 +51,8 @@ export interface TaxInterviewResponse {
   children: InterviewScopeLabel[];
   blocks: InterviewBlock[];
   answers: InterviewAnswer[];
+  /** Put off with "Weiß ich noch nicht"; they wait in "Noch offen". */
+  later: InterviewKey[];
   proposals: InterviewProposal[];
   steps: WalkStep[];
   /** The first question still without an answer; null when the walk is through. */
@@ -65,13 +72,21 @@ async function checkOwnPerson(userId: number, personId: number | null): Promise<
   if (!row) throw APIError.notFound("subject person not found");
 }
 
-async function loadAnswers(userId: number, year: number, personId: number | null): Promise<InterviewAnswer[]> {
+interface StoredAnswers {
+  answers: InterviewAnswer[];
+  later: InterviewKey[];
+}
+
+async function loadAnswers(userId: number, year: number, personId: number | null): Promise<StoredAnswers> {
   const rows = await db
     .select({ question: taxReturnAnswer.question_key, scope: taxReturnAnswer.scope, value: taxReturnAnswer.value })
     .from(taxReturnAnswer)
     .where(and(eq(taxReturnAnswer.user_id, userId), eq(taxReturnAnswer.tax_year, year), returnCondition(personId)))
     .orderBy(taxReturnAnswer.id);
-  return rows as InterviewAnswer[];
+  return {
+    answers: rows.flatMap((r) => (r.value === null ? [] : [{ question: r.question, scope: r.scope, value: r.value }])),
+    later: rows.flatMap((r) => (r.value === null ? [{ question: r.question, scope: r.scope }] : [])),
+  };
 }
 
 interface Household {
@@ -157,7 +172,7 @@ export function proposalsFor(
 
 export async function loadTaxInterview(userId: number, year: number, personId: number | null): Promise<TaxInterviewResponse> {
   await checkOwnPerson(userId, personId);
-  const [answers, lastYear, kinds, home] = await Promise.all([
+  const [{ answers, later }, { answers: lastYear }, kinds, home] = await Promise.all([
     loadAnswers(userId, year, personId),
     loadAnswers(userId, year - 1, personId),
     evidenceKindsOfYear(userId, year, personId),
@@ -175,6 +190,7 @@ export async function loadTaxInterview(userId: number, year: number, personId: n
     persons: home.persons.map((p) => p.scope),
     children: home.children.map((c) => c.scope),
     known,
+    later: new Set(later.map((l) => answerKey(l.question, l.scope))),
   });
   return {
     year,
@@ -182,6 +198,7 @@ export async function loadTaxInterview(userId: number, year: number, personId: n
     children: home.children.map(({ scope, label }) => ({ scope, label })),
     blocks: [...INTERVIEW_BLOCKS],
     answers,
+    later,
     proposals,
     steps,
     next: nextStep(steps),
@@ -219,6 +236,7 @@ export async function saveTaxAnswer(
   questionKey: string,
   scope: string,
   value: AnswerValue | null,
+  later = false,
 ): Promise<TaxInterviewResponse> {
   await checkOwnPerson(userId, personId);
   const found = findQuestion(questionKey);
@@ -234,16 +252,18 @@ export async function saveTaxAnswer(
     eq(taxReturnAnswer.question_key, questionKey),
     eq(taxReturnAnswer.scope, scope),
   );
-  if (value === null) {
+  if (value === null && !later) {
     await db.delete(taxReturnAnswer).where(where);
   } else {
-    checkAnswerValue(questionKey, value);
+    if (later && value !== null) throw APIError.invalidArgument("later takes no value");
+    if (value !== null) checkAnswerValue(questionKey, value);
+    const source = later ? "later" as const : "walk" as const;
     await db.transaction(async (tx) => {
       const [row] = await tx.select({ id: taxReturnAnswer.id }).from(taxReturnAnswer).where(where);
       if (row) {
-        await tx.update(taxReturnAnswer).set({ value, updated_at: new Date().toISOString() }).where(eq(taxReturnAnswer.id, row.id));
+        await tx.update(taxReturnAnswer).set({ value, source, updated_at: new Date().toISOString() }).where(eq(taxReturnAnswer.id, row.id));
       } else {
-        await tx.insert(taxReturnAnswer).values({ user_id: userId, tax_return_person_id: personId, tax_year: year, question_key: questionKey, scope, value });
+        await tx.insert(taxReturnAnswer).values({ user_id: userId, tax_return_person_id: personId, tax_year: year, question_key: questionKey, scope, value, source });
       }
     });
   }
@@ -281,10 +301,12 @@ export interface SaveTaxAnswerRequest {
   scope: string;
   /** Null removes the answer. Amounts in cents. */
   value: boolean | number | string | null;
+  /** "Weiß ich noch nicht": no value, the question waits in "Noch offen". */
+  later?: boolean;
 }
 
 export const saveTaxInterviewAnswer = api(
   { expose: true, method: "POST", path: "/documents/tax/interview/answer", auth: true },
   async (req: SaveTaxAnswerRequest): Promise<TaxInterviewResponse> =>
-    saveTaxAnswer(caller("documents.edit"), checkYear(req.year), req.tax_return_person ?? null, req.question, req.scope, req.value),
+    saveTaxAnswer(caller("documents.edit"), checkYear(req.year), req.tax_return_person ?? null, req.question, req.scope, req.value, req.later ?? false),
 );
