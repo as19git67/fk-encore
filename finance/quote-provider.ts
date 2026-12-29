@@ -85,7 +85,7 @@ export interface NewsProvider {
    * What a call costs against the provider's daily allowance, and the
    * allowance. Null: unmetered.
    */
-  readonly metering: { resolve: number; news: number; dailyCalls: number } | null;
+  readonly metering: { resolve: number; news: number; /** A day's closes of one symbol; set when the provider can serve them. */ quote?: number; dailyCalls: number } | null;
   /**
    * The provider's symbol worked out from symbols other providers already
    * know for the security (another news provider's, the quote provider's),
@@ -97,6 +97,20 @@ export interface NewsProvider {
 }
 
 let installed: QuoteProvider | null = null;
+
+/** A metered provider that brings the day's closes once the markets are shut. */
+export type CloseProvider = QuoteProvider & { readonly metering: NonNullable<NewsProvider["metering"]> };
+
+let closes: CloseProvider | null = null;
+
+/** Install the provider for the evening closes; null switches them off. */
+export function setCloseProvider(p: CloseProvider | null): void {
+  closes = p;
+}
+
+export function closeProvider(): CloseProvider | null {
+  return closes;
+}
 let installedNews: NewsProvider[] = [];
 
 /**

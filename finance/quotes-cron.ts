@@ -64,7 +64,7 @@ export function nextQuoteTick(after: Date, backoff: Date | null): Date {
   return new Date(after.getTime() + (marketsOpen(after) ? TICK_MINUTES : QUIET_MINUTES) * 60_000);
 }
 
-async function openDepotIds(): Promise<number[]> {
+export async function openDepotIds(): Promise<number[]> {
   const rows = await db
     .select({ id: financeAccount.id })
     .from(financeAccount)

@@ -173,7 +173,8 @@ function fullWorksheet(): TaxWorksheet {
         missing: [{
           key: 'kind.kindergeld', anlage_name: 'Anlage Kind', label: 'Kindergeld für das gesamte Kalenderjahr',
           owner_label: 'Kind 1', place: 'Zeile 6 · Kz 15', previous_cents: 300_000,
-          previous_documents: [{ document_id: 140, document_title: 'Kindergeldbescheid_Familienkasse_Beispielstadt_2023.pdf' }],
+          previous_documents: [{ document_id: 140, document_title: 'Kindergeldbescheid_Familienkasse_Beispielstadt_2023.pdf', issuer: null }],
+          kinds: [{ key: 'kindergeld_bescheid', name: 'Kindergeldbescheid' }],
         }],
       },
     },

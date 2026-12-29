@@ -29,7 +29,7 @@ import { getAuthData } from "~encore/auth";
 import { requirePermission } from "../user/auth-handler";
 import { visibleDepots } from "./portfolio";
 import { activePositions, type ActivePosition } from "./quotes";
-import { QuoteRateLimitedError, newsProviders, type NewsItem, type NewsProvider } from "./quote-provider";
+import { QuoteRateLimitedError, closeProvider, newsProviders, type NewsItem, type NewsProvider } from "./quote-provider";
 
 console.log("[boot] finance/news.ts: all imports resolved");
 
@@ -157,7 +157,9 @@ async function refreshFromProvider(
   now: Date,
 ): Promise<void> {
   const metering = provider.metering;
-  const pay = (cost: number) => (metering ? charge(provider.name, cost, metering.dailyCalls, now) : Promise.resolve(true));
+  // The evening closes come first: the news leave the calls they need.
+  const reserve = metering && closeProvider()?.name === provider.name ? (metering.quote ?? 0) * positions.length : 0;
+  const pay = (cost: number) => (metering ? charge(provider.name, cost, metering.dailyCalls - reserve, now) : Promise.resolve(true));
   const source = (key: string) => sources.get(sourceKey(key, provider.name));
   const derive = (key: string) =>
     provider.symbolFromKnown?.(knownSymbols(key, provider.name, quoteSymbols.get(key), sources)) ?? null;

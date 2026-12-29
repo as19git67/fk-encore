@@ -109,7 +109,7 @@ describe("createEodhdProvider", () => {
       "/api/news": () => Response.json([{ date: "2026-02-04T09:30:00+00:00", title: "Neu", link: "https://beispiel.test/n" }]),
     });
     const p = createEodhdProvider("test-token");
-    expect(p.metering).toEqual({ resolve: 1, news: 5, dailyCalls: 20 });
+    expect(p.metering).toEqual({ resolve: 1, news: 5, quote: 1, dailyCalls: 20 });
 
     const sym = await p.resolve({ isin: ISIN, wkn: null, name: null });
     expect(sym?.symbol).toBe("SNN.XETRA");

@@ -204,7 +204,7 @@ async function dailyStale(key: string, now: Date): Promise<boolean> {
 }
 
 /** Insert the points not stored yet; returns how many were new. */
-async function storeSeries(
+export async function storeSeries(
   key: string,
   points: { at: string; price: number }[],
   currency: string | null,
