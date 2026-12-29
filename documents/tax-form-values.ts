@@ -40,7 +40,7 @@ import { CASH_REASON, OUTSIDE_PERIOD_REASON, mapToForm, type EvidenceValue, type
 import { linkedBookings } from "../finance/payment-proof";
 import { describeChange, paidInYear } from "../finance/payment-proof-calc";
 import { hasFinanceAdmin } from "../finance/account-acl";
-import { findFormField, formCatalogue, kennzahlFor, placeLabel } from "./tax-forms/catalogue";
+import { findFormField, formCatalogue, kennzahlFor, placeLabel, type FormField } from "./tax-forms/catalogue";
 import { householdOwner, type LinkedPerson } from "./tax-values";
 import { TAX_SECTIONS } from "./tax-sections";
 import { formAnswers, type FormAnswer } from "./tax-interview/form-answers";
@@ -94,8 +94,18 @@ export interface TaxFormContribution {
 export interface TaxFormAnswer {
   question: string;
   label: string;
+  /** In the unit of its value: cents, or the number of a count. */
   cents: number;
 }
+
+/**
+ * What a form value counts: `cents` for an amount, `count` for days,
+ * kilometres or a Grad der Behinderung — those are entered as the bare
+ * number. The field is still called `cents` on the wire.
+ */
+export type TaxFormUnit = "cents" | "count";
+
+const unitOf = (field: FormField): TaxFormUnit => (field.kind === "count" ? "count" : "cents");
 
 export interface TaxFormValue {
   key: string;
@@ -114,6 +124,8 @@ export interface TaxFormValue {
   source: string | null;
   form_note: string | null;
   prefilled: boolean;
+  unit: TaxFormUnit;
+  /** Cents, or the number itself where `unit` is `count`. */
   cents: number;
   contributions: TaxFormContribution[];
   notes: string[];
@@ -132,6 +144,7 @@ export interface TaxFormMissing {
   label: string;
   owner_label: string;
   place: string;
+  unit: TaxFormUnit;
   previous_cents: number;
   /** The documents it came from last year, with who sent them. */
   previous_documents: { document_id: number; document_title: string; issuer: string | null }[];
@@ -511,6 +524,7 @@ export async function buildTaxFormValues(
       source: v.field.source,
       form_note: v.field.formNote,
       prefilled: v.field.prefilled,
+      unit: unitOf(v.field),
       cents: v.cents,
       contributions,
       notes: v.notes,
@@ -547,6 +561,7 @@ export async function buildTaxFormValues(
       source: field.source,
       form_note: field.formNote,
       prefilled: field.prefilled,
+      unit: unitOf(field),
       cents: sum.cents,
       contributions: [],
       notes: [],
@@ -577,6 +592,7 @@ export async function buildTaxFormValues(
         label: field.label,
         owner_label: ownerLabel(v.owner, joint, names),
         place: placeLabel(field, v.owner),
+        unit: unitOf(field),
         previous_cents: v.cents,
         previous_documents: [...docs].map(([document_id, d]) => ({ document_id, ...d })),
         kinds: [...kinds].map(([key, name]) => ({ key, name })),
@@ -594,6 +610,7 @@ export async function buildTaxFormValues(
       label: field.label,
       owner_label: ownerLabel(owner, joint, names),
       place: placeLabel(field, owner),
+      unit: unitOf(field),
       previous_cents: sum.cents,
       previous_documents: [],
       kinds: [],

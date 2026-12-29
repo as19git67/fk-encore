@@ -618,7 +618,10 @@ export interface TaxFormContribution {
   basis: string | null
 }
 
-/** One field of the form for one owner (amounts in cents). */
+/** What a form value counts: cents, or a bare number (days, kilometres, Grad der Behinderung). */
+export type TaxFormUnit = 'cents' | 'count'
+
+/** One field of the form for one owner (amounts in cents, counts as the number itself). */
 export interface TaxFormValue {
   key: string
   anlage: string
@@ -634,6 +637,8 @@ export interface TaxFormValue {
   source: string | null
   form_note: string | null
   prefilled: boolean
+  unit: TaxFormUnit
+  /** Cents, or the number itself where `unit` is `count`. */
   cents: number
   contributions: TaxFormContribution[]
   notes: string[]
@@ -659,6 +664,7 @@ export interface TaxFormMissing {
   label: string
   owner_label: string
   place: string
+  unit: TaxFormUnit
   previous_cents: number
   previous_documents: { document_id: number; document_title: string; issuer: string | null }[]
   /** The kinds of evidence last year's value was read from: what to look for this year. */

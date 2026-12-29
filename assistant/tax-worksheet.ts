@@ -238,6 +238,8 @@ export function formHints(form: WorksheetForm | null, year: number, documentCoun
 
 const eur = (n: number) => `${n.toFixed(2)} EUR`;
 const centsEur = (c: number) => eur(c / 100);
+/** A form value in its unit: euros, or the bare number of a count (days, kilometres, Grad der Behinderung). */
+const formAmount = (n: number, unit: string | undefined) => (unit === "count" ? String(n) : centsEur(n));
 
 /** The worksheet as the model reads it. */
 export function worksheetText(w: TaxWorksheet): string {
@@ -297,12 +299,12 @@ export function formText(w: TaxWorksheet): string[] {
     out.push(`  ${name}`);
     for (const v of values) {
       const state = v.open ? `${v.open} unconfirmed` : "all confirmed";
-      const prev = form.previous && v.previous_cents !== null ? ` | ${form.previous.year}: ${centsEur(v.previous_cents)}` : "";
-      out.push(`    ${v.place} | ${v.label} | ${centsEur(v.cents)}${prev} | ${state}${v.prefilled ? " | prefilled by the Finanzamt, check only" : ""}`);
+      const prev = form.previous && v.previous_cents !== null ? ` | ${form.previous.year}: ${formAmount(v.previous_cents, v.unit)}` : "";
+      out.push(`    ${v.place} | ${v.label} | ${formAmount(v.cents, v.unit)}${v.unit === "count" ? " (a number, not euros)" : ""}${prev} | ${state}${v.prefilled ? " | prefilled by the Finanzamt, check only" : ""}`);
       for (const c of v.contributions) {
         out.push(`      from document ${c.document_id} (${c.document_title}, ${c.evidence_kind_name}): ${c.field_label} ${centsEur(c.cents)}${c.basis ? ` (year's value from the linked bookings: ${c.basis})` : c.cents !== c.value_cents ? ` (share of ${centsEur(c.value_cents)})` : ""}, ${STATUS_TEXT[c.status] ?? c.status}${c.page ? `, page ${c.page}` : ""}`);
       }
-      for (const a of v.answers ?? []) out.push(`      from the guided walk (no Beleg): ${a.label} ${centsEur(a.cents)}`);
+      for (const a of v.answers ?? []) out.push(`      from the guided walk (no Beleg): ${a.label} ${formAmount(a.cents, v.unit)}`);
       if (v.form_note) out.push(`      form: ${v.form_note}`);
       for (const n of v.notes) out.push(`      note: ${n}`);
     }
@@ -310,7 +312,7 @@ export function formText(w: TaxWorksheet): string[] {
   if (form.previous?.missing.length) {
     out.push(`  Had a value in ${form.previous.year}, none yet in ${form.year}:`);
     for (const m of form.previous.missing) {
-      out.push(`    ${m.anlage_name} — ${m.owner_label} | ${m.place} | ${m.label} | ${form.previous.year}: ${centsEur(m.previous_cents)} from ${m.previous_documents.map((d) => `document ${d.document_id} (${d.document_title})`).join(", ") || "-"}`);
+      out.push(`    ${m.anlage_name} — ${m.owner_label} | ${m.place} | ${m.label} | ${form.previous.year}: ${formAmount(m.previous_cents, m.unit)} from ${m.previous_documents.map((d) => `document ${d.document_id} (${d.document_title})`).join(", ") || "-"}`);
     }
   }
   if (form.skipped.length) {

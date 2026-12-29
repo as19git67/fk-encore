@@ -1,6 +1,7 @@
 /**
- * The answers of the guided tax return that feed the worksheet: amounts of
- * questions with a `formKey`, values without a Beleg (decision 4 of
+ * The answers of the guided tax return that feed the worksheet: amounts and
+ * counts (days, kilometres, Grad der Behinderung) of questions with a
+ * `formKey`, values without a Beleg (decision 4 of
  * documentation/plans/steuer-durchgang.md).
  */
 
@@ -16,10 +17,12 @@ export interface FormAnswer {
   formKey: string;
   /** `self`, `spouse` or `return`: the owner of the form value. */
   owner: string;
+  /** Cents for an amount, the number itself for a count. */
   cents: number;
+  unit: "cents" | "count";
 }
 
-const FEEDING = INTERVIEW_BLOCKS.flatMap((b) => b.questions).filter((q) => q.formKey && q.kind === "amount");
+const FEEDING = INTERVIEW_BLOCKS.flatMap((b) => b.questions).filter((q) => q.formKey && (q.kind === "amount" || q.kind === "count"));
 
 export async function formAnswers(userId: number, year: number, personId: number | null): Promise<FormAnswer[]> {
   if (!FEEDING.length) return [];
@@ -37,6 +40,6 @@ export async function formAnswers(userId: number, year: number, personId: number
   return rows.flatMap((r) => {
     const q = FEEDING.find((f) => f.key === r.question)!;
     const cents = Number(r.value);
-    return Number.isInteger(cents) && cents > 0 ? [{ question: q.key, label: q.label, formKey: q.formKey!, owner: r.scope, cents }] : [];
+    return Number.isInteger(cents) && cents > 0 ? [{ question: q.key, label: q.label, formKey: q.formKey!, owner: r.scope, cents, unit: q.kind === "count" ? "count" as const : "cents" as const }] : [];
   });
 }
