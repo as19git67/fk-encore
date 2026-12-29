@@ -19,7 +19,7 @@ const contribution = (id: number, title: string, cents: number, status: Contribu
 const value = (over: Partial<FormValue>): FormValue => ({
   key: "n.bruttoarbeitslohn", anlage: "anlage-n", anlage_name: "Anlage N", label: "Bruttoarbeitslohn",
   owner: "self", owner_label: "Person A (Sie)", line: 5, kennzahl: "110", place: "Zeile 5 · Kz 110", checked: true,
-  source: "Anlage N 2025", form_note: null, prefilled: false, cents: 0, contributions: [], notes: [], open: 0, previous_cents: null, answers: [],
+  source: "Anlage N 2025", form_note: null, prefilled: false, unit: "cents", cents: 0, contributions: [], notes: [], open: 0, previous_cents: null, answers: [],
   ...over,
 });
 
@@ -86,7 +86,7 @@ describe("last year in the PDF", () => {
     skipped: [],
     previous: {
       year: 2024,
-      missing: [{ key: "sonder.spenden", anlage_name: "Sonderausgaben", label: "Spenden", owner_label: "Gemeinsam", place: "Zeile 5 · Kz 123", previous_cents: 20000, previous_documents: [{ document_id: 8, document_title: "Zuwendungsbestätigung Beispielverein", issuer: null }], kinds: [] }],
+      missing: [{ key: "sonder.spenden", anlage_name: "Sonderausgaben", label: "Spenden", owner_label: "Gemeinsam", place: "Zeile 5 · Kz 123", unit: "cents", previous_cents: 20000, previous_documents: [{ document_id: 8, document_title: "Zuwendungsbestätigung Beispielverein", issuer: null }], kinds: [] }],
     },
   };
 
@@ -138,5 +138,24 @@ describe("renderTaxWorksheetPdf", () => {
     const t = await text(await renderTaxWorksheetPdf(worksheet(null), "2026-10-19"));
     expect(t).toContain("noch keine Werte ausgelesen");
     expect(t).not.toContain("Anhang");
+  });
+});
+
+describe("counts in the PDF", () => {
+  it("prints days as the bare number, not as euros", () => {
+    const form: WorksheetForm = {
+      ...FORM,
+      values: [value({
+        key: "werbungskosten.homeoffice_tage", label: "Kalendertage im Homeoffice", place: "Zeile 58 · Kz 335",
+        unit: "count", cents: 96, previous_cents: 110,
+        answers: [{ question: "n.homeoffice_tage", label: "Homeoffice-Tage", cents: 96 }],
+      })],
+      skipped: [],
+      previous: { year: 2024, missing: [] },
+    };
+    const row = kennzahlSheet(form).groups[0]!.rows[0]!;
+    expect(row.value).toBe("96");
+    expect(row.from).toBe("Angabe im Durchgang");
+    expect(row.marks).toEqual(["Vorjahr 110"]);
   });
 });

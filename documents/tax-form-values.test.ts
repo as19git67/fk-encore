@@ -345,6 +345,7 @@ describe("last year beside this year", () => {
         label: "Zuwendungen an steuerbegünstigte Organisationen",
         owner_label: "Erklärung",
         place: "Zeile 5 · Kz 123",
+        unit: "cents",
         previous_cents: 20000,
         previous_documents: [{ document_id: LAST_SPENDE, document_title: "Zuwendungsbestätigung Beispielverein", issuer: null }],
         kinds: [{ key: "zuwendungsbestaetigung", name: expect.any(String) }],

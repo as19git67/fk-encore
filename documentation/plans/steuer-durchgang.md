@@ -1,6 +1,6 @@
 # Guided tax return: one question at a time
 
-Status: stages 1 and 2 implemented. Concept with the question tree in the Claude Doc
+Status: stages 1 to 3 implemented. Concept with the question tree in the Claude Doc
 "Geführte Steuererklärung: Fragenbaum" (28.12.2026).
 
 ## Idea
@@ -123,9 +123,23 @@ Always asked: 1, 9, 10, 13. The others sit behind one gate each.
    the request and on each step); the walk passes it, and the tax page shows
    "n Fragen auf später" with "Fortsetzen". Reopening resumes at the first
    open question. Navigation rules in `frontend/src/utils/taxInterview.ts`.
-3. **Missing fields**: commute, home office, children's details, properties,
-   Anlage SO, extraordinary burdens in the form catalogue, each Kennzahl only
-   with a source from the official form.
+3. **Missing fields** (implemented): the catalogue has kind `count` for
+   values that are numbers, not euros. Commute and home office per person
+   on Anlage N (Zeile 29 Kz 110 days, Zeile 30 Kz 111 kilometres, Zeile 58
+   Kz 335 home-office days), the Grad der Behinderung on the Anlage
+   Außergewöhnliche Belastungen (Zeile 4 Kz 105, Person B Zeile 7 Kz 155)
+   and the Anlage SO side by side for both spouses (Zeile 5 Kz 146/147
+   maintenance received laut Anlage U, Zeile 43 Kz 110/111 gain from selling
+   land, Zeile 58 Kz 114/115 gain from crypto and other assets), each read
+   off the 2025 print and named in `source`. The questions `n.entfernung_km`,
+   `n.arbeitstage`, `n.homeoffice_tage` and `agb.gdb` (now per person) feed
+   them, and the Anlage SO block has three new amount questions per person
+   behind its flags. Counts reach the worksheet like amounts, with `unit:
+   "count"` on the value; the worksheet, its PDF and the assistant print
+   them as the bare number. The walk takes gains only: a loss goes onto the
+   form with a minus. Left out on purpose: children's details (the Anlage
+   Kind asks for facts, not values) and properties (Anlage V per property
+   waits until the app knows properties as things of their own).
 4. **"Lohnt sich" for gates**: unused saver allowance, cap of § 10 Abs. 4
    EStG, reasonable burden of § 33 Abs. 3 EStG.
 5. **Check after the walk**: rules, model, status "accepted by the app",

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { INTERVIEW_BLOCKS, findQuestion } from "./questions";
+import { INTERVIEW_BLOCKS, findQuestion, scopeOf } from "./questions";
+import { CATALOGUE_YEARS, findFormField } from "../tax-forms/catalogue";
 import { TAX_SECTIONS } from "../tax-sections";
 import { answerKey, nextStep, walkSteps, type AnswerValue, type WalkState } from "./walk";
 
@@ -29,11 +30,20 @@ describe("question catalogue", () => {
     }
   });
 
-  it("gives every choice its options and only amounts a form field", () => {
+  it("gives every choice its options and only amounts and counts a form field of the same kind and scope", () => {
     for (const b of INTERVIEW_BLOCKS) {
       for (const q of b.questions) {
         if (q.kind === "choice") expect(q.options?.length, q.key).toBeGreaterThan(1);
-        if (q.formKey) expect(q.kind, q.key).toBe("amount");
+        if (!q.formKey) continue;
+        expect(["amount", "count"], q.key).toContain(q.kind);
+        for (const year of CATALOGUE_YEARS) {
+          const field = findFormField(year, q.formKey);
+          expect(field, `${q.key} → ${q.formKey}`).toBeDefined();
+          expect(field!.kind, q.key).toBe(q.kind);
+          // A person's answer feeds a person's field, the return's the return's.
+          expect(field!.scope, q.key).toBe(scopeOf(b, q, false));
+          expect(b.anlagen, `${q.key} fills ${field!.anlage}`).toContain(field!.anlage);
+        }
       }
     }
   });
