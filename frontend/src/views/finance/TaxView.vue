@@ -3,7 +3,6 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Chip from 'primevue/chip'
-import Dialog from 'primevue/dialog'
 import Message from 'primevue/message'
 import Select from 'primevue/select'
 import Tag from 'primevue/tag'
@@ -13,14 +12,14 @@ import EmptyState from '../../components/layout/EmptyState.vue'
 import PageSkeleton from '../../components/layout/PageSkeleton.vue'
 import ErrorBanner from '../../components/layout/ErrorBanner.vue'
 import TaxBelegDialog from '../../components/documents/TaxBelegDialog.vue'
-import TaxWorksheetDialog from '../../components/documents/TaxWorksheetDialog.vue'
+import TaxWorksheet from '../../components/documents/TaxWorksheet.vue'
 import TaxInterviewWalk from '../../components/documents/TaxInterviewWalk.vue'
 import TaxBookingsWithoutBeleg from '../../components/finance/TaxBookingsWithoutBeleg.vue'
 import BelegPaymentLine from '../../components/finance/BelegPaymentLine.vue'
 import { getPaymentProofGaps, type PaymentProofGaps } from '../../api/finance'
 import { getTaxInterview, getTaxOpen, type TaxInterview, type TaxOpenResponse } from '../../api/documents'
 import { openParts, openWalk, REASON_LABEL } from '../../utils/taxOpen'
-import { useListToolbar } from '../../composables/useListToolbar'
+import { useListToolbar, useListView } from '../../composables/useListToolbar'
 import type { FilterChip } from '../../components/layout/listToolbar'
 import {
   backfillTaxValues,
@@ -92,10 +91,21 @@ const loading = ref(true)
 const error = ref('')
 const info = ref('')
 const readingValues = ref(false)
-/** The Ausfüllhilfe dialog; it needs one year, so "Alle" cannot open it. */
-const worksheetOpen = ref(false)
-/** The guided walk through the return (documentation/plans/steuer-durchgang.md); one year as well. */
-const interviewOpen = ref(false)
+/**
+ * One tax page with three views (documentation/plans/steuer-ablauf.md,
+ * stage 4): the Belege by section, the form ("Formular", the Ausfüllhilfe)
+ * and the guided walk ("Durchgang", steuer-durchgang.md). Form and walk need
+ * one year, so "Alle" shows them a hint instead. In the URL as `view`.
+ */
+const view = useListView({
+  options: [
+    { value: 'belege', label: 'Belege', icon: 'pi pi-folder-open' },
+    { value: 'formular', label: 'Formular', icon: 'pi pi-list-check' },
+    { value: 'durchgang', label: 'Durchgang', icon: 'pi pi-directions' },
+  ],
+  defaultValue: 'belege',
+})
+const showing = computed(() => view.value.value)
 
 function syncQueryParams() {
   const query: Record<string, string> = {}
@@ -179,6 +189,7 @@ const toolbar = useListToolbar({
     activeCount: activeFilterCount,
     clearAll: clearFilters,
   },
+  view,
   result: {
     // The tax list arrives whole — no paging, so loaded is the total.
     loaded: () => data.value?.total_documents ?? 0,
@@ -262,8 +273,7 @@ async function loadLater() {
 const countLater = (walk: TaxInterview) => walk.steps.filter((s) => s.value === null && s.later).length
 const parts = computed(() => openParts(open.value, payments.value))
 function openWorksheetFromWalk() {
-  interviewOpen.value = false
-  worksheetOpen.value = true
+  view.value.value = 'formular'
 }
 const openReasons = (id: number) => {
   const entry = walk.value.find((e) => e.documentId === id)
@@ -416,9 +426,11 @@ function formatDate(dateStr: string | null): string {
   return d.toLocaleDateString('de-DE', { day: '2-digit', month: 'short', year: 'numeric' })
 }
 
-// Values confirmed in the Ausfüllhilfe close items of the bar.
-watch(worksheetOpen, (isOpen) => {
-  if (!isOpen) void loadOpen()
+// Values confirmed in the form close items of the bar; back on the Belege the
+// list shows what changed there.
+watch(showing, (next, before) => {
+  if (before === 'formular') void loadOpen()
+  if (next === 'belege' && before !== 'belege') void loadData(true)
 })
 
 // One watcher over all three so clearing several at once (the toolbar's
@@ -451,22 +463,6 @@ onMounted(async () => {
     :resolve-anchor="resolveListAnchor"
   >
     <template #actions>
-      <Button
-        icon="pi pi-list-check"
-        label="Ausfüllhilfe"
-        text
-        :disabled="selectedYear === null"
-        :title="selectedYear === null ? 'Erst ein Steuerjahr wählen' : `Ausfüllhilfe für die Steuererklärung ${selectedYear}: Beträge je Anlage, Buchungen, Betriebe und Depot`"
-        @click="worksheetOpen = true"
-      />
-      <Button
-        icon="pi pi-directions"
-        label="Durchgang"
-        text
-        :disabled="selectedYear === null"
-        :title="selectedYear === null ? 'Erst ein Steuerjahr wählen' : `Die Steuererklärung ${selectedYear} Frage für Frage durchgehen`"
-        @click="interviewOpen = true"
-      />
       <Button
         v-if="auth.hasPermission('data.manage')"
         icon="pi pi-calculator"
@@ -508,7 +504,7 @@ onMounted(async () => {
       <div v-if="selectedYear !== null && laterCount > 0" class="open-bar" role="status">
         <span class="open-bar__title">Durchgang {{ selectedYear }}:</span>
         <span class="open-bar__parts">{{ laterCount === 1 ? '1 Frage auf später' : `${laterCount} Fragen auf später` }}</span>
-        <Button label="Fortsetzen" icon="pi pi-play" size="small" class="open-bar__go" @click="interviewOpen = true" />
+        <Button label="Fortsetzen" icon="pi pi-play" size="small" class="open-bar__go" @click="view.value.value = 'durchgang'" />
       </div>
       <Message v-if="info" severity="success" @close="info = ''">{{ info }}</Message>
     </template>
@@ -534,6 +530,7 @@ onMounted(async () => {
                 size="small"
                 severity="warn"
                 :outlined="!reviewNeededOnly"
+                :disabled="showing !== 'belege'"
                 title="Nur Dokumente einer Bezugsperson mit absetzbarer Position, bei denen noch offen ist, ob du die Ausgabe getragen hast."
                 @click="reviewNeededOnly = !reviewNeededOnly"
               />
@@ -564,7 +561,30 @@ onMounted(async () => {
       </ListToolbar>
     </template>
 
-    <div class="content">
+    <EmptyState
+      v-if="showing !== 'belege' && selectedYear === null"
+      icon="pi pi-calendar"
+      :title="showing === 'formular' ? 'Formular für ein Steuerjahr' : 'Durchgang für ein Steuerjahr'"
+      message="Wähle oben ein Steuerjahr; Formular und Durchgang gelten immer für ein Jahr."
+    />
+    <TaxWorksheet
+      v-else-if="showing === 'formular' && selectedYear !== null"
+      :year="selectedYear"
+      :person-id="taxReturnPersonId"
+      :can-store="auth.hasPermission('documents.upload')"
+      :can-edit="auth.hasPermission('documents.edit')"
+      :can-proof="auth.hasPermission('finance.view')"
+    />
+    <div v-else-if="showing === 'durchgang' && selectedYear !== null" class="walk-view">
+      <TaxInterviewWalk
+        :year="selectedYear"
+        :person-id="taxReturnPersonId"
+        :can-edit="auth.hasPermission('documents.edit')"
+        @changed="laterCount = countLater($event)"
+        @open-worksheet="openWorksheetFromWalk"
+      />
+    </div>
+    <div v-else class="content">
     <TaxBookingsWithoutBeleg
       v-if="payments"
       :gaps="payments"
@@ -660,35 +680,14 @@ onMounted(async () => {
       @changed="loadData(true)"
       @next="nextBeleg"
     />
-    <TaxWorksheetDialog
-      v-if="selectedYear !== null"
-      v-model:visible="worksheetOpen"
-      :year="selectedYear"
-      :person-id="taxReturnPersonId"
-      :can-store="auth.hasPermission('documents.upload')"
-      :can-edit="auth.hasPermission('documents.edit')"
-      :can-proof="auth.hasPermission('finance.view')"
-    />
-    <Dialog
-      v-if="selectedYear !== null"
-      v-model:visible="interviewOpen"
-      modal
-      :header="`Durchgang Steuererklärung ${selectedYear}`"
-      class="dialog-md"
-    >
-      <TaxInterviewWalk
-        :year="selectedYear"
-        :person-id="taxReturnPersonId"
-        :can-edit="auth.hasPermission('documents.edit')"
-        @changed="laterCount = countLater($event)"
-        @open-worksheet="openWorksheetFromWalk"
-      />
-    </Dialog>
   </PageLayout>
 </template>
 
 <style scoped>
 /* Page frame and title: PageLayout (issue #1272). */
+.walk-view {
+  max-width: 640px;
+}
 .content {
   display: flex;
   flex-direction: column;
