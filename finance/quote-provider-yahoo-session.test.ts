@@ -104,3 +104,21 @@ describe("yahoo session", () => {
     expect(refusing.calls).toHaveLength(made);
   });
 });
+
+describe("yahoo symbol without the search", () => {
+  it("takes the ticker from the chart endpoint when the search is refused", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("/v1/finance/search") || url.includes("fc.yahoo.com") || url.includes("getcrumb")) {
+        return new Response("Too Many Requests", { status: 429 });
+      }
+      return Response.json({ chart: { result: [{ meta: { symbol: "XYZ", currency: "USD", instrumentType: "EQUITY" }, timestamp: [], indicators: { quote: [{ close: [] }] } }] } });
+    }));
+    const found = await yahooQuoteProvider.resolve({ isin: "XF00SONNE005", wkn: null, name: null });
+    expect(found).toMatchObject({ symbol: "XYZ", currency: "USD", securityType: "equity" });
+    // The refused search did not start the cool-down: the chart call went out.
+    expect(calls.some((u) => u.includes("/v8/finance/chart/XF00SONNE005"))).toBe(true);
+  });
+});

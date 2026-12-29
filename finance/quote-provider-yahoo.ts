@@ -13,6 +13,8 @@
  * the network.
  */
 
+import log from "encore.dev/log";
+
 import {
   QuoteRateLimitedError,
   type HistoryRange,
@@ -206,24 +208,64 @@ async function politely(): Promise<void> {
  * is the one Yahoo refuses first. Only a refusal (401/429) opens a session
  * and asks once more with it; a refusal after that starts the cool-down.
  */
-async function getJson(url: string): Promise<unknown> {
-  if (Date.now() < blockedUntil) throw new QuoteRateLimitedError("yahoo is in its cool-down after a refusal");
+async function getJson(url: string, opts: { coolDown?: boolean } = {}): Promise<unknown> {
+  // Which kind of call it is, for the log; the query (an ISIN) stays out of it.
+  const kind = url.includes("/search") ? "search" : "chart";
+  if (Date.now() < blockedUntil) {
+    log.info("yahoo is in its cool-down, no request", { kind, until: new Date(blockedUntil).toISOString() });
+    throw new QuoteRateLimitedError("yahoo is in its cool-down after a refusal");
+  }
   // Plain; with the kept session; with a fresh one when the kept one was refused.
   const kept = session && Date.now() - session.at < SESSION_TTL_MS;
   const tries: Array<"plain" | "kept" | "fresh"> = kept ? ["plain", "kept", "fresh"] : ["plain", "fresh"];
+  const refused: string[] = [];
   for (const how of tries) {
-    const s = how === "plain" ? null : await currentSession(how === "fresh");
+    let s: Session | null = null;
+    if (how !== "plain") {
+      try {
+        s = await currentSession(how === "fresh");
+      } catch (err) {
+        // No cookie or crumb to be had counts as a refusal, like a 429 on the call itself.
+        refused.push(`${how}:${(err as Error).message}`);
+        continue;
+      }
+    }
     await politely();
     const res = await fetch(s ? `${url}&crumb=${encodeURIComponent(s.crumb)}` : url, {
       headers: headers(s?.cookie),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (res.status === 429 || res.status === 401) continue;
-    if (!res.ok) throw new Error(`yahoo ${res.status} for ${url}`);
+    if (res.status === 429 || res.status === 401) {
+      refused.push(`${how}:${res.status}`);
+      continue;
+    }
+    if (!res.ok) throw new Error(`yahoo ${res.status} for ${kind}`);
     return res.json();
   }
-  blockedUntil = Date.now() + COOL_DOWN_MS;
+  log.warn("yahoo refused the request", { kind, attempts: refused.join(","), cool_down: opts.coolDown !== false });
+  // A refused search does not start the cool-down: the chart may still answer.
+  if (opts.coolDown !== false) blockedUntil = Date.now() + COOL_DOWN_MS;
   throw new QuoteRateLimitedError();
+}
+
+/**
+ * The symbol Yahoo itself gives an ISIN: its chart endpoint takes an ISIN
+ * in place of a ticker and names the ticker in `meta.symbol`. A plain
+ * request, like the one that gets through from a shell. Yahoo picks the
+ * listing, so this is the way out when the search is refused, not the
+ * first choice (the search prefers a German listing).
+ */
+async function symbolFromChart(isin: string): Promise<QuoteSymbol | null> {
+  const body = (await getJson(`${CHART_URL}/${encodeURIComponent(isin)}?range=1d&interval=1d`)) as ChartResponse;
+  const meta = body.chart?.result?.[0]?.meta as { symbol?: string; currency?: string; instrumentType?: string } | undefined;
+  if (!meta?.symbol) return null;
+  return {
+    symbol: meta.symbol,
+    name: null,
+    exchange: null,
+    currency: meta.currency ?? null,
+    securityType: yahooSecurityType(meta.instrumentType),
+  };
 }
 
 export const yahooQuoteProvider: QuoteProvider = {
@@ -235,9 +277,16 @@ export const yahooQuoteProvider: QuoteProvider = {
     for (const q of [id.isin, id.wkn]) {
       if (!q) continue;
       const url = `${SEARCH_URL}?q=${encodeURIComponent(q)}&quotesCount=10&newsCount=0&listsCount=0`;
-      const body = (await getJson(url)) as { quotes?: SearchQuote[] };
-      const picked = pickSymbol(body.quotes ?? []);
-      if (picked) return picked;
+      try {
+        const body = (await getJson(url, { coolDown: false })) as { quotes?: SearchQuote[] };
+        const picked = pickSymbol(body.quotes ?? []);
+        if (picked) return picked;
+      } catch (err) {
+        if (!(err instanceof QuoteRateLimitedError) || !id.isin || q !== id.isin) throw err;
+        // The search is refused: ask the chart endpoint for the ISIN instead.
+        const viaChart = await symbolFromChart(id.isin);
+        if (viaChart) return viaChart;
+      }
     }
     return null;
   },
