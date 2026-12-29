@@ -100,4 +100,28 @@ describe("tax interview", () => {
     const next = await buildTaxFormValues(SINGLE, YEAR + 1, null);
     expect(next.previous?.missing).toEqual([expect.objectContaining({ key: "werbungskosten.sonstige", previous_cents: 1600, kinds: [] })]);
   });
+
+  it("feeds days, kilometres and the Grad der Behinderung as numbers, and gains into the Anlage SO", async () => {
+    await saveTaxAnswer(SINGLE, YEAR, null, "arbeit.gate", "self", true);
+    await saveTaxAnswer(SINGLE, YEAR, null, "n.pendeln", "self", true);
+    await saveTaxAnswer(SINGLE, YEAR, null, "n.entfernung_km", "self", 23);
+    await saveTaxAnswer(SINGLE, YEAR, null, "n.arbeitstage", "self", 140);
+    await saveTaxAnswer(SINGLE, YEAR, null, "n.homeoffice_tage", "self", 80);
+    await saveTaxAnswer(SINGLE, YEAR, null, "belastungen.gate", "return", true);
+    await saveTaxAnswer(SINGLE, YEAR, null, "agb.behinderung", "return", true);
+    await saveTaxAnswer(SINGLE, YEAR, null, "agb.gdb", "self", 50);
+    await saveTaxAnswer(SINGLE, YEAR, null, "sonstige.gate", "return", true);
+    await saveTaxAnswer(SINGLE, YEAR, null, "so.krypto", "return", true);
+    await saveTaxAnswer(SINGLE, YEAR, null, "so.krypto_gewinn", "self", 125000);
+    const form = await buildTaxFormValues(SINGLE, YEAR, null);
+    const of = (key: string) => form.values.find((x) => x.key === key);
+    expect(of("werbungskosten.entfernung_km")).toMatchObject({ owner: "self", unit: "count", cents: 23 });
+    expect(of("werbungskosten.arbeitstage")).toMatchObject({ unit: "count", cents: 140 });
+    expect(of("werbungskosten.homeoffice_tage")).toMatchObject({ unit: "count", cents: 80 });
+    expect(of("agb.grad_der_behinderung")).toMatchObject({ owner: "self", unit: "count", cents: 50 });
+    expect(of("so.wirtschaftsgut_gewinn")).toMatchObject({ owner: "self", unit: "cents", cents: 125000, anlage: "anlage-so" });
+
+    const next = await buildTaxFormValues(SINGLE, YEAR + 1, null);
+    expect(next.previous?.missing).toEqual(expect.arrayContaining([expect.objectContaining({ key: "werbungskosten.homeoffice_tage", unit: "count", previous_cents: 80 })]));
+  });
 });
