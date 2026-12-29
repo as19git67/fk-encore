@@ -49,6 +49,18 @@ describe("tax interview", () => {
     expect(r.answers).toEqual([]);
   });
 
+  it("puts a question off for later: the walk goes on, an answer takes it back", async () => {
+    let r = await saveTaxAnswer(SINGLE, YEAR, null, "haushalt.familienstand", "return", null, true);
+    expect(r.later).toEqual([{ question: "haushalt.familienstand", scope: "return" }]);
+    expect(r.answers).toEqual([]);
+    expect(r.steps[0]).toMatchObject({ question: "haushalt.familienstand", value: null, later: true });
+    expect(r.next?.question).not.toBe("haushalt.familienstand");
+    await expect(saveTaxAnswer(SINGLE, YEAR, null, "haushalt.familienstand", "return", "ledig", true)).rejects.toThrow(/no value/);
+    r = await saveTaxAnswer(SINGLE, YEAR, null, "haushalt.familienstand", "return", "ledig");
+    expect(r.later).toEqual([]);
+    expect(r.steps[0]).toMatchObject({ value: "ledig", later: false });
+  });
+
   it("refuses a value of the wrong kind and a scope the question does not have", async () => {
     await expect(saveTaxAnswer(SINGLE, YEAR, null, "haushalt.familienstand", "return", "kompliziert")).rejects.toThrow(/one of/);
     await expect(saveTaxAnswer(SINGLE, YEAR, null, "arbeit.gate", "self", 1)).rejects.toThrow(/true or false/);

@@ -4,7 +4,7 @@
  * documentation/plans/steuer-durchgang.md).
  */
 
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import db from "../../db/database";
 import { taxReturnAnswer } from "../../db/schema";
 import { INTERVIEW_BLOCKS } from "./questions";
@@ -31,6 +31,7 @@ export async function formAnswers(userId: number, year: number, personId: number
       eq(taxReturnAnswer.tax_year, year),
       personId === null ? isNull(taxReturnAnswer.tax_return_person_id) : eq(taxReturnAnswer.tax_return_person_id, personId),
       inArray(taxReturnAnswer.question_key, FEEDING.map((q) => q.key)),
+      isNotNull(taxReturnAnswer.value),
     ))
     .orderBy(taxReturnAnswer.id);
   return rows.flatMap((r) => {

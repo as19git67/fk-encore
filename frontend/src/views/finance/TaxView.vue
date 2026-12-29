@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Chip from 'primevue/chip'
+import Dialog from 'primevue/dialog'
 import Message from 'primevue/message'
 import Select from 'primevue/select'
 import Tag from 'primevue/tag'
@@ -13,10 +14,11 @@ import PageSkeleton from '../../components/layout/PageSkeleton.vue'
 import ErrorBanner from '../../components/layout/ErrorBanner.vue'
 import TaxBelegDialog from '../../components/documents/TaxBelegDialog.vue'
 import TaxWorksheetDialog from '../../components/documents/TaxWorksheetDialog.vue'
+import TaxInterviewWalk from '../../components/documents/TaxInterviewWalk.vue'
 import TaxBookingsWithoutBeleg from '../../components/finance/TaxBookingsWithoutBeleg.vue'
 import BelegPaymentLine from '../../components/finance/BelegPaymentLine.vue'
 import { getPaymentProofGaps, type PaymentProofGaps } from '../../api/finance'
-import { getTaxOpen, type TaxOpenResponse } from '../../api/documents'
+import { getTaxInterview, getTaxOpen, type TaxInterview, type TaxOpenResponse } from '../../api/documents'
 import { openParts, openWalk, REASON_LABEL } from '../../utils/taxOpen'
 import { useListToolbar } from '../../composables/useListToolbar'
 import type { FilterChip } from '../../components/layout/listToolbar'
@@ -92,6 +94,8 @@ const info = ref('')
 const readingValues = ref(false)
 /** The Ausfüllhilfe dialog; it needs one year, so "Alle" cannot open it. */
 const worksheetOpen = ref(false)
+/** The guided walk through the return (documentation/plans/steuer-durchgang.md); one year as well. */
+const interviewOpen = ref(false)
 
 function syncQueryParams() {
   const query: Record<string, string> = {}
@@ -241,7 +245,26 @@ async function loadOpen() {
     open.value = null
   }
 }
+/** Questions of the walk put off with "Weiß ich noch nicht": they wait in the bar. */
+const laterCount = ref(0)
+async function loadLater() {
+  if (selectedYear.value === null) {
+    laterCount.value = 0
+    return
+  }
+  try {
+    const walk = await getTaxInterview(selectedYear.value, taxReturnPersonId.value)
+    laterCount.value = countLater(walk)
+  } catch {
+    laterCount.value = 0
+  }
+}
+const countLater = (walk: TaxInterview) => walk.steps.filter((s) => s.value === null && s.later).length
 const parts = computed(() => openParts(open.value, payments.value))
+function openWorksheetFromWalk() {
+  interviewOpen.value = false
+  worksheetOpen.value = true
+}
 const openReasons = (id: number) => {
   const entry = walk.value.find((e) => e.documentId === id)
   return (entry?.reasons ?? []).filter((r) => r !== 'payment').map((r) => REASON_LABEL[r]).join(' · ')
@@ -252,6 +275,7 @@ async function loadData(quiet = false) {
   error.value = ''
   void loadPayments()
   void loadOpen()
+  void loadLater()
   try {
     data.value = await listTaxDocuments({
       ...(selectedYear.value != null ? { year: selectedYear.value } : {}),
@@ -436,6 +460,14 @@ onMounted(async () => {
         @click="worksheetOpen = true"
       />
       <Button
+        icon="pi pi-directions"
+        label="Durchgang"
+        text
+        :disabled="selectedYear === null"
+        :title="selectedYear === null ? 'Erst ein Steuerjahr wählen' : `Die Steuererklärung ${selectedYear} Frage für Frage durchgehen`"
+        @click="interviewOpen = true"
+      />
+      <Button
         v-if="auth.hasPermission('data.manage')"
         icon="pi pi-calculator"
         label="Belegwerte nachlesen"
@@ -472,6 +504,11 @@ onMounted(async () => {
           <i class="pi pi-check-circle" aria-hidden="true" />
           <span>Alle Belege {{ selectedYear }} geprüft.</span>
         </template>
+      </div>
+      <div v-if="selectedYear !== null && laterCount > 0" class="open-bar" role="status">
+        <span class="open-bar__title">Durchgang {{ selectedYear }}:</span>
+        <span class="open-bar__parts">{{ laterCount === 1 ? '1 Frage auf später' : `${laterCount} Fragen auf später` }}</span>
+        <Button label="Fortsetzen" icon="pi pi-play" size="small" class="open-bar__go" @click="interviewOpen = true" />
       </div>
       <Message v-if="info" severity="success" @close="info = ''">{{ info }}</Message>
     </template>
@@ -632,6 +669,21 @@ onMounted(async () => {
       :can-edit="auth.hasPermission('documents.edit')"
       :can-proof="auth.hasPermission('finance.view')"
     />
+    <Dialog
+      v-if="selectedYear !== null"
+      v-model:visible="interviewOpen"
+      modal
+      :header="`Durchgang Steuererklärung ${selectedYear}`"
+      class="dialog-md"
+    >
+      <TaxInterviewWalk
+        :year="selectedYear"
+        :person-id="taxReturnPersonId"
+        :can-edit="auth.hasPermission('documents.edit')"
+        @changed="laterCount = countLater($event)"
+        @open-worksheet="openWorksheetFromWalk"
+      />
+    </Dialog>
   </PageLayout>
 </template>
 
