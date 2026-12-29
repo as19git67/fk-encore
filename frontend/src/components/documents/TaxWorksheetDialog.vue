@@ -305,7 +305,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
         </p>
         <div v-for="g in formGroups" :key="g.id" class="form-group">
           <h4>{{ g.anlage }} <span class="owner">· {{ g.owner }}</span></h4>
-          <table class="sheet">
+          <table class="sheet form-sheet">
             <thead>
               <tr>
                 <th class="place">Zeile · Kz</th><th>Bezeichnung</th><th class="num">Wert</th>
@@ -315,7 +315,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
             <tbody>
               <tr v-for="v in g.values" :key="`${v.key}|${v.owner}`">
                 <td class="place" :class="{ unchecked: !v.checked }">{{ v.place }}</td>
-                <td>
+                <td class="label">
                   {{ v.label }}
                   <Tag v-if="v.prefilled" class="chip" severity="secondary" value="vorausgefüllt" />
                   <ul class="contribs">
@@ -391,7 +391,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
                   <span v-for="n in v.notes" :key="n" class="sub">{{ n }}</span>
                 </td>
                 <td class="num">{{ cents(v.cents) }}</td>
-                <td v-if="worksheet.form?.previous" class="num prev">{{ v.previous_cents === null ? '–' : cents(v.previous_cents) }}</td>
+                <td v-if="worksheet.form?.previous" class="num prev" :data-year="worksheet.form.previous.year">{{ v.previous_cents === null ? '–' : cents(v.previous_cents) }}</td>
               </tr>
             </tbody>
           </table>
@@ -593,6 +593,15 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
   vertical-align: top;
 }
 
+/* Titles are often file names: let them break anywhere rather than
+   push the dialog sideways on a phone. */
+.sheet td,
+.plain li,
+.hint,
+.sub {
+  overflow-wrap: anywhere;
+}
+
 .sheet th {
   color: var(--p-text-muted-color);
   font-weight: 600;
@@ -698,5 +707,38 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
 
 .plain.sub {
   margin-top: var(--space-1);
+}
+/* Below sm four columns don't fit 360px: the row becomes place, value and
+   last year on one line, the label with its Belege underneath. */
+@media (max-width: 639px) {
+  .form-sheet thead {
+    display: none;
+  }
+
+  .form-sheet tr {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    column-gap: var(--space-2);
+    padding: var(--space-1) 0;
+    border-bottom: 1px solid var(--p-content-border-color);
+  }
+
+  .form-sheet td {
+    border-bottom: 0;
+    padding: 0;
+  }
+
+  .form-sheet .place {
+    white-space: normal;
+  }
+
+  .form-sheet .label {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .form-sheet .prev::before {
+    content: attr(data-year) ': ';
+  }
 }
 </style>
