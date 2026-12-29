@@ -1,6 +1,6 @@
 # Tax return with f4mil: one flow for Belege that were not read right
 
-Status: stages 1 to 3 implemented. Analysis with screenshots in the Claude Doc
+Status: stages 1 to 4 implemented. Analysis with screenshots in the Claude Doc
 "Steuererklärung mit f4mil: Ablauf, Brüche, Vorschlag" (28.12.2026).
 
 ## Problem
@@ -77,9 +77,16 @@ showed that the fixes were spread over the app:
    read from, then the tax year. The missing field names its kinds and last
    year's senders (`kinds`, `previous_documents[].issuer` in
    `TaxFormMissing`).
-4. **One tax page** with the views "Belege" and "Formular" (the worksheet),
-   one list of Belege, one meaning of "zu prüfen". The guided walk of
-   `steuer-durchgang.md` becomes the second view next to the worksheet.
+4. **One tax page** (implemented) with the views "Belege", "Formular" (the
+   worksheet) and "Durchgang" (the guided walk of `steuer-durchgang.md`),
+   switched in the list toolbar and kept in the URL as `view`
+   (`useListView`). The worksheet is no longer a dialog
+   (`components/documents/TaxWorksheet.vue`, "Als PDF ablegen" above it),
+   nor is the walk; year and Steuerakte apply to all three views, form and
+   walk show a hint under "Alle". The bar "Noch offen" stays above every
+   view; "Fortsetzen" switches to the walk, the walk's "Ausfüllhilfe öffnen"
+   to the form. Leaving the form reloads the bar, returning to the Belege
+   reloads the list.
 5. **Clean-up**: drop the sum by day, the admin-only "Belegwerte nachlesen" on
    the user page, the same font sizes in both lists, documents open the same
    way everywhere.

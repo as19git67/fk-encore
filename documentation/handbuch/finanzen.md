@@ -1565,11 +1565,14 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
 
 ### FIN-STR-03 Ausfüllhilfe öffnen
 
-- **Wo:** Knopf „Ausfüllhilfe“
+- **Wo:** Ansicht „Formular“ der Steuerseite (Umschalter Belege | Formular
+  | Durchgang in der Werkzeugleiste)
 - **Recht:** `finance.view` und `documents.view`
-- **Vorbedingung:** Steuerjahr gewählt
+- **Vorbedingung:** Steuerjahr gewählt (bei „Alle“ ein Hinweis statt des
+  Formulars)
 - **Schritte:**
-  1. Knopf drücken; Dialog „Ausfüllhilfe Steuererklärung JJJJ“.
+  1. „Formular“ wählen; die Ausfüllhilfe steht auf der Seite, „Als PDF
+     ablegen“ oben rechts.
 - **Ergebnis:** Abschnitte „Werte nach Kennzahl“ (Anlage → Person → Zeile
   · Kz → Wert mit Belegen, daneben der Vorjahreswert), „Vorjahr
   vorhanden, Jahr noch ohne Wert“, „Nicht übernommen“, „Anlagen“,

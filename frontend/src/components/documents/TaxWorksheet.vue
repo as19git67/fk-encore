@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
- * The Ausfüllhilfe for one tax year, opened from the Steuer page: the
+ * The Ausfüllhilfe for one tax year, the view "Formular" of the Steuer page
+ * (documentation/plans/steuer-ablauf.md, stage 4): the
  * values read off the evidence by Anlage, line and Kennzahl (documentation/
  * plans/steuer-ausfuellhilfe.md, stage 3), each traceable to the documents
  * it came from and confirmable or correctable here; then per Anlage the
@@ -12,7 +13,6 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import Button from 'primevue/button'
-import Dialog from 'primevue/dialog'
 import Message from 'primevue/message'
 import Tag from 'primevue/tag'
 import { getTaxWorksheet, storeTaxWorksheetPdf, type TaxWorksheet, type TaxWorksheetPdfResult } from '../../api/assistant'
@@ -34,7 +34,6 @@ import {
 import type { TaxFormMissing, TaxFormSkipped, TaxFormUnit } from '../../api/assistant'
 
 const props = defineProps<{
-  visible: boolean
   year: number
   /** A household member's own Steuerakte; null for the user's own return. */
   personId: number | null
@@ -44,7 +43,6 @@ const props = defineProps<{
   /** May read bookings, so the Umsatznachweis of a value can be downloaded. */
   canProof?: boolean
 }>()
-const emit = defineEmits<{ 'update:visible': [value: boolean] }>()
 
 const router = useRouter()
 
@@ -269,20 +267,22 @@ async function storePdf() {
   }
 }
 
-watch(() => [props.visible, props.year, props.personId] as const, ([visible]) => {
-  if (visible) void load()
-}, { immediate: true })
+watch(() => [props.year, props.personId] as const, () => void load(), { immediate: true })
 </script>
 
 <template>
-  <Dialog
-    :visible="visible"
-    modal
-    :header="`Ausfüllhilfe Steuererklärung ${year}`"
-    class="dialog-lg"
-    :close-on-escape="previewId === null && checking === null && belegOpen === null && finding === null"
-    @update:visible="emit('update:visible', $event)"
-  >
+  <div class="worksheet">
+    <div v-if="canStore" class="worksheet__actions">
+      <Button
+        label="Als PDF ablegen"
+        icon="pi pi-file-pdf"
+        size="small"
+        outlined
+        :loading="storing"
+        :disabled="loading || !worksheet || (!worksheet.documentCount && !worksheet.bookingCount) || stored !== null"
+        @click="storePdf"
+      />
+    </div>
     <Message v-if="error" severity="error" :closable="false">{{ error }}</Message>
     <Message v-if="stored" severity="success" :closable="false">
       Als Dokument abgelegt.
@@ -518,21 +518,10 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
       </section>
 
       <p v-if="!worksheet.documentCount && !worksheet.bookingCount" class="hint">
-        Für {{ worksheet.year }} ist nichts markiert. Markiere zuerst Dokumente auf dieser Seite.
+        Für {{ worksheet.year }} ist nichts markiert. Markiere zuerst Dokumente in der Ansicht „Belege“.
       </p>
     </template>
 
-    <template #footer>
-      <Button label="Schließen" severity="secondary" text @click="emit('update:visible', false)" />
-      <Button
-        v-if="canStore"
-        label="Als PDF ablegen"
-        icon="pi pi-file-pdf"
-        :loading="storing"
-        :disabled="loading || !worksheet || (!worksheet.documentCount && !worksheet.bookingCount) || stored !== null"
-        @click="storePdf"
-      />
-    </template>
     <DocumentPreviewDialog :document-id="previewId" @close="previewId = null" />
     <TaxValueCheckDialog
       :item="checking"
@@ -558,10 +547,15 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
       @changed="reloadWorksheet"
       @next="nextBeleg"
     />
-  </Dialog>
+  </div>
 </template>
 
 <style scoped>
+.worksheet__actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--space-3);
+}
 .proof-line {
   display: flex;
   align-items: center;

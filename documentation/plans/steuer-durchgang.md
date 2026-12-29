@@ -112,8 +112,8 @@ Always asked: 1, 9, 10, 13. The others sit behind one gate each.
    last year's value. Properties and businesses are asked once per return
    until the app knows them as things of their own.
 2. **The walk** (implemented): `components/documents/TaxInterviewWalk.vue`,
-   for now in a dialog behind "Durchgang" on Finanzen › Steuer until stage 4
-   of `steuer-ablauf.md` makes it the second view. One question per screen
+   since stage 4 of `steuer-ablauf.md` the view "Durchgang" of Finanzen ›
+   Steuer. One question per screen
    with block, person and help; the proposal with its reason and "Stimmt";
    Ja/Nein and choices store on the tap, amounts, counts and dates on
    "Weiter"; the gates without proposal come as one list "Zum Schluss" with

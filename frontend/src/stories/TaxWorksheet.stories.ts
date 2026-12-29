@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/vue3'
 import { http, HttpResponse } from 'msw'
-import TaxWorksheetDialog from '../components/documents/TaxWorksheetDialog.vue'
+import TaxWorksheetForm from '../components/documents/TaxWorksheet.vue'
 import type { TaxFormContribution, TaxFormValue, TaxValueStatus, TaxWorksheet } from '../api/assistant'
 import { defaultHandlers } from './handlers'
 import { INVOICE_AMOUNT_BOX, makeInvoicePdf } from './mock-pdf'
@@ -130,22 +130,22 @@ function handlers() {
   ]
 }
 
-const meta: Meta<typeof TaxWorksheetDialog> = {
-  title: 'Components/TaxWorksheetDialog',
-  component: TaxWorksheetDialog,
-  args: { visible: true, year: 2024, personId: null, canStore: false, canEdit: true, canProof: false },
+const meta: Meta<typeof TaxWorksheetForm> = {
+  title: 'Components/TaxWorksheet',
+  component: TaxWorksheetForm,
+  args: { year: 2024, personId: null, canStore: false, canEdit: true, canProof: false },
   parameters: { msw: { handlers: handlers() } },
 }
 
 export default meta
-type Story = StoryObj<typeof TaxWorksheetDialog>
+type Story = StoryObj<typeof TaxWorksheetForm>
 
 export const UngepruefteWerte: Story = { name: 'Ungeprüfte Werte' }
 
 /**
  * What a real year brings onto a phone: places without a Kennzahl, last
  * year's column, file names as titles, quotes and skipped values. The
- * overflow check runs on it at 360px — nothing may push the dialog sideways.
+ * overflow check runs on it at 360px — nothing may push the page sideways.
  */
 function fullWorksheet(): TaxWorksheet {
   const long = (id: number): TaxFormContribution => ({
@@ -211,7 +211,7 @@ function fullWorksheet(): TaxWorksheet {
     documentCount: 3,
     tags: [{ tag: 'Steuer: Haushaltsnahe Dienstleistungen und Handwerkerleistungen', count: 12, sum: -123_456.78 }],
     bookingCount: 12, bookingTotal: -123_456.78, depot: null,
-    hints: ['Ohne_Leerzeichen_geschriebene_sehr_lange_Hinweise_wie_Dateinamen_2024_Steuerbescheinigung.pdf dürfen den Dialog nicht verbreitern.'],
+    hints: ['Ohne_Leerzeichen_geschriebene_sehr_lange_Hinweise_wie_Dateinamen_2024_Steuerbescheinigung.pdf dürfen die Seite nicht verbreitern.'],
   }
 }
 
