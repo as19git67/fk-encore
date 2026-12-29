@@ -5,7 +5,7 @@
  * values read off the evidence by Anlage, line and Kennzahl (documentation/
  * plans/steuer-ausfuellhilfe.md, stage 3), each traceable to the documents
  * it came from and confirmable or correctable here; then per Anlage the
- * flagged documents, the tax-relevant bookings by tag, the businesses' EÜR,
+ * flagged documents, the businesses' EÜR,
  * the depot's figures and the hints — what the assistant's `tax_worksheet`
  * tool reads, without a chat. "Als PDF ablegen" stores it as a document
  * linked to the flagged documents, the same PDF the assistant proposes.
@@ -20,6 +20,7 @@ import { confirmTaxValue, correctTaxValue } from '../../api/documents'
 import { downloadFieldPaymentProofPdf, getFieldPaymentProofs, type FieldProofSummary } from '../../api/finance'
 import { formatCurrency } from '../../utils/financeFormat'
 import DocumentPreviewDialog from './DocumentPreviewDialog.vue'
+import { taxDocumentOpen } from '../../utils/taxDocumentOpen'
 import TaxBelegDialog from './TaxBelegDialog.vue'
 import TaxFindBelegDialog, { type FindBelegTarget } from './TaxFindBelegDialog.vue'
 import TaxValueCheckDialog from './TaxValueCheckDialog.vue'
@@ -47,16 +48,17 @@ const props = defineProps<{
 const router = useRouter()
 
 /**
- * A document link opens a quick preview over the Ausfüllhilfe instead of
- * leaving it; the link keeps its real address, so Ctrl/Cmd-click or the
- * middle button still opens the detail page in a new tab.
+ * Documents open as everywhere on the tax page (`taxDocumentOpen`): a
+ * document that is no Beleg of the year (last year's, the stored PDF) as a
+ * quick preview over the form; the link keeps its real address, so
+ * Ctrl/Cmd-click or the middle button opens the detail page in a new tab.
  */
 const previewId = ref<number | null>(null)
 function docHref(id: number): string {
   return router.resolve({ name: 'dokumente-detail', params: { id: String(id) } }).href
 }
 function preview(event: MouseEvent, id: number) {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  if (taxDocumentOpen(event, props.canEdit === true, false) === 'tab') return
   event.preventDefault()
   previewId.value = id
 }
@@ -68,8 +70,9 @@ function preview(event: MouseEvent, id: number) {
  */
 const belegOpen = ref<{ documentId: number; fieldKey: string | null } | null>(null)
 function openBeleg(event: MouseEvent, documentId: number, fieldKey: string | null) {
-  if (!props.canEdit) return preview(event, documentId)
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  const how = taxDocumentOpen(event, props.canEdit === true)
+  if (how === 'tab') return
+  if (how === 'preview') return preview(event, documentId)
   event.preventDefault()
   checking.value = null
   belegOpen.value = { documentId, fieldKey }
@@ -466,26 +469,13 @@ watch(() => [props.year, props.personId] as const, () => void load(), { immediat
                 {{ s.name }}
                 <ul class="docs">
                   <li v-for="d in s.documents" :key="d.id">
-                    <a :href="docHref(d.id)" @click="preview($event, d.id)">{{ d.title }}</a>
+                    <a :href="docHref(d.id)" @click="openBeleg($event, d.id, null)">{{ d.title }}</a>
                     <span class="sub">{{ [d.date, d.from].filter(Boolean).join(' · ') }}</span>
                   </li>
                 </ul>
               </td>
               <td class="num">{{ s.documents.length }}</td>
             </tr>
-          </tbody>
-        </table>
-      </section>
-
-      <section v-if="worksheet.tags.length" class="part">
-        <h3>Steuerrelevante Buchungen {{ worksheet.year }} nach Tag</h3>
-        <table class="sheet">
-          <thead><tr><th>Tag</th><th class="num">Buchungen</th><th class="num">Summe</th></tr></thead>
-          <tbody>
-            <tr v-for="t in worksheet.tags" :key="t.tag">
-              <td>{{ t.tag }}</td><td class="num">{{ t.count }}</td><td class="num">{{ eur(t.sum) }}</td>
-            </tr>
-            <tr class="total"><td>Gesamt</td><td class="num">{{ worksheet.bookingCount }}</td><td class="num">{{ eur(worksheet.bookingTotal) }}</td></tr>
           </tbody>
         </table>
       </section>
@@ -565,23 +555,26 @@ watch(() => [props.year, props.personId] as const, () => void load(), { immediat
 .hint {
   margin: 0 0 var(--space-3);
   color: var(--p-text-muted-color);
-  font-size: var(--text-sm);
+  font-size: var(--text-md);
 }
 
 .part {
   margin-bottom: var(--space-4);
 }
 
+/* The same sizes as the view "Belege" (steuer-ablauf.md, stage 5): parts
+   like its group headings, Anlagen like its sections, rows and meta like its cards. */
+
 .part h3 {
   margin: 0 0 var(--space-2);
-  font-size: var(--text-base);
+  font-size: var(--text-xl);
   font-weight: 600;
 }
 
 .sheet {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
 }
 
 .sheet th,
@@ -623,7 +616,7 @@ watch(() => [props.year, props.personId] as const, () => void load(), { immediat
 .form-group h4,
 .part h4 {
   margin: var(--space-2) 0 var(--space-1);
-  font-size: var(--text-sm);
+  font-size: var(--text-lg);
   font-weight: 600;
 }
 
@@ -696,7 +689,7 @@ watch(() => [props.year, props.personId] as const, () => void load(), { immediat
 .sub {
   display: block;
   color: var(--p-text-muted-color);
-  font-size: var(--text-xs);
+  font-size: var(--text-md);
 }
 
 .plain {

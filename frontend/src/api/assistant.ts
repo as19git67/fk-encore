@@ -547,13 +547,6 @@ export interface TaxWorksheetSection {
   documents: TaxWorksheetDocument[]
 }
 
-export interface TaxWorksheetTag {
-  tag: string
-  count: number
-  /** EUR, negative = paid. */
-  sum: number
-}
-
 /** Amounts in EUR. */
 export interface TaxWorksheetBusiness {
   id: number
@@ -715,9 +708,7 @@ export interface TaxWorksheet {
   businesses: TaxWorksheetBusiness[]
   sections: TaxWorksheetSection[]
   documentCount: number
-  tags: TaxWorksheetTag[]
   bookingCount: number
-  bookingTotal: number
   depot: TaxWorksheetDepot | null
   hints: string[]
 }

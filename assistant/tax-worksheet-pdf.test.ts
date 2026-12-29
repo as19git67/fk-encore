@@ -99,7 +99,7 @@ describe("last year in the PDF", () => {
 
 describe("renderTaxWorksheetPdf", () => {
   const worksheet = (form: WorksheetForm | null): TaxWorksheet => ({
-    year: 2025, form, businesses: [], sections: [], documentCount: 3, tags: [], bookingCount: 0, bookingTotal: 0, depot: null, hints: [],
+    year: 2025, form, businesses: [], sections: [], documentCount: 3, bookingCount: 0, depot: null, hints: [],
   });
 
   async function text(pdf: Buffer): Promise<string> {

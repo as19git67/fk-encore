@@ -20,7 +20,7 @@ Technischer Hintergrund: `documentation/document-text-extraction.md`,
 | `documents.delete` | Dokument endgültig löschen |
 | `documents.manage_taxonomy` | Kategorie-Vorschläge, Steuer-Hints, Hint-Vorschläge, Korrespondenten |
 | `groups.view` | Gruppen |
-| `data.manage` | Verarbeitung, Duplikate, Taxonomie-Cockpit, Taxonomie-Tools, KI-Modell, KI-Benchmark |
+| `data.manage` | Verarbeitung (auch Belegwerte nachlesen), Duplikate, Taxonomie-Cockpit, Taxonomie-Tools, KI-Modell, KI-Benchmark |
 | `module.assistant` | „An den Assistenten“, „Antwort entwerfen“, „Assistent schreiben lassen“ |
 
 **Sichtbarkeit:** Ein Dokument ist privat oder mit einer Gruppe geteilt.
@@ -1038,6 +1038,15 @@ Admin-Karten: „Dokument-Verarbeitung“, „Herkunftsordner nachtragen“,
 - **Ergebnis:** Stand der überwachten Eingangsordner.
 - **Test:** –
 
+### DOK-VER-04 Belegwerte nachlesen
+
+- **Wo:** Karte „Belegwerte nachlesen“, Feld „Steuerjahr (optional)“,
+  „Nachlesen“
+- **Ergebnis:** Steuerbelege ohne ausgelesene Werte werden zum Lesen
+  eingereiht, für das Jahr oder alle Jahre; die Meldung nennt, wie viele,
+  und wie viele ohne lesbare Belegart offen bleiben. Siehe `FIN-STR-06`.
+- **Test:** –
+
 ---
 
 ## DUP: Duplikate (`/dokumente/duplikate`)
@@ -1252,6 +1261,7 @@ Admin-Karten: „Dokument-Verarbeitung“, „Herkunftsordner nachtragen“,
 | DOK-VER-01 | Verarbeitung anstoßen | data.manage | – |
 | DOK-VER-02 | Herkunft nachtragen | data.manage | – |
 | DOK-VER-03 | Scanner-Eingang | data.manage | – |
+| DOK-VER-04 | Belegwerte nachlesen | data.manage | – |
 | DOK-DUP-01 | Scan | data.manage | – |
 | DOK-DUP-02 | Automatisch zusammenführen | data.manage | – |
 | DOK-DUP-03 | Paar entscheiden | data.manage | – |

@@ -16,7 +16,7 @@ Darunter gelten:
 | `finance.view` | Konten, Buchungen, Depots, Kurse, Prognose, Zahlungen, Anomalien, Steuer, Betriebe und Belegabgleich sehen und bearbeiten, soweit das Konto es erlaubt |
 | `finance.accounts.manage` | Bankkontakte anlegen, synchronisieren, Sync-Zeiten, Konten importieren; Konten anlegen und Stammdaten bearbeiten |
 | `finance.admin` | Konto-Zugriff anderer Nutzer vergeben |
-| `data.manage` | KI-Tagging-Warteschlange, Belegwerte nachlesen |
+| `data.manage` | KI-Tagging-Warteschlange |
 | `documents.view` | zusätzlich nötig für die Seite Steuer |
 
 Zusätzlich gilt je Konto ein **Konto-Zugriff** (`read` oder `write`), den
@@ -627,9 +627,8 @@ früheren Buchungen derselben Gegenseite.
 - **Vorbedingung:** keine
 - **Schritte:**
   1. Haken setzen oder entfernen, „Speichern“.
-- **Ergebnis:** Buchung erscheint in der Ausfüllhilfe unter
-  „Steuerrelevante Buchungen nach Tag“ und lässt sich in `BUC` nach Steuer
-  filtern.
+- **Ergebnis:** Buchung zählt zu den steuerrelevanten Buchungen des
+  Jahres und lässt sich in `BUC` nach Steuer filtern.
 - **Fehler und Grenzfälle:** keine
 - **Test:** –
 
@@ -1553,14 +1552,18 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
 
 ### FIN-STR-02 Dokument öffnen
 
-- **Wo:** Zeile
+- **Wo:** Karte in „Belege“, Dokument-Link in „Formular“
 - **Recht:** `documents.view`
 - **Vorbedingung:** keine
 - **Schritte:**
-  1. Zeile anklicken.
-- **Ergebnis:** Dokumentseite, Steuerbereich sichtbar; Zurück landet auf
-  der Zeile.
-- **Fehler und Grenzfälle:** keine
+  1. Karte oder Link anklicken.
+- **Ergebnis:** In allen Ansichten gleich: mit `documents.edit` der
+  Beleg-Dialog über der Seite, sonst die Vorschau. Mit Strg/Cmd, Umschalt,
+  Alt oder der mittleren Maustaste die Dokumentseite in einem neuen Tab.
+- **Fehler und Grenzfälle:** Ein Dokument, das kein Beleg des Jahres ist
+  (Vorjahresbeleg, die abgelegte Ausfüllhilfe), öffnet immer als Vorschau.
+  „Öffnen“ in der Vorschau führt zur Dokumentseite; Zurück landet auf der
+  Karte.
 - **Test:** –
 
 ### FIN-STR-03 Ausfüllhilfe öffnen
@@ -1576,8 +1579,9 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
 - **Ergebnis:** Abschnitte „Werte nach Kennzahl“ (Anlage → Person → Zeile
   · Kz → Wert mit Belegen, daneben der Vorjahreswert), „Vorjahr
   vorhanden, Jahr noch ohne Wert“, „Nicht übernommen“, „Anlagen“,
-  „Steuerrelevante Buchungen nach Tag“, „Betriebe (EÜR)“, „Depot (Anlage
-  KAP)“, „Hinweise“.
+  „Betriebe (EÜR)“, „Depot (Anlage KAP)“, „Hinweise“. Eine Summe der
+  steuerrelevanten Buchungen gibt es nicht: ein Formularwert kommt aus den
+  Belegen.
 - **Fehler und Grenzfälle:** Eine Kennzahl ohne geprüfte Quelle steht
   ohne Nummer. Bei Versicherungen ohne Jahresbescheinigung (Haftpflicht,
   Unfall, Risikoleben, Berufsunfähigkeit, Kranken-Zusatztarife) ist der
@@ -1648,14 +1652,17 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
 
 ### FIN-STR-06 Belegwerte nachlesen
 
-- **Wo:** Knopf „Belegwerte nachlesen“
+- **Wo:** Dokumente › Einstellungen › Verarbeitung, Karte „Belegwerte
+  nachlesen“ (`DOK-VER-04`); nicht mehr auf der Steuerseite
 - **Recht:** `data.manage`
 - **Vorbedingung:** keine
 - **Schritte:**
-  1. Knopf drücken, Rückfrage bestätigen.
-- **Ergebnis:** Backfill-Job liest alle Belege des Jahres neu; bestätigte
-  und korrigierte Werte bleiben.
-- **Fehler und Grenzfälle:** Fortschritt in Admin › Jobs.
+  1. Optional ein Steuerjahr eintragen, „Nachlesen“ drücken.
+- **Ergebnis:** Die noch nicht ausgelesenen Belege (des Jahres oder aller
+  Jahre) werden zum Lesen eingereiht; bestätigte und korrigierte Werte
+  bleiben.
+- **Fehler und Grenzfälle:** Belege ohne lesbare Belegart bleiben offen
+  und werden gezählt.
 - **Test:** –
 
 ---

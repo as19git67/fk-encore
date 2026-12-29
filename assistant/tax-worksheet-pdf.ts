@@ -212,22 +212,6 @@ export function renderTaxWorksheetPdf(w: TaxWorksheet, generatedOn: string): Pro
     }
   }
 
-  if (w.tags.length) {
-    heading(`Steuerrelevante Buchungen ${w.year} nach Tag`);
-    for (const tag of w.tags) {
-      if (pdf.y > 740) pdf.addPage();
-      row(["", `${tag.tag} (${tag.count})`, money(tag.sum)], true);
-      for (const b of tag.bookings.slice(0, 40)) {
-        if (pdf.y > 760) pdf.addPage();
-        row([germanDate(b.date), [b.counterparty, b.purpose].filter(Boolean).join(" · ") || `Buchung ${b.id}`, money(b.amount)]);
-      }
-      if (tag.bookings.length > 40) row(["", `… und ${tag.bookings.length - 40} weitere`, ""]);
-      pdf.moveDown(0.3);
-    }
-    rule();
-    row(["", `Summe aller steuerrelevanten Buchungen (${w.bookingCount})`, money(w.bookingTotal)], true);
-  }
-
   for (const b of w.businesses) {
     heading(`${b.name} – EÜR ${w.year} (${b.tax_section.replace("anlage-", "Anlage ").toUpperCase()})`);
     if (b.exempt === true) {
