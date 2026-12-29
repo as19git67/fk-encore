@@ -153,6 +153,7 @@ function isoDay(d: Date): string {
 
 export interface EodhdProvider extends QuoteProvider, NewsProvider {
   readonly name: "eodhd";
+  readonly metering: NonNullable<NewsProvider["metering"]>;
 }
 
 /** The provider for a token; the allowance defaults to the free plan's. */
@@ -182,7 +183,7 @@ export function createEodhdProvider(token: string, dailyCalls = DEFAULT_DAILY_CA
 
   return {
     name: "eodhd",
-    metering: { resolve: EODHD_COSTS.resolve, news: EODHD_COSTS.news, dailyCalls },
+    metering: { resolve: EODHD_COSTS.resolve, news: EODHD_COSTS.news, quote: EODHD_COSTS.quote, dailyCalls },
     resolve,
 
     async history(symbol: string, range: HistoryRange): Promise<QuoteSeries> {

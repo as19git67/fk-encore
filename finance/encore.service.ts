@@ -38,8 +38,9 @@ import "./depot-model-retry-cron";
 import "./forecast-snapshot-cron";
 // Side-effect: registers the refresh of the held securities' quotes.
 import "./quotes-cron";
+import "./quotes-eod";
 import "./fx";
-import { setNewsProviders, setQuoteFallbacks, setQuoteProvider, type NewsProvider } from "./quote-provider";
+import { setCloseProvider, setNewsProviders, setQuoteFallbacks, setQuoteProvider, type NewsProvider } from "./quote-provider";
 import { yahooQuoteProvider } from "./quote-provider-yahoo";
 import { createYahooNewsProvider } from "./quote-provider-yahoo-news";
 import { onvistaQuoteProvider } from "./quote-provider-onvista";
@@ -69,6 +70,9 @@ import { eodhdFromEnvironment } from "./quote-provider-eodhd-config";
   );
   const news: NewsProvider[] = [];
   if (eodhd) news.push(eodhd);
+  // After the markets shut, EODHD's free plan brings each security's close
+  // (one call each, ahead of the news). FINANCE_EODHD_CLOSES=off keeps its calls for the news.
+  setCloseProvider(eodhd && choice !== "eodhd" && process.env.FINANCE_EODHD_CLOSES !== "off" ? eodhd : null);
   if (process.env.FINANCE_YAHOO_NEWS !== "off") news.push(createYahooNewsProvider());
   setNewsProviders(news);
 }

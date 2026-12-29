@@ -147,3 +147,16 @@ history is kept in our own database so it outlives the provider.
   or a week on the page reads the closes too, so both show a line before
   any minutes are stored, and a day's change is measured against the
   last close.
+
+## Evening closes from EODHD's free plan
+
+When the live sources refuse for days, the charts would stand still. With
+an EODHD token the app asks, on weekdays at 22:30 Berlin time
+(`finance-quotes-closes`, `finance/quotes-eod.ts`), for the close of each
+held security whose close of that day is still missing: one request returns
+the last 31 daily bars. The symbol is searched once (one call) and kept in
+`finance_news_source`; calls are charged against the daily allowance, and
+the news leave one call per held security free (`reserve` in `news.ts`).
+Days another source has already closed keep that close. Switch off with
+`FINANCE_EODHD_CLOSES=off`. Whether the free plan serves a given exchange is
+the plan's matter: a refusal shows in the log as `close fetch failed`.

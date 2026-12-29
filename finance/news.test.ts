@@ -22,7 +22,9 @@ import { activePositions } from "./quotes";
 import {
   QuoteRateLimitedError,
   setNewsProvider,
+  setCloseProvider,
   setNewsProviders,
+  type CloseProvider,
   type NewsItem,
   type NewsProvider,
   type SecurityType,
@@ -101,7 +103,7 @@ function memoryNews(opts: {
   return {
     name: opts.name ?? "memnews",
     calls,
-    metering: opts.dailyCalls === null ? null : { resolve: 1, news: 5, dailyCalls: opts.dailyCalls ?? 20 },
+    metering: opts.dailyCalls === null ? null : { resolve: 1, news: 5, quote: 1, dailyCalls: opts.dailyCalls ?? 20 },
     symbolFromKnown: opts.symbolFromKnown,
     async resolve(id) {
       calls.resolve.push(id.isin ?? "");
@@ -153,6 +155,24 @@ describe("refreshNews", () => {
     expect(stored.map((n) => n.title).sort()).toEqual(["Meldung 1", "Meldung 2"]);
     const [cSource] = await db.select().from(financeNewsSource).where(eq(financeNewsSource.position_key, C));
     expect(cSource).toMatchObject({ symbol: null });
+  });
+
+  it("leaves the calls the evening closes need", async () => {
+    const d = await insertDepot();
+    for (const k of [A, B, C]) await hold(d, k);
+    for (const k of [A, B, C]) await quoteType(k, "equity");
+    const provider = memoryNews({ dailyCalls: 12 });
+    setNewsProvider(provider);
+    // Three securities keep three calls: 12 - 3 = 9 are for the news, so one
+    // resolve and one news request (6) fit, a second pair (6) does not.
+    setCloseProvider(provider as unknown as CloseProvider);
+    try {
+      const stats = await refreshNews(await activePositions([d]), NOW);
+      expect(provider.calls.news).toHaveLength(1);
+      expect(stats.budget_spent).toBe(true);
+    } finally {
+      setCloseProvider(null);
+    }
   });
 
   it("stops when the day's budget is spent and goes on with the longest unasked tomorrow", async () => {
