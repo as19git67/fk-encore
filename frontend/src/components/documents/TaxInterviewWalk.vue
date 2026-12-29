@@ -32,6 +32,7 @@ import {
   stepBefore,
   stepKey,
   valueLabel,
+  worthOf,
 } from '../../utils/taxInterview'
 
 const props = defineProps<{
@@ -85,6 +86,7 @@ const step = computed<InterviewStep | null>(() => {
 const question = computed(() => (walk.value && step.value ? questionOf(walk.value, step.value) : undefined))
 const block = computed(() => (walk.value && step.value ? blockOf(walk.value, step.value) : undefined))
 const proposal = computed(() => (walk.value && step.value ? proposalOf(walk.value, step.value) : undefined))
+const worth = computed(() => (walk.value && step.value ? worthOf(walk.value, step.value) : undefined))
 const who = computed(() => (walk.value && step.value ? scopeLabel(walk.value, step.value.scope) : null))
 const progress = computed(() => progressOf(walk.value?.steps ?? []))
 const percent = computed(() => (progress.value.total ? Math.round((progress.value.answered / progress.value.total) * 100) : 0))
@@ -301,6 +303,14 @@ defineExpose({ reload: load })
         <p v-if="question.help" class="walk__muted">{{ question.help }}</p>
         <p v-if="step.gate" class="walk__muted">Mit „Nein“ überspringt der Durchgang den ganzen Abschnitt.</p>
 
+        <p v-if="worth" class="walk__worth" :class="`walk__worth--${worth.pays === true ? 'pays' : worth.pays === false ? 'not' : 'info'}`" role="note">
+          <i :class="worth.pays === true ? 'pi pi-check-circle' : worth.pays === false ? 'pi pi-minus-circle' : 'pi pi-info-circle'" aria-hidden="true" />
+          <span>
+            <strong>{{ worth.pays === true ? 'Lohnt sich' : worth.pays === false ? 'Wirkt sich voraussichtlich nicht aus' : 'Gut zu wissen' }}:</strong>
+            {{ worth.reason }}
+          </span>
+        </p>
+
         <div v-if="proposal && step.value === null" class="walk__proposal">
           <span>
             Vorschlag: <strong>{{ valueLabel(question, proposal.value) }}</strong>
@@ -483,6 +493,24 @@ defineExpose({ reload: load })
 .walk__question:focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-ring-offset);
+}
+.walk__worth {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--p-text-color);
+}
+.walk__worth i {
+  margin-top: 0.15em;
+}
+.walk__worth--pays i {
+  color: var(--p-tag-success-color);
+}
+.walk__worth--not i,
+.walk__worth--info i {
+  color: var(--p-text-muted-color);
 }
 .walk__proposal {
   display: flex;

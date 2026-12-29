@@ -7,7 +7,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq, inArray, sql } from "drizzle-orm";
 import db from "../db/database";
-import { taxReturnAnswer, userSubjectPersons } from "../db/schema";
+import { documentTaxValue, documents, taxReturnAnswer, userSubjectPersons } from "../db/schema";
 import { buildTaxFormValues } from "./tax-form-values";
 import { loadTaxInterview, saveTaxAnswer } from "./tax-interview-api";
 
@@ -15,6 +15,7 @@ const SINGLE = 991770;
 const FAMILY = 991771;
 const USERS = [SINGLE, FAMILY];
 const YEAR = 2034;
+const BESCHEINIGUNG = 991772;
 
 async function reset() {
   for (const id of USERS) {
@@ -23,6 +24,23 @@ async function reset() {
   }
   await db.delete(taxReturnAnswer).where(inArray(taxReturnAnswer.user_id, USERS));
   await db.delete(userSubjectPersons).where(inArray(userSubjectPersons.user_id, USERS));
+  await db.delete(documents).where(eq(documents.id, BESCHEINIGUNG));
+}
+
+/** A synthetic Jahressteuerbescheinigung of the single user, values in cents. */
+async function bescheinigung(fields: Record<string, number>): Promise<void> {
+  await db.execute(sql`
+    INSERT INTO documents
+      (id, user_id, sha256, original_filename, mime_type, size_bytes, disk_path,
+       status, extracted_text, tax_role, tax_relevant, tax_year, document_type, title)
+    VALUES
+      (${BESCHEINIGUNG}, ${SINGLE}, ${`sha-${BESCHEINIGUNG}`}, 'd.pdf', 'application/pdf', 1, ${`/tmp/d-${BESCHEINIGUNG}.pdf`},
+       'ready', 'Beispieltext', 'beleg', true, ${YEAR}, 'bescheinigung', 'Steuerbescheinigung')`);
+  await db.execute(sql`INSERT INTO document_tax_reading (document_id, evidence_kind) VALUES (${BESCHEINIGUNG}, 'jahressteuerbescheinigung')`);
+  await db.insert(documentTaxValue).values(Object.entries(fields).map(([field, value]) => ({
+    document_id: BESCHEINIGUNG, tax_year: YEAR, owner: "self", evidence_kind: "jahressteuerbescheinigung",
+    field_key: field, value, printed: null, quote: null, page: 1, status: "read" as const, note: null,
+  })));
 }
 
 describe("tax interview", () => {
@@ -123,5 +141,19 @@ describe("tax interview", () => {
 
     const next = await buildTaxFormValues(SINGLE, YEAR + 1, null);
     expect(next.previous?.missing).toEqual(expect.arrayContaining([expect.objectContaining({ key: "werbungskosten.homeoffice_tage", unit: "count", previous_cents: 80 })]));
+  });
+
+  it("says whether the Anlage KAP pays, and proposes the gate from it", async () => {
+    await bescheinigung({ ertraege: 150000, sparer_pauschbetrag: 40000, kapitalertragsteuer: 27000 });
+    let r = await loadTaxInterview(SINGLE, YEAR, null);
+    expect(r.worth.find((w) => w.question === "kapital.gate")).toMatchObject({ scope: "self", pays: true });
+    expect(r.proposals.find((p) => p.question === "kapital.gate")).toMatchObject({ value: true, reason: `Belege ${YEAR}` });
+    expect(r.steps.find((s) => s.question === "kapital.gate")!.deferred).toBe(false);
+
+    // An answer of the user stands; the hint stays beside it.
+    await saveTaxAnswer(SINGLE, YEAR, null, "kapital.gate", "self", false);
+    r = await loadTaxInterview(SINGLE, YEAR, null);
+    expect(r.proposals.find((p) => p.question === "kapital.gate")).toBeUndefined();
+    expect(r.worth.find((w) => w.question === "kapital.gate")?.pays).toBe(true);
   });
 });

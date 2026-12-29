@@ -7,6 +7,7 @@
 import type {
   InterviewBlock,
   InterviewProposal,
+  InterviewWorth,
   InterviewQuestion,
   InterviewStep,
   InterviewValue,
@@ -30,6 +31,12 @@ export function questionOf(walk: TaxInterview, step: InterviewStep): InterviewQu
 export function proposalOf(walk: TaxInterview, step: InterviewStep): InterviewProposal | undefined {
   const key = stepKey(step)
   return walk.proposals.find((p) => stepKey(p) === key)
+}
+
+/** Whether the question's block pays, as the app computes it from the year's values. */
+export function worthOf(walk: TaxInterview, step: InterviewStep): InterviewWorth | undefined {
+  const key = stepKey(step)
+  return walk.worth?.find((w) => stepKey(w) === key)
 }
 
 const euro = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' })

@@ -219,17 +219,23 @@ const CAPPED_KEYS = new Set(["vorsorge.kv_wahlleistungen", "vorsorge.berufsunfae
  * § 10 Abs. 4 EStG: Basis-KV and PV come first against 1.900 € per person
  * with a tax-free subsidy (employee, pensioner, Beihilfe) and 2.800 € for
  * who pays it all alone; spouses assessed jointly share the sum. Whatever
- * the Basis leaves is all the other Vorsorge gets — usually nothing.
+ * the Basis leaves is all the other Vorsorge gets — usually nothing. In
+ * cents, from values by field key and owner.
  */
-function vorsorgeCapNote(joint: boolean, all: readonly FormValue[]): string {
+export function vorsorgeCap(joint: boolean, all: readonly { key: string; owner: string; cents: number }[]): { basis: number; cap: number; subsidised: boolean[] } {
   const persons = joint ? ["self", "spouse"] : ["self"];
-  const of = (keys: readonly string[], owner: string) => all.filter((x) => keys.includes(x.field.key) && x.owner === owner);
-  const assigned = (keys: readonly string[]) => all.filter((x) => keys.includes(x.field.key) && !persons.includes(x.owner) && x.owner !== "return");
+  const of = (keys: readonly string[], owner: string) => all.filter((x) => keys.includes(x.key) && x.owner === owner);
+  const assigned = (keys: readonly string[]) => all.filter((x) => keys.includes(x.key) && !persons.includes(x.owner) && x.owner !== "return");
   const basis = persons.reduce((s, p) => s + of(BASIS_KEYS, p).reduce((t, x) => t + x.cents, 0), 0)
     + assigned(BASIS_KEYS).reduce((t, x) => t + x.cents, 0)
-    - all.filter((x) => x.field.key === "vorsorge.kv_erstattungen").reduce((t, x) => t + x.cents, 0);
+    - all.filter((x) => x.key === "vorsorge.kv_erstattungen").reduce((t, x) => t + x.cents, 0);
   const subsidised = persons.map((p) => of(SUBSIDISED_KEYS, p).some((x) => x.cents > 0));
   const cap = subsidised.reduce((s, sub) => s + (sub ? 190000 : 280000), 0);
+  return { basis, cap, subsidised };
+}
+
+function vorsorgeCapNote(joint: boolean, all: readonly FormValue[]): string {
+  const { basis, cap, subsidised } = vorsorgeCap(joint, all.map((x) => ({ key: x.field.key, owner: x.owner, cents: x.cents })));
   const caps = subsidised.map((sub) => (sub ? "1.900 €" : "2.800 €")).join(" + ");
   if (basis <= 0) {
     return "§ 10 Abs. 4 EStG: wirkt sich nur aus, soweit die Beiträge zur Basis-Kranken- und Pflegeversicherung den Höchstbetrag (1.900 € mit steuerfreiem Zuschuss, sonst 2.800 € je Person) nicht schon ausschöpfen; die sind hier noch nicht erfasst.";

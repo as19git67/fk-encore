@@ -1837,6 +1837,13 @@ export interface InterviewProposal extends InterviewAnswer {
   reason: string
 }
 
+/** Whether a block pays, from the year's values (stage 4); `pays: null` names what it takes. */
+export interface InterviewWorth extends InterviewKey {
+  pays: boolean | null
+  reason: string
+  propose?: boolean
+}
+
 export interface InterviewStep {
   block: string
   question: string
@@ -1857,6 +1864,7 @@ export interface TaxInterview {
   answers: InterviewAnswer[]
   later: InterviewKey[]
   proposals: InterviewProposal[]
+  worth: InterviewWorth[]
   steps: InterviewStep[]
   next: InterviewStep | null
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { InterviewStep, TaxInterview } from '../api/documents'
-import { deferredGates, overview, progressOf, scopeLabel, stepAfter, stepBefore, stepKey, valueLabel } from './taxInterview'
+import { deferredGates, overview, progressOf, scopeLabel, stepAfter, stepBefore, stepKey, valueLabel, worthOf } from './taxInterview'
 
 const s = (question: string, value: InterviewStep['value'] = null, extra: Partial<InterviewStep> = {}): InterviewStep => ({
   block: question.split('.')[0]!,
@@ -62,6 +62,7 @@ const walk = (steps: InterviewStep[], persons = [{ scope: 'self', label: 'Sie' }
   answers: [],
   later: [],
   proposals: [],
+  worth: [],
   steps,
   next: null,
 })
@@ -89,5 +90,14 @@ describe('progress and overview', () => {
 
   it('lists the gates of the closing list', () => {
     expect(deferredGates(steps).map(stepKey)).toEqual(['b.gate|return'])
+  })
+})
+
+describe('worthOf', () => {
+  it('finds the hint of a question and scope', () => {
+    const steps: InterviewStep[] = [{ block: 'b', question: 'b.gate', scope: 'self', gate: true, deferred: false, value: null, later: false }]
+    const w = { ...walk(steps), worth: [{ question: 'b.gate', scope: 'self', pays: false, reason: 'ausgeschöpft' }] }
+    expect(worthOf(w, steps[0]!)?.reason).toBe('ausgeschöpft')
+    expect(worthOf(w, { ...steps[0]!, scope: 'spouse' })).toBeUndefined()
   })
 })
