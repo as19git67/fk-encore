@@ -44,7 +44,7 @@ export interface InterviewQuestion {
   /** The block's scope unless the question is about someone else (church tax per person in the household block). */
   scope?: InterviewScope;
   when?: Condition[];
-  /** For an amount: the form field the answer feeds as a value without a Beleg. */
+  /** For an amount or a count: the form field the answer feeds as a value without a Beleg (kind matching the field's). */
   formKey?: string;
 }
 
@@ -169,9 +169,29 @@ export const INTERVIEW_BLOCKS: readonly InterviewBlock[] = [
         help: "Der Arbeitgeber hat sie ans Finanzamt übermittelt; nur Abweichungen sind einzutragen.",
       }),
       flag("n.pendeln", "Bist du zur ersten Tätigkeitsstätte gefahren?"),
-      { key: "n.entfernung_km", label: "Einfache Entfernung in vollen Kilometern", kind: "count", when: [{ question: "n.pendeln", is: true }] },
-      { key: "n.arbeitstage", label: "An wie vielen Tagen?", kind: "count", when: [{ question: "n.pendeln", is: true }] },
-      { key: "n.homeoffice_tage", label: "An wie vielen Tagen hast du überwiegend zu Hause gearbeitet?", kind: "count" },
+      {
+        key: "n.entfernung_km",
+        label: "Einfache Entfernung in vollen Kilometern",
+        help: "Die kürzeste Straßenverbindung, abgerundet.",
+        kind: "count",
+        when: [{ question: "n.pendeln", is: true }],
+        formKey: "werbungskosten.entfernung_km",
+      },
+      {
+        key: "n.arbeitstage",
+        label: "An wie vielen Tagen?",
+        help: "Nur Tage, an denen du wirklich hingefahren bist; Urlaub, Krankheit und Homeoffice zählen nicht.",
+        kind: "count",
+        when: [{ question: "n.pendeln", is: true }],
+        formKey: "werbungskosten.arbeitstage",
+      },
+      {
+        key: "n.homeoffice_tage",
+        label: "An wie vielen Tagen hast du überwiegend zu Hause gearbeitet?",
+        help: "Nur Tage ohne Fahrt zur ersten Tätigkeitsstätte; das Finanzamt rechnet daraus die Tagespauschale.",
+        kind: "count",
+        formKey: "werbungskosten.homeoffice_tage",
+      },
       flag("n.arbeitsmittel", "Hast du Arbeitsmittel gekauft (Computer, Fachliteratur, Werkzeug)?"),
       flag("n.fortbildung", "Gab es Kosten für Fortbildung?"),
       {
@@ -251,13 +271,40 @@ export const INTERVIEW_BLOCKS: readonly InterviewBlock[] = [
     scope: "return",
     gate: flag("sonstige.gate", "Gab es sonstige Einkünfte, etwa einen privaten Verkauf innerhalb der Haltefrist?"),
     evidenceKinds: [],
-    anlagen: [],
+    anlagen: ["anlage-so"],
     questions: [
       flag("so.immobilie", "Wurde eine Immobilie innerhalb von zehn Jahren nach dem Kauf verkauft?"),
+      {
+        key: "so.immobilie_gewinn",
+        label: "Wie hoch war der Gewinn aus dem Verkauf?",
+        help: "Verkaufspreis abzüglich Anschaffungskosten und Verkaufskosten, zuzüglich der abgezogenen Abschreibung. Ein Verlust kommt mit Minus direkt in den Vordruck.",
+        kind: "amount",
+        scope: "person",
+        when: [{ question: "so.immobilie", is: true }],
+        formKey: "so.grundstueck_gewinn",
+      },
       flag("so.krypto", "Wurden Kryptowährungen oder Gold innerhalb eines Jahres verkauft?"),
+      {
+        key: "so.krypto_gewinn",
+        label: "Wie hoch war der Gewinn aus diesen Verkäufen?",
+        help: "Summe aller Verkäufe innerhalb der Haltefrist. Bleibt sie unter 1.000 € im Jahr, ist sie steuerfrei, gehört aber trotzdem in die Erklärung.",
+        kind: "amount",
+        scope: "person",
+        when: [{ question: "so.krypto", is: true }],
+        formKey: "so.wirtschaftsgut_gewinn",
+      },
       flag("so.unterhalt_erhalten", "Gab es Unterhalt vom früheren Ehegatten, den er als Sonderausgabe abzieht?", {
         when: [{ question: "haushalt.familienstand", is: ["geschieden", "getrennt"] }],
       }),
+      {
+        key: "so.unterhalt_betrag",
+        label: "Wie viel davon zieht er als Sonderausgabe ab?",
+        help: "Der Betrag, dem du in der Anlage U zugestimmt hast.",
+        kind: "amount",
+        scope: "person",
+        when: [{ question: "so.unterhalt_erhalten", is: true }],
+        formKey: "so.unterhalt",
+      },
     ],
   },
   {
@@ -331,7 +378,15 @@ export const INTERVIEW_BLOCKS: readonly InterviewBlock[] = [
       flag("agb.krankheit", "Gab es Krankheitskosten, die keine Kasse erstattet hat?"),
       flag("agb.pflege", "Gab es Pflegekosten?"),
       flag("agb.behinderung", "Hat jemand im Haushalt einen Grad der Behinderung?"),
-      { key: "agb.gdb", label: "Welchen Grad der Behinderung?", kind: "count", when: [{ question: "agb.behinderung", is: true }] },
+      {
+        key: "agb.gdb",
+        label: "Welchen Grad der Behinderung?",
+        help: "Laut Ausweis oder Bescheid; nur für die, die einen haben, sonst leer lassen.",
+        kind: "count",
+        scope: "person",
+        when: [{ question: "agb.behinderung", is: true }],
+        formKey: "agb.grad_der_behinderung",
+      },
       flag("agb.unterhalt", "Habt ihr eine bedürftige Person unterstützt?"),
     ],
   },

@@ -31,7 +31,7 @@ import {
   taxValueSeverity,
   type TaxValueCheckItem,
 } from '../../utils/taxFormValues'
-import type { TaxFormMissing, TaxFormSkipped } from '../../api/assistant'
+import type { TaxFormMissing, TaxFormSkipped, TaxFormUnit } from '../../api/assistant'
 
 const props = defineProps<{
   visible: boolean
@@ -166,6 +166,11 @@ function eur(n: number): string {
 /** The form values' amounts are cents. */
 function cents(n: number): string {
   return formatCurrency((n / 100).toFixed(2))
+}
+
+/** A form value in its unit: euros, or the bare number of days, kilometres or a Grad der Behinderung. */
+function formAmount(n: number, unit: TaxFormUnit): string {
+  return unit === 'count' ? n.toLocaleString('de-DE') : cents(n)
 }
 
 const formGroups = computed(() => groupFormValues(worksheet.value?.form?.values ?? []))
@@ -367,7 +372,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
                     <li v-for="a in v.answers ?? []" :key="a.question">
                       <div class="contrib-head">
                         <span>Angabe im Durchgang</span>
-                        <span class="amount">{{ cents(a.cents) }}</span>
+                        <span class="amount">{{ formAmount(a.cents, v.unit) }}</span>
                       </div>
                       <span class="sub">{{ a.label }}, ohne Beleg</span>
                     </li>
@@ -390,8 +395,8 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
                   <span v-if="v.form_note" class="sub">Vordruck: {{ v.form_note }}</span>
                   <span v-for="n in v.notes" :key="n" class="sub">{{ n }}</span>
                 </td>
-                <td class="num">{{ cents(v.cents) }}</td>
-                <td v-if="worksheet.form?.previous" class="num prev">{{ v.previous_cents === null ? '–' : cents(v.previous_cents) }}</td>
+                <td class="num">{{ formAmount(v.cents, v.unit) }}</td>
+                <td v-if="worksheet.form?.previous" class="num prev">{{ v.previous_cents === null ? '–' : formAmount(v.previous_cents, v.unit) }}</td>
               </tr>
             </tbody>
           </table>
@@ -403,7 +408,7 @@ watch(() => [props.visible, props.year, props.personId] as const, ([visible]) =>
           <ul class="plain">
             <li v-for="m in worksheet.form.previous.missing" :key="`${m.key}|${m.owner_label}`">
               {{ m.anlage_name }} · {{ m.owner_label }}: {{ m.place }} {{ m.label }} —
-              {{ worksheet.form.previous.year }} {{ cents(m.previous_cents) }}
+              {{ worksheet.form.previous.year }} {{ formAmount(m.previous_cents, m.unit) }}
               <template v-for="(d, i) in m.previous_documents" :key="d.document_id">
                 {{ i === 0 ? 'aus ' : ', ' }}<a :href="docHref(d.document_id)" @click="preview($event, d.document_id)">{{ d.document_title }}</a>
               </template>

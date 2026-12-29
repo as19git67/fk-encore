@@ -14,6 +14,8 @@ import { normalizePdfText } from "../finance/pdf-report";
 import type { TaxWorksheet, WorksheetForm } from "./tax-worksheet";
 
 const euroCents = (c: number) => new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(c / 100).replace(/\u00a0/g, " ");
+/** A form value in its unit: euros, or the bare number of days, kilometres or a Grad der Behinderung. */
+const formAmount = (n: number, unit: string | undefined) => (unit === "count" ? new Intl.NumberFormat("de-DE").format(n) : euroCents(n));
 
 export interface SheetRow {
   place: string;
@@ -87,22 +89,22 @@ export function kennzahlSheet(form: WorksheetForm | null): KennzahlSheet {
           })).concat(answers.map((a) => ({
             document: "Angabe im Durchgang",
             part: a.label,
-            amount: euroCents(a.cents),
+            amount: formAmount(a.cents, v.unit),
             state: "Angabe",
           }))),
-          total: euroCents(v.cents),
+          total: formAmount(v.cents, v.unit),
         });
         from = `siehe Anhang ${n}`;
       }
       const marks: string[] = [];
-      if (form.previous && v.previous_cents !== null) marks.push(`Vorjahr ${euroCents(v.previous_cents)}`);
+      if (form.previous && v.previous_cents !== null) marks.push(`Vorjahr ${formAmount(v.previous_cents, v.unit)}`);
       if (!v.checked) marks.push("Kennzahl prüfen");
       if (v.open) marks.push(v.open === v.contributions.length ? "ungeprüft" : `${v.open} ungeprüft`);
       if (v.prefilled) marks.push("vorausgefüllt – nur prüfen");
       rows.push({
         place: v.place,
         label: v.label,
-        value: euroCents(v.cents),
+        value: formAmount(v.cents, v.unit),
         from,
         marks,
         // The prefilled note says the same as the mark.
@@ -112,7 +114,7 @@ export function kennzahlSheet(form: WorksheetForm | null): KennzahlSheet {
     out.groups.push({ title, rows });
   }
   for (const m of form.previous?.missing ?? []) {
-    out.missing.push(`${m.anlage_name} – ${m.owner_label}: ${m.place} ${m.label}, ${form.previous!.year}: ${euroCents(m.previous_cents)}${m.previous_documents.length ? ` (aus ${m.previous_documents.map((d) => d.document_title).join(", ")})` : ""}`);
+    out.missing.push(`${m.anlage_name} – ${m.owner_label}: ${m.place} ${m.label}, ${form.previous!.year}: ${formAmount(m.previous_cents, m.unit)}${m.previous_documents.length ? ` (aus ${m.previous_documents.map((d) => d.document_title).join(", ")})` : ""}`);
   }
   for (const s of form.skipped) {
     out.skipped.push(`${s.document_title} (Nr. ${s.document_id}): ${s.field_label}${s.printed ? ` „${s.printed}“` : ""} – ${s.reason}`);

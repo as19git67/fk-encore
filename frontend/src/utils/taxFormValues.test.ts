@@ -17,6 +17,7 @@ const value = (key: string, anlage: string, owner: string): TaxFormValue => ({
   source: 'Beispiel',
   form_note: null,
   prefilled: false,
+  unit: 'cents',
   cents: 100,
   contributions: [],
   notes: [],

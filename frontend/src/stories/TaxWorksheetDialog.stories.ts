@@ -54,22 +54,46 @@ function worksheet(state: Map<number, { status: TaxValueStatus; cents: number }>
     source: 'Beispiel',
     form_note: null,
     prefilled: false,
+    unit: 'cents',
     cents: contributions.reduce((n, c) => n + c.cents, 0),
     contributions,
     notes: [],
     open: contributions.filter((c) => c.status === 'read').length,
     previous_cents: null,
   }
+  // A count from the guided walk: days, entered as the bare number.
+  const days: TaxFormValue = {
+    key: 'werbungskosten.homeoffice_tage',
+    anlage: 'werbungskosten-n',
+    anlage_name: 'Werbungskosten (Anlage N)',
+    label: 'Kalendertage ganz oder überwiegend im Homeoffice',
+    owner: 'self',
+    owner_label: 'Person A (Sie)',
+    line: 58,
+    kennzahl: '335',
+    place: 'Zeile 58 · Kz 335',
+    checked: true,
+    source: 'Beispiel',
+    form_note: null,
+    prefilled: false,
+    unit: 'count',
+    cents: 96,
+    contributions: [],
+    notes: [],
+    open: 0,
+    previous_cents: 110,
+    answers: [{ question: 'n.homeoffice_tage', label: 'An wie vielen Tagen hast du überwiegend zu Hause gearbeitet?', cents: 96 }],
+  }
   return {
     year: 2024,
     form: {
-      year: 2024, catalogue_year: 2024, exact: true, joint: false, values: [value], skipped: [],
+      year: 2024, catalogue_year: 2024, exact: true, joint: false, values: [value, days], skipped: [],
       documents_read: 3, documents_unread: 0,
       previous: {
         year: 2023,
         missing: [{
           key: 'sonder.spenden', anlage_name: 'Sonderausgaben', label: 'Zuwendungen an steuerbegünstigte Organisationen',
-          owner_label: 'Erklärung', place: 'Zeile 5 · Kz 123', previous_cents: 20000,
+          owner_label: 'Erklärung', place: 'Zeile 5 · Kz 123', unit: 'cents', previous_cents: 20000,
           previous_documents: [{ document_id: 201, document_title: 'Zuwendungsbestätigung 2023', issuer: 'Beispielverein e.V.' }],
           kinds: [{ key: 'zuwendungsbestaetigung', name: 'Zuwendungsbestätigung (Spendenquittung)' }],
         }],

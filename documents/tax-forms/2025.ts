@@ -18,6 +18,8 @@
  * - Anlage AV has no field for the contributions: the provider transmits them.
  * - Zeile 7 of the Anlage Kind (the Familienkasse) is a name, no amount: the
  *   worksheet states it beside the Kindergeld of Zeile 6.
+ * - Anlage V per property: the app has no properties yet, so the guided walk
+ *   feeds none of its lines.
  */
 
 import type { FormField } from "./catalogue";
@@ -50,6 +52,15 @@ const V = edition("Anlage V", "034032_25");
 // Lines 6 and 7 were added later, read from the print 2025AnlKind021NET
 // (September 2025) on 28.12.2026; the FMS site itself was not reachable.
 const KIND_KINDERGELD = "Anlage Kind 2025, Vordruck 034025_25, Druck 2025AnlKind021NET (September 2025), Zeilen 6–7 geprüft am 28.12.2026";
+// Stage 3 of documentation/plans/steuer-durchgang.md: the fields the guided
+// walk fills without a Beleg, read from the prints of the 2025 editions on
+// 29.12.2026 (the FMS site itself was not reachable). A paper Kennzahl is
+// unique per page, not per Anlage: Kz 110 of Zeile 29 (page 2) is not the
+// Kz 110 of Zeile 5 (page 1).
+const N_WEGE = "Anlage N 2025, Vordruck 034027_25, Druck 2025AnlN032NET und 2025AnlN033NET (Oktober 2025), Zeilen 29, 30 und 58 geprüft am 29.12.2026";
+const AGB_GDB = "Anlage Außergewöhnliche Belastungen 2025, Vordruck 035007_25, Druck 2025Anl-agB391NET (September 2025), Zeilen 4 und 7 geprüft am 29.12.2026";
+// The print names no Vordruck number for the Anlage SO.
+const SO = "Anlage SO 2025, Druck 2025AnlSO131NET und 2025AnlSO133NET (September 2025), Zeilen 5, 43 und 58 geprüft am 29.12.2026";
 
 const at = (line: number | null, kennzahl: string | null, source: string, more: Partial<Place> = {}): Place =>
   ({ line, kennzahl, source, ...more });
@@ -64,6 +75,11 @@ const ENTRIES: readonly (Entry & { place?: Place })[] = [
   { key: "n.kirchensteuer", anlage: "anlage-n", label: "Kirchensteuer des Arbeitnehmers", kind: "amount", scope: "person", prefilled: true, place: at(8, "142", N) },
   { key: "werbungskosten.arbeitsmittel", anlage: "werbungskosten-n", label: "Arbeitsmittel", kind: "amount", scope: "person", prefilled: false, place: at(56, "320", N, { formNote: "Summe der Zeilen 54 und 55; die einzelnen Arbeitsmittel stehen dort." }) },
   { key: "werbungskosten.fortbildung", anlage: "werbungskosten-n", label: "Fortbildungskosten", kind: "amount", scope: "person", prefilled: false, place: at(60, "330", N) },
+  // Lines 29, 30 and 58 take days and kilometres: the Finanzamt computes the
+  // Entfernungspauschale and the Homeoffice-Tagespauschale from them.
+  { key: "werbungskosten.arbeitstage", anlage: "werbungskosten-n", label: "Erste Tätigkeitsstätte aufgesucht an Tagen", kind: "count", scope: "person", prefilled: false, place: at(29, "110", N_WEGE, { formNote: "Erste Angabe der Wege zur ersten Tätigkeitsstätte; Art, Ort und Zeitraum in Zeile 27, Arbeitstage je Woche und Urlaubs-, Krankheits- und Heimarbeitstage in Zeile 28." }) },
+  { key: "werbungskosten.entfernung_km", anlage: "werbungskosten-n", label: "Einfache Entfernung in Kilometern", kind: "count", scope: "person", prefilled: false, place: at(30, "111", N_WEGE, { formNote: "Auf volle Kilometer abgerundet; davon mit dem eigenen PKW Zeile 31 (Kz 112), mit Sammelbeförderung Zeile 32 (Kz 113)." }) },
+  { key: "werbungskosten.homeoffice_tage", anlage: "werbungskosten-n", label: "Kalendertage ganz oder überwiegend im Homeoffice", kind: "count", scope: "person", prefilled: false, place: at(58, "335", N_WEGE, { formNote: "Tage, an denen keine erste Tätigkeitsstätte aufgesucht wurde und ein anderer Arbeitsplatz zur Verfügung stand; steht dauerhaft kein anderer Arbeitsplatz zur Verfügung, Zeile 59 (Kz 336). Nicht zusammen mit einem häuslichen Arbeitszimmer (Zeile 57)." }) },
   { key: "werbungskosten.sonstige", anlage: "werbungskosten-n", label: "Weitere Werbungskosten", kind: "amount", scope: "person", prefilled: false, place: at(64, "380", N, { formNote: "Summe der Zeilen 61 bis 63." }) },
 
   // ── Anlage Vorsorgeaufwand ─────────────────────────────────────────────
@@ -114,6 +130,16 @@ const ENTRIES: readonly (Entry & { place?: Place })[] = [
   { key: "agb.krankheitskosten", anlage: "aussergewoehnliche", label: "Krankheitskosten", kind: "amount", scope: "return", prefilled: false, place: at(24, "302", AGB) },
   { key: "agb.krankheitskosten_erstattung", anlage: "aussergewoehnliche", label: "Erhaltene oder zu erwartende Erstattungen zu Krankheitskosten", kind: "amount", scope: "return", prefilled: false, place: at(25, "303", AGB) },
   { key: "agb.pflegekosten", anlage: "aussergewoehnliche", label: "Pflegekosten", kind: "amount", scope: "return", prefilled: false, place: at(27, "304", AGB) },
+
+  // One Vordruck for both spouses: Person A in Zeile 4, Person B in Zeile 7.
+  { key: "agb.grad_der_behinderung", anlage: "aussergewoehnliche", label: "Grad der Behinderung", kind: "count", scope: "person", prefilled: false, place: at(4, "105", AGB_GDB, { kennzahlSpouse: "155", formNote: "Gültigkeit des Ausweises oder Bescheids in derselben Zeile (Kz 100 bis 102, Person B Zeile 7, Kz 150 bis 152); Merkzeichen in den Zeilen 5 und 6 (Person B 8 und 9)." }) },
+
+  // ── Anlage SO ──────────────────────────────────────────────────────────
+  // One Vordruck for both spouses, side by side. The walk takes gains only;
+  // a loss goes onto the form with a minus.
+  { key: "so.unterhalt", anlage: "anlage-so", label: "Unterhaltsleistungen, die der Geber als Sonderausgaben abzieht (laut Anlage U)", kind: "amount", scope: "person", prefilled: false, place: at(5, "146", SO, { kennzahlSpouse: "147", formNote: "Nur so weit, wie der Geber sie mit Zustimmung in der Anlage U abzieht; darin enthaltene Basis-Kranken- und Pflegeversicherung Zeile 6 (Kz 148, Person B 149)." }) },
+  { key: "so.grundstueck_gewinn", anlage: "anlage-so", label: "Gewinn aus der Veräußerung eines Grundstücks", kind: "amount", scope: "person", prefilled: false, place: at(43, "110", SO, { kennzahlSpouse: "111", formNote: "Zurechnung des Betrags aus Zeile 42; Grundstück, Zeitpunkte, Preis, Anschaffungskosten, AfA und Werbungskosten in den Zeilen 34 bis 41." }) },
+  { key: "so.wirtschaftsgut_gewinn", anlage: "anlage-so", label: "Gewinn aus der Veräußerung von Kryptowerten und anderen Wirtschaftsgütern", kind: "amount", scope: "person", prefilled: false, place: at(58, "114", SO, { kennzahlSpouse: "115", formNote: "Zurechnung der Beträge aus den Zeilen 51 und 57; je Veräußerung Bezeichnung, Zeitpunkte, Preis, Anschaffungskosten und Werbungskosten in den Zeilen 46 bis 50 bzw. 52 bis 56, für Kryptowerte mit gesonderter Aufstellung." }) },
 
   // ── Anlage Kind ────────────────────────────────────────────────────────
   { key: "kind.kindergeld_anspruch", anlage: "anlage-kind", label: "Anspruch auf Kindergeld oder vergleichbare Leistungen", kind: "amount", scope: "child", prefilled: false, place: at(6, "15", KIND_KINDERGELD, { formNote: "Der Anspruch für das ganze Jahr, nicht der ausgezahlte Betrag und gleich, an wen er ging. In Zeile 7 die für die Kindergeldfestsetzung zuständige Familienkasse." }) },

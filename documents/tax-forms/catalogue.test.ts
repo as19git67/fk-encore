@@ -57,7 +57,7 @@ describe("catalogue 2025", () => {
   const kz = (key: string) => findFormField(2025, key)!;
 
   it("names the Vordruck every field was checked against", () => {
-    for (const f of fields) expect(f.source, f.key).toMatch(/^Anlage .+ 2025, Vordruck \d{6}[a-z]?_25, (?:FMS-Ausgabe 2025\/4\.1\.1\.0|Druck 2025Anl\w+NET)/);
+    for (const f of fields) expect(f.source, f.key).toMatch(/^Anlage .+ 2025, (?:Vordruck \d{6}[a-z]?_25, )?(?:FMS-Ausgabe 2025\/4\.1\.1\.0|Druck 2025Anl[\w-]+NET)/);
   });
 
   // Pinned as read off the official 2025 Vordrucke: a change here is a change of the form, not of the code.
@@ -76,6 +76,13 @@ describe("catalogue 2025", () => {
     ["agb.krankheitskosten", 24, "302", null],
     ["kind.betreuungskosten", 67, "51", null],
     ["kind.kindergeld_anspruch", 6, "15", null],
+    ["werbungskosten.arbeitstage", 29, "110", null],
+    ["werbungskosten.entfernung_km", 30, "111", null],
+    ["werbungskosten.homeoffice_tage", 58, "335", null],
+    ["agb.grad_der_behinderung", 4, "105", "155"],
+    ["so.unterhalt", 5, "146", "147"],
+    ["so.grundstueck_gewinn", 43, "110", "111"],
+    ["so.wirtschaftsgut_gewinn", 58, "114", "115"],
   ])("%s: Zeile %i, Kz %s (Person B %s)", (key, line, kennzahl, spouse) => {
     expect(kz(key)).toMatchObject({ line, kennzahl, kennzahlSpouse: spouse });
   });
@@ -98,6 +105,12 @@ describe("catalogue 2025", () => {
     expect(kz("vorsorge.kv_wahlleistungen")).toMatchObject({ line: null, kennzahl: null });
     expect(kz("vorsorge.kv_wahlleistungen").formNote).toContain("Zeile 22");
     expect(kz("av.altersvorsorgebeitraege").formNote).toContain("Anbieter");
+  });
+
+  it("takes days, kilometres and the Grad der Behinderung as numbers", () => {
+    for (const key of ["werbungskosten.arbeitstage", "werbungskosten.entfernung_km", "werbungskosten.homeoffice_tage", "agb.grad_der_behinderung"]) {
+      expect(kz(key), key).toMatchObject({ kind: "count", scope: "person" });
+    }
   });
 
   it("fills the Anlage Sonderausgaben once per return", () => {
