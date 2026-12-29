@@ -140,7 +140,25 @@ Always asked: 1, 9, 10, 13. The others sit behind one gate each.
    form with a minus. Left out on purpose: children's details (the Anlage
    Kind asks for facts, not values) and properties (Anlage V per property
    waits until the app knows properties as things of their own).
-4. **"Lohnt sich" for gates**: unused saver allowance, cap of § 10 Abs. 4
-   EStG, reasonable burden of § 33 Abs. 3 EStG.
+4. **"Lohnt sich" for gates** (implemented): the pure `worthHints` in
+   `documents/tax-interview/worth.ts` reads the year's form values (amounts
+   only) and returns, per question and scope, whether a block pays (`pays`
+   true, false, or null for "what it takes") with the numbers in the reason;
+   `GET /documents/tax/interview` returns them as `worth`, and the walk
+   shows them as a line above the proposal. Anlage KAP per person: foreign
+   tax not yet credited, a Verlustbescheinigung, or Kapitalertragsteuer
+   while the Sparer-Pauschbetrag of the year (`finance_saver_allowance`,
+   shared between spouses on a joint return) is not used up means it pays;
+   used up without either means it does not, with the Günstigerprüfung
+   named; for this gate the hint is also the proposal ("Belege <year>",
+   ahead of last year's answer, never over an answer). Further insurances:
+   the Basis-KV/PV against the Höchstbetrag (`vorsorgeCap` in
+   `tax-form-mapping.ts`, the same rule as the worksheet's note). Illness
+   costs (after refunds) against the zumutbare Belastung, stage by stage
+   (`reasonableBurden`, BFH VI R 75/14), with the Gesamtbetrag der Einkünfte
+   estimated from wages minus Werbungskosten (at least the Pauschbetrag):
+   other income only raises the burden, so "wirkt sich nicht aus" holds;
+   without costs the hint names the burden. Without values there is no
+   hint: the app never guesses that something does not pay.
 5. **Check after the walk**: rules, model, status "accepted by the app",
    measured threshold, colour marking in the worksheet.

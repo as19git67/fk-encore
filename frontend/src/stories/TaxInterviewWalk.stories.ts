@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/vue3'
 import { http, HttpResponse } from 'msw'
 import TaxInterviewWalk from '../components/documents/TaxInterviewWalk.vue'
-import type { InterviewBlock, InterviewStep, InterviewValue, TaxInterview } from '../api/documents'
+import type { InterviewBlock, InterviewStep, InterviewValue, InterviewWorth, TaxInterview } from '../api/documents'
 import { defaultHandlers } from './handlers'
 
 /**
@@ -51,7 +51,7 @@ const BLOCKS: InterviewBlock[] = [
 
 type Answers = Map<string, InterviewValue | null>
 
-function walkOf(answers: Answers): TaxInterview {
+function walkOf(answers: Answers, worth: InterviewWorth[] = []): TaxInterview {
   const st = (block: string, question: string, scope = 'return', extra: Partial<InterviewStep> = {}): InterviewStep => {
     const key = `${question}|${scope}`
     const v = answers.get(key)
@@ -61,14 +61,17 @@ function walkOf(answers: Answers): TaxInterview {
   const arbeit = st('arbeit', 'arbeit.gate', 'self', { gate: true })
   steps.push(arbeit)
   if (arbeit.value === true) steps.push(st('arbeit', 'n.arbeitstage', 'self'), st('arbeit', 'n.weitere_werbungskosten', 'self'))
+  // A gate the app proposes from this year's values is asked in its place.
+  const known = (d: InterviewStep) => d.value !== null || worth.some((w) => w.question === d.question && w.propose !== undefined)
   const deferred = ['kapital', 'vermietung'].map((b) => st(b, `${b}.gate`, 'return', { gate: true }))
-  for (const d of deferred) if (d.value !== null) steps.push(d)
-  steps.push(...deferred.filter((d) => d.value === null).map((d) => ({ ...d, deferred: true })))
+  for (const d of deferred) if (known(d)) steps.push(d)
+  steps.push(...deferred.filter((d) => !known(d)).map((d) => ({ ...d, deferred: true })))
   steps.push(st('abschluss', 'abschluss.vollstaendig'))
   const proposals = [
     { question: 'haushalt.familienstand', scope: 'return', value: 'ledig', reason: 'Antwort 2024' },
     { question: 'arbeit.gate', scope: 'self', value: true, reason: 'Beleg 2025: lohnsteuerbescheinigung' },
     { question: 'n.arbeitstage', scope: 'self', value: 210, reason: 'Antwort 2024' },
+    ...worth.flatMap((w) => (w.propose === undefined ? [] : [{ question: w.question, scope: w.scope, value: w.propose, reason: 'Belege 2025' }])),
   ].filter((p) => !answers.has(`${p.question}|${p.scope}`) || answers.get(`${p.question}|${p.scope}`) === null)
   return {
     year: 2025,
@@ -78,21 +81,22 @@ function walkOf(answers: Answers): TaxInterview {
     answers: [...answers].flatMap(([k, value]) => (value === null ? [] : [{ question: k.split('|')[0]!, scope: k.split('|')[1]!, value }])),
     later: [...answers].flatMap(([k, value]) => (value === null ? [{ question: k.split('|')[0]!, scope: k.split('|')[1]! }] : [])),
     proposals,
+    worth,
     steps,
     next: steps.find((s) => s.value === null && !s.later) ?? null,
   }
 }
 
-function handlers(start: [string, InterviewValue | null][] = []) {
+function handlers(start: [string, InterviewValue | null][] = [], worth: InterviewWorth[] = []) {
   const answers: Answers = new Map(start)
   return [
-    http.get('/api/documents/tax/interview', () => HttpResponse.json(walkOf(answers))),
+    http.get('/api/documents/tax/interview', () => HttpResponse.json(walkOf(answers, worth))),
     http.post('/api/documents/tax/interview/answer', async ({ request }) => {
       const body = (await request.json()) as { question: string; scope: string; value: InterviewValue | null; later?: boolean }
       const key = `${body.question}|${body.scope}`
       if (body.value === null && !body.later) answers.delete(key)
       else answers.set(key, body.value)
-      return HttpResponse.json(walkOf(answers))
+      return HttpResponse.json(walkOf(answers, worth))
     }),
     ...defaultHandlers,
   ]
@@ -133,6 +137,25 @@ export const ClosingList: Story = {
         ['haushalt.umzug|return', false],
         ['arbeit.gate|self', false],
       ]),
+    },
+  },
+}
+
+/** "Lohnt sich" from this year's values: the gate proposes "nein" and says why. */
+export const NotWorth: Story = {
+  parameters: {
+    msw: {
+      handlers: handlers(
+        [
+          ['haushalt.familienstand|return', 'ledig'],
+          ['haushalt.umzug|return', false],
+          ['arbeit.gate|self', false],
+        ],
+        [{
+          question: 'kapital.gate', scope: 'return', pays: false, propose: false,
+          reason: 'Der Sparer-Pauschbetrag (1.000 €) ist ausgeschöpft, es ist keine ausländische Steuer offen und keine Verlustbescheinigung da. Lohnt sich nur noch bei einem persönlichen Steuersatz unter 25 % (Günstigerprüfung).',
+        }],
+      ),
     },
   },
 }

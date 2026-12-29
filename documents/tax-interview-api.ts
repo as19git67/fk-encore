@@ -7,17 +7,23 @@
  * last year's answer, a Beleg of the block's kinds in the year (the gate is
  * "ja"), the household (married when a spouse is entered, of age from the
  * birth date). They are never stored as answers: the user says "Stimmt".
+ *
+ * Beside them, `worth` says where a block pays and where it does not, from
+ * the year's form values (stage 4, `tax-interview/worth.ts`); for the Anlage
+ * KAP gate that is also the proposal.
  */
 
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { api, APIError, Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
-import { documentTaxValue, documents, taxReturnAnswer, userSubjectPersons } from "../db/schema";
+import { documentTaxValue, documents, financeSaverAllowance, taxReturnAnswer, userSubjectPersons } from "../db/schema";
+import { allowanceFor } from "../finance/exemption-summary";
 import { requirePermission } from "../user/auth-handler";
-import { isJointReturn } from "./tax-form-values";
+import { buildTaxFormValues, isJointReturn } from "./tax-form-values";
 import { INTERVIEW_BLOCKS, findQuestion, scopeOf, type InterviewBlock } from "./tax-interview/questions";
 import { answerKey, nextStep, walkSteps, type AnswerValue, type WalkStep } from "./tax-interview/walk";
+import { worthHints, type InterviewWorth } from "./tax-interview/worth";
 import { loadUserGroupIds, visibleDocumentsWhere } from "./visibility";
 
 /** Amounts above this are typing errors (10 Mio. €), as for corrected Beleg values. */
@@ -54,6 +60,8 @@ export interface TaxInterviewResponse {
   /** Put off with "Weiß ich noch nicht"; they wait in "Noch offen". */
   later: InterviewKey[];
   proposals: InterviewProposal[];
+  /** Where a block pays and where it does not, with the numbers it rests on. */
+  worth: InterviewWorth[];
   steps: WalkStep[];
   /** The first question still without an answer; null when the walk is through. */
   next: WalkStep | null;
@@ -170,6 +178,22 @@ export function proposalsFor(
   return [...out.values()];
 }
 
+/** What pays, from the year's form values and the Sparer-Pauschbetrag of the year. */
+async function worthOf(userId: number, year: number, personId: number | null, home: Household): Promise<InterviewWorth[]> {
+  const [form, allowances] = await Promise.all([
+    buildTaxFormValues(userId, year, personId),
+    db.select().from(financeSaverAllowance),
+  ]);
+  const allowance = allowanceFor(allowances, year);
+  return worthHints({
+    joint: form.joint,
+    persons: home.persons.map((p) => p.scope),
+    children: home.children.length,
+    values: form.values.filter((v) => v.unit === "cents").map((v) => ({ key: v.key, owner: v.owner, cents: v.cents })),
+    allowance: allowance ? { single: allowance.single_cents, joint: allowance.joint_cents } : null,
+  });
+}
+
 export async function loadTaxInterview(userId: number, year: number, personId: number | null): Promise<TaxInterviewResponse> {
   await checkOwnPerson(userId, personId);
   const [{ answers, later }, { answers: lastYear }, kinds, home] = await Promise.all([
@@ -178,8 +202,14 @@ export async function loadTaxInterview(userId: number, year: number, personId: n
     evidenceKindsOfYear(userId, year, personId),
     household(userId, year, personId),
   ]);
+  const worth = await worthOf(userId, year, personId, home);
   const answered = new Set(answers.map((a) => answerKey(a.question, a.scope)));
-  const proposals = proposalsFor(year, lastYear, kinds, home).filter((p) => !answered.has(answerKey(p.question, p.scope)));
+  // This year's numbers say more than last year's answer.
+  const byKey = new Map(proposalsFor(year, lastYear, kinds, home).map((p) => [answerKey(p.question, p.scope), p]));
+  for (const w of worth) {
+    if (w.propose !== undefined) byKey.set(answerKey(w.question, w.scope), { question: w.question, scope: w.scope, value: w.propose, reason: `Belege ${year}` });
+  }
+  const proposals = [...byKey.values()].filter((p) => !answered.has(answerKey(p.question, p.scope)));
   // A gate the app proposes "ja" for is asked in its place, not in the closing list.
   const known = new Set(proposals.filter((p) => p.value === true).flatMap((p) => {
     const found = findQuestion(p.question);
@@ -200,6 +230,7 @@ export async function loadTaxInterview(userId: number, year: number, personId: n
     answers,
     later,
     proposals,
+    worth,
     steps,
     next: nextStep(steps),
   };
