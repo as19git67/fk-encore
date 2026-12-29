@@ -42,6 +42,9 @@ const VORSORGE = edition("Anlage Vorsorgeaufwand", "034098_25");
 // (2025AnlVor242NET, Oktober 2025) on 27.12.2026.
 const VORSORGE_WEITERE = "Anlage Vorsorgeaufwand 2025, Vordruck 034098_25, FMS-Ausgabe 2025/4.1.1.0 (Druck 2025AnlVor242NET), Zeilen 44–48 geprüft am 27.12.2026";
 const KAP = edition("Anlage KAP", "034024_25");
+// Line 40 was added later, read from a collection of the 2025 Vordrucke
+// (Zeilen 37–42 with Kz 480–485) on 28.12.2026; the FMS site was not reachable.
+const KAP_ANGERECHNET = "Anlage KAP 2025, Vordruck 034024_25, FMS-Ausgabe 2025/4.1.1.0 (Formularsammlung), Zeile 40 geprüft am 28.12.2026";
 const R = edition("Anlage R", "034028_25");
 const AV = edition("Anlage AV", "034011_25");
 const SA = edition("Anlage Sonderausgaben", "035006_25");
@@ -109,6 +112,7 @@ const ENTRIES: readonly (Entry & { place?: Place })[] = [
   { key: "kap.kapitalertragsteuer", anlage: "anlage-kap", label: "Kapitalertragsteuer", kind: "amount", scope: "person", prefilled: false, place: at(37, "480", KAP) },
   { key: "kap.solidaritaetszuschlag", anlage: "anlage-kap", label: "Solidaritätszuschlag", kind: "amount", scope: "person", prefilled: false, place: at(38, "481", KAP) },
   { key: "kap.kirchensteuer", anlage: "anlage-kap", label: "Kirchensteuer zur Kapitalertragsteuer", kind: "amount", scope: "person", prefilled: false, place: at(39, "482", KAP) },
+  { key: "kap.angerechnete_auslaendische_steuer", anlage: "anlage-kap", label: "Angerechnete ausländische Steuern", kind: "amount", scope: "person", prefilled: false, place: at(40, "483", KAP_ANGERECHNET) },
   { key: "kap.auslaendische_steuer", anlage: "anlage-kap", label: "Anrechenbare noch nicht angerechnete ausländische Steuern", kind: "amount", scope: "person", prefilled: false, place: at(41, "484", KAP) },
 
   // ── Anlage R / AV ──────────────────────────────────────────────────────

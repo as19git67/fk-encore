@@ -141,3 +141,84 @@ export default meta
 type Story = StoryObj<typeof TaxWorksheetDialog>
 
 export const UngepruefteWerte: Story = { name: 'Ungeprüfte Werte' }
+
+/**
+ * What a real year brings onto a phone: places without a Kennzahl, last
+ * year's column, file names as titles, quotes and skipped values. The
+ * overflow check runs on it at 360px — nothing may push the dialog sideways.
+ */
+function fullWorksheet(): TaxWorksheet {
+  const long = (id: number): TaxFormContribution => ({
+    ...contribution(id, 'Beiträge zur Haftpflichtversicherung', 18_734),
+    document_title: `Versicherungsbeitragsbescheinigung_Haftpflichtversicherung_2024_${id}.pdf`,
+    evidence_kind_name: 'Versicherungsbeitragsbescheinigung',
+    quote: 'Gesamtbeitrag für den Zeitraum 01.01.2024–31.12.2024 einschließlich Versicherungsteuer',
+    cents: 9_367,
+    basis: 'Summe von 12 Abbuchungen 2024; ab 01.07.2024 monatlich 15,61 €',
+  })
+  const value = (key: string, place: string, label: string): TaxFormValue => ({
+    key,
+    anlage: 'vorsorgeaufwand',
+    anlage_name: 'Anlage Vorsorgeaufwand',
+    label,
+    owner: 'joint',
+    owner_label: 'Person A und Person B (gemeinsam)',
+    line: 50,
+    kennzahl: null,
+    place,
+    checked: false,
+    source: 'Beispiel',
+    form_note: 'Beiträge zu Haftpflicht-, Unfall- und Risikolebensversicherungen gemeinsam mit den übrigen sonstigen Vorsorgeaufwendungen',
+    prefilled: true,
+    unit: 'cents',
+    cents: 18_734,
+    contributions: [long(11), long(12)],
+    notes: ['Höchstbetrag nach § 10 Abs. 4 EStG: 1.900 € je Person, bei Zusammenveranlagung gemeinsam 3.800 €'],
+    open: 2,
+    previous_cents: 1_234_567,
+  })
+  return {
+    year: 2024,
+    form: {
+      year: 2024, catalogue_year: 2024, exact: false, joint: true,
+      values: [
+        value('vorsorge.haftpflicht', 'Zeile 50 (ohne Kennzahl)', 'Haftpflichtversicherungen (ohne Kfz-Haftpflicht)'),
+        value('vorsorge.unfall', 'Kennzahl prüfen', 'Unfallversicherungen'),
+      ],
+      skipped: [{
+        value_id: 30, document_id: 130, field_key: 'betrag',
+        document_title: 'Kassenbon_Baumarkt_Beispielstadt_2024-03-14_Gartenbedarf.pdf',
+        evidence_kind_name: 'Handwerkerrechnung', field_label: 'Arbeitskosten', field_help: null, part_of: null,
+        form_label: null, value_cents: 4_500, printed: '45,00 EUR', quote: null, status: 'rejected',
+        reason: 'bar bezahlt — nach § 35a Abs. 5 EStG nicht begünstigt', note: null, cash_flag_value_id: 31,
+      }],
+      documents_read: 3, documents_unread: 0,
+      previous: {
+        year: 2023,
+        missing: [{
+          key: 'kind.kindergeld', anlage_name: 'Anlage Kind', label: 'Kindergeld für das gesamte Kalenderjahr',
+          owner_label: 'Kind 1', place: 'Zeile 6 · Kz 15', unit: 'cents', previous_cents: 300_000,
+          previous_documents: [{ document_id: 140, document_title: 'Kindergeldbescheid_Familienkasse_Beispielstadt_2023.pdf', issuer: null }],
+          kinds: [],
+        }],
+      },
+    },
+    businesses: [],
+    sections: [{
+      slug: 'vorsorgeaufwand', name: 'Anlage Vorsorgeaufwand', group: 'Vorsorge',
+      documents: [{ id: 111, title: 'Versicherungsbeitragsbescheinigung_Haftpflichtversicherung_2024.pdf', date: '2024-01-15', from: 'Beispiel Versicherung AG', confidence: 0.9 }],
+    }],
+    documentCount: 3,
+    tags: [{ tag: 'Steuer: Haushaltsnahe Dienstleistungen und Handwerkerleistungen', count: 12, sum: -123_456.78 }],
+    bookingCount: 12, bookingTotal: -123_456.78, depot: null,
+    hints: ['Ohne_Leerzeichen_geschriebene_sehr_lange_Hinweise_wie_Dateinamen_2024_Steuerbescheinigung.pdf dürfen den Dialog nicht verbreitern.'],
+  }
+}
+
+export const AufDemHandy: Story = {
+  name: 'Auf dem Handy',
+  parameters: {
+    msw: { handlers: [http.get('/api/assistant/tax-worksheet', () => HttpResponse.json(fullWorksheet())), ...handlers()] },
+    viewport: { defaultViewport: 'mobile1' },
+  },
+}

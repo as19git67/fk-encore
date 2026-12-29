@@ -70,6 +70,8 @@ describe("catalogue 2025", () => {
     ["vorsorge.av_arbeitnehmer", 43, "370", "470"],
     ["kap.ertraege", 7, "410", null],
     ["kap.kapitalertragsteuer", 37, "480", null],
+    ["kap.angerechnete_auslaendische_steuer", 40, "483", null],
+    ["kap.auslaendische_steuer", 41, "484", null],
     ["r.rente_jahresbetrag", 4, "101", null],
     ["sonder.spenden", 5, "123", null],
     ["haushaltsnahe.handwerker", 9, "214", null],

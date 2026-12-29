@@ -141,7 +141,18 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
       { key: "kapitalertragsteuer", label: "Kapitalertragsteuer", kind: "amount", formKey: "kap.kapitalertragsteuer" },
       { key: "solidaritaetszuschlag", label: "Solidaritätszuschlag", kind: "amount", formKey: "kap.solidaritaetszuschlag" },
       { key: "kirchensteuer", label: "Kirchensteuer zur Kapitalertragsteuer", kind: "amount", formKey: "kap.kirchensteuer" },
-      { key: "auslaendische_steuer", label: "Summe der anrechenbaren noch nicht angerechneten ausländischen Steuer", kind: "amount", formKey: "kap.auslaendische_steuer" },
+      {
+        key: "angerechnete_auslaendische_steuer", label: "Summe der angerechneten ausländischen Steuer",
+        hint: "Zeile „Summe der angerechneten ausländischen Steuer“; nie die Zeile „… anrechenbaren noch nicht angerechneten …“",
+        kind: "amount", formKey: "kap.angerechnete_auslaendische_steuer",
+        help: "Ausländische Quellensteuer, die die Bank schon auf die Kapitalertragsteuer angerechnet hat. Sie steht auf der Bescheinigung in einer eigenen Zeile vor der noch nicht angerechneten.",
+      },
+      {
+        key: "auslaendische_steuer", label: "Summe der anrechenbaren noch nicht angerechneten ausländischen Steuer",
+        hint: "Zeile „Summe der anrechenbaren noch nicht angerechneten ausländischen Steuer“; nie die schon angerechnete",
+        kind: "amount", formKey: "kap.auslaendische_steuer",
+        help: "Ausländische Quellensteuer, die die Bank noch nicht anrechnen konnte, etwa weil keine Kapitalertragsteuer mehr anfiel. Das Finanzamt rechnet sie an.",
+      },
     ],
     checks: [
       (v) => atMost(v.gewinne_aktien, v.ertraege, 1, "Gewinn aus Aktienveräußerungen über der Höhe der Kapitalerträge"),
