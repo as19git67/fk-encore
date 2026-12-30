@@ -3,7 +3,6 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Chip from 'primevue/chip'
-import Message from 'primevue/message'
 import Select from 'primevue/select'
 import Tag from 'primevue/tag'
 import PageLayout from '../../components/layout/PageLayout.vue'
@@ -12,6 +11,8 @@ import EmptyState from '../../components/layout/EmptyState.vue'
 import PageSkeleton from '../../components/layout/PageSkeleton.vue'
 import ErrorBanner from '../../components/layout/ErrorBanner.vue'
 import TaxBelegDialog from '../../components/documents/TaxBelegDialog.vue'
+import DocumentPreviewDialog from '../../components/documents/DocumentPreviewDialog.vue'
+import { taxDocumentOpen } from '../../utils/taxDocumentOpen'
 import TaxWorksheet from '../../components/documents/TaxWorksheet.vue'
 import TaxInterviewWalk from '../../components/documents/TaxInterviewWalk.vue'
 import TaxBookingsWithoutBeleg from '../../components/finance/TaxBookingsWithoutBeleg.vue'
@@ -22,7 +23,6 @@ import { openParts, openWalk, REASON_LABEL } from '../../utils/taxOpen'
 import { useListToolbar, useListView } from '../../composables/useListToolbar'
 import type { FilterChip } from '../../components/layout/listToolbar'
 import {
-  backfillTaxValues,
   listSubjectPersons,
   listTaxDocuments,
   listTaxYears,
@@ -33,8 +33,8 @@ import {
   type TaxYearCount,
 } from '../../api/documents'
 import { useAuthStore } from '../../stores/auth'
-import { replaceQuerySlice, updateRouteQuery, waitForPendingQueryUpdate } from '../../utils/routeQueryUpdate'
-import { anchorKey, focusListAnchor, saveListAnchor } from '../../utils/listAnchor'
+import { replaceQuerySlice, updateRouteQuery } from '../../utils/routeQueryUpdate'
+import { anchorKey, focusListAnchor } from '../../utils/listAnchor'
 import type { ListAnchor } from '../../utils/listAnchor'
 
 const route = useRoute()
@@ -89,8 +89,6 @@ const ownReturnPersons = computed(() =>
 const data = ref<ListTaxDocumentsResponse | null>(null)
 const loading = ref(true)
 const error = ref('')
-const info = ref('')
-const readingValues = ref(false)
 /**
  * One tax page with three views (documentation/plans/steuer-ablauf.md,
  * stage 4): the Belege by section, the form ("Formular", the Ausfüllhilfe)
@@ -308,28 +306,6 @@ async function reload() {
   await loadData()
 }
 
-async function onBackfillValues() {
-  if (readingValues.value) return
-  readingValues.value = true
-  info.value = ''
-  error.value = ''
-  try {
-    const res = await backfillTaxValues(selectedYear.value ?? undefined)
-    const scope = selectedYear.value != null ? ` für ${selectedYear.value}` : ''
-    const rest = res.remaining > res.queued
-      ? ` ${res.remaining - res.queued} Beleg(e) ohne lesbare Belegart bleiben offen.`
-      : ''
-    info.value =
-      res.queued === 0
-        ? `Alle Belege${scope} sind bereits ausgelesen.${rest}`
-        : `${res.queued} Beleg(e)${scope} zum Auslesen der Werte eingereiht.${rest}`
-  } catch (err: any) {
-    error.value = err.message || 'Auslesen der Belegwerte fehlgeschlagen'
-  } finally {
-    readingValues.value = false
-  }
-}
-
 /**
  * A card opens the Beleg dialog over the list: kind, year, person, values and
  * payment are fixed right there, and "Nächster Beleg" walks the list. Without
@@ -372,22 +348,26 @@ async function closeBeleg() {
   await nextTick()
   document.querySelector<HTMLElement>(`.document-card[data-doc-id="${id}"]`)?.focus()
 }
-function onCard(event: MouseEvent | KeyboardEvent, sectionSlug: string, docId: number) {
-  const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
-  if (auth.hasPermission('documents.edit') && !modified) {
-    walkIds.value = null
-    belegOpen.value = docId
+/**
+ * A card opens like every document on the tax page (`taxDocumentOpen`): the
+ * Beleg dialog for whoever may edit, else the quick preview; with a modifier
+ * or the middle button the document page in a new tab.
+ */
+const previewId = ref<number | null>(null)
+function onCard(event: MouseEvent | KeyboardEvent, docId: number) {
+  const how = taxDocumentOpen(event as MouseEvent, auth.hasPermission('documents.edit'))
+  if (how === 'tab') {
+    event.preventDefault()
+    const href = router.resolve({ name: 'dokumente-detail', params: { id: String(docId) } }).href
+    window.open(href, '_blank', 'noopener')
     return
   }
-  void openDocument(sectionSlug, docId)
-}
-
-async function openDocument(sectionSlug: string, docId: number) {
-  saveListAnchor(ANCHOR_KEY, { kind: taxAnchorKind(sectionSlug), id: docId })
-  // Wait for any pending filter write so the back arrow's history entry
-  // captures the current year/review filter instead of a stale query.
-  await waitForPendingQueryUpdate(router)
-  router.push({ name: 'dokumente-detail', params: { id: docId } })
+  if (how === 'preview') {
+    previewId.value = docId
+    return
+  }
+  walkIds.value = null
+  belegOpen.value = docId
 }
 
 /**
@@ -462,20 +442,6 @@ onMounted(async () => {
     :anchor-key="ANCHOR_KEY"
     :resolve-anchor="resolveListAnchor"
   >
-    <template #actions>
-      <Button
-        v-if="auth.hasPermission('data.manage')"
-        icon="pi pi-calculator"
-        label="Belegwerte nachlesen"
-        text
-        :loading="readingValues"
-        :title="selectedYear === null
-          ? 'Beträge für die Ausfüllhilfe aus allen noch nicht ausgelesenen Belegen lesen'
-          : `Beträge für die Ausfüllhilfe aus den noch nicht ausgelesenen Belegen ${selectedYear} lesen`"
-        @click="onBackfillValues"
-      />
-    </template>
-
     <template #notice>
       <ErrorBanner v-if="error" :message="error" closable @retry="reload" @close="error = ''" />
       <div
@@ -506,7 +472,6 @@ onMounted(async () => {
         <span class="open-bar__parts">{{ laterCount === 1 ? '1 Frage auf später' : `${laterCount} Fragen auf später` }}</span>
         <Button label="Fortsetzen" icon="pi pi-play" size="small" class="open-bar__go" @click="view.value.value = 'durchgang'" />
       </div>
-      <Message v-if="info" severity="success" @close="info = ''">{{ info }}</Message>
     </template>
 
     <template #toolbar>
@@ -619,8 +584,9 @@ onMounted(async () => {
               tabindex="0"
               :data-doc-id="entry.document.id"
               :data-anchor="anchorKey(taxAnchorKind(sec.slug), entry.document.id)"
-              @click="onCard($event, sec.slug, entry.document.id)"
-              @keydown.enter="onCard($event, sec.slug, entry.document.id)"
+              @click="onCard($event, entry.document.id)"
+              @auxclick.middle="onCard($event, entry.document.id)"
+              @keydown.enter="onCard($event, entry.document.id)"
             >
               <div class="document-icon"><i class="pi pi-file-pdf" /></div>
               <div class="document-body">
@@ -673,6 +639,7 @@ onMounted(async () => {
       </section>
     </div>
     </div>
+    <DocumentPreviewDialog :document-id="previewId" @close="previewId = null" />
     <TaxBelegDialog
       :document-id="belegOpen"
       :remaining="belegRemaining"

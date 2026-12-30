@@ -30,7 +30,7 @@ function yearOf(args: Record<string, unknown>): number {
 export const taxWorksheet: ToolSpec = {
   name: "tax_worksheet",
   kind: "read",
-  summary: "The worksheet for filling in one year's tax return: the values read off the evidence by Anlage, person, Zeile and Kennzahl (summed over the documents, with the law applied, each with the documents it came from and whether the user confirmed it), per Anlage the flagged documents, the bookings marked tax-relevant in the year summed by tag, the depot's income, gains and taxes of the year, and hints (evidence not read yet, values not confirmed, an Anlage that had documents last year but none yet). For the PDF of it, tax_worksheet_pdf.",
+  summary: "The worksheet for filling in one year's tax return: the values read off the evidence by Anlage, person, Zeile and Kennzahl (summed over the documents, with the law applied, each with the documents it came from and whether the user confirmed it), per Anlage the flagged documents, how many bookings of the year are marked tax-relevant, the depot's income, gains and taxes of the year, and hints (evidence not read yet, values not confirmed, an Anlage that had documents last year but none yet). For the PDF of it, tax_worksheet_pdf.",
   permissions: DOCUMENTS,
   source: "hand",
   parameters: {
@@ -67,7 +67,7 @@ export const taxWorksheet: ToolSpec = {
 
 export const taxWorksheetPdf: WriteToolDefinition = {
   name: "tax_worksheet_pdf",
-  summary: "Propose the worksheet for one year's tax return as a PDF ('Ausfüllhilfe Steuer <Jahr>'), stored as a document linked to the flagged documents: the values read off the evidence by Anlage, person, Zeile and Kennzahl for typing into ELSTER, with an appendix per value summed from several documents; then per Anlage the documents, the tax-relevant bookings by tag, the depot's figures and the hints.",
+  summary: "Propose the worksheet for one year's tax return as a PDF ('Ausfüllhilfe Steuer <Jahr>'), stored as a document linked to the flagged documents: the values read off the evidence by Anlage, person, Zeile and Kennzahl for typing into ELSTER, with an appendix per value summed from several documents; then per Anlage the documents, the depot's figures and the hints.",
   permissions: DOCUMENTS,
   parameters: {
     type: "object",

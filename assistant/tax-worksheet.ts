@@ -19,7 +19,6 @@ import type { TaxFormValuesResponse } from "../documents/tax-form-values";
 interface TaxDoc { id: number; title: string | null; original_filename?: string; doc_date: string | null; sender?: string | null; correspondent_display?: string | null }
 interface TaxBucket { slug: string; name: string; group: string; documents: { document: TaxDoc; confidence: number | null; source: string }[] }
 interface TaxListing { year: number | null; total_documents: number; sections: TaxBucket[] }
-interface Booking { id: number; booking_date: string; amount: string; counterparty: string | null; purpose: string | null; tags?: { name: string }[] }
 interface PortfolioYear { year: number; realized: string; sell_count: number; realized_complete: boolean; income: string; dividend_count: number; fees: string; taxes: string }
 
 export interface WorksheetDocument {
@@ -36,13 +35,6 @@ export interface WorksheetSection {
   name: string;
   group: string;
   documents: WorksheetDocument[];
-}
-
-export interface WorksheetTag {
-  tag: string;
-  count: number;
-  sum: number;
-  bookings: { id: number; date: string; amount: number; counterparty: string | null; purpose: string | null }[];
 }
 
 /** One business's EÜR of the year, as the form asks for it under its Anlage. */
@@ -72,10 +64,8 @@ export interface TaxWorksheet {
   businesses: WorksheetBusiness[];
   sections: WorksheetSection[];
   documentCount: number;
-  /** Tax-relevant bookings of the year by tag; a booking with several tags counts under each. */
-  tags: WorksheetTag[];
+  /** How many bookings of the year are marked tax-relevant; their sum by tag was dropped (steuer-ablauf.md, stage 5). */
   bookingCount: number;
-  bookingTotal: number;
   depot: PortfolioYear | null;
   /**
    * The household's Freistellungsaufträge of the year (freistellungsauftraege.md,
@@ -95,7 +85,6 @@ export interface WorksheetExemptionOrders {
 
 /** Said when the values by form field could not be loaded. */
 export const NO_FORM_HINT = "The values read from the documents could not be loaded: take each figure from the document itself.";
-const BOOKING_LIMIT = 500;
 
 function title(d: TaxDoc): string {
   return d.title ?? d.original_filename ?? `#${d.id}`;
@@ -129,29 +118,14 @@ export async function buildTaxWorksheet(input: { year: number; personId?: number
       return { slug: b.slug, name: b.name, group: b.group, documents: docs };
     });
 
-  const tags = new Map<string, WorksheetTag>();
-
   const businesses: WorksheetBusiness[] = [];
   let bookingCount = 0;
-  let bookingTotal = 0;
   let depot: PortfolioYear | null = null;
   let exemptionOrders: WorksheetExemptionOrders | null = null;
   if (mayFinance) {
     try {
-      const res = (await finance.listTransactions({ taxRelevant: true, from: `${year}-01-01`, to: `${year}-12-31`, limit: BOOKING_LIMIT })) as unknown as { items: Booking[]; total: number };
+      const res = (await finance.listTransactions({ taxRelevant: true, from: `${year}-01-01`, to: `${year}-12-31`, limit: 1 })) as unknown as { total: number };
       bookingCount = res.total;
-      for (const t of res.items) {
-        const amount = Number(t.amount);
-        bookingTotal += amount;
-        const names = (t.tags ?? []).map((x) => x.name);
-        for (const name of names.length ? names : ["(ohne Tag)"]) {
-          const entry = tags.get(name) ?? { tag: name, count: 0, sum: 0, bookings: [] };
-          entry.count++;
-          entry.sum += amount;
-          entry.bookings.push({ id: t.id, date: t.booking_date.slice(0, 10), amount, counterparty: t.counterparty, purpose: t.purpose });
-          tags.set(name, entry);
-        }
-      }
     } catch {
       // Finance down: the worksheet still has the documents.
     }
@@ -185,11 +159,6 @@ export async function buildTaxWorksheet(input: { year: number; personId?: number
       depot = null;
     }
   }
-  for (const t of tags.values()) {
-    t.sum = Math.round(t.sum * 100) / 100;
-    t.bookings.sort((a, b) => a.date.localeCompare(b.date));
-  }
-
   const hints: string[] = [];
   if (lastYear) {
     const now = new Set(sections.map((s) => s.slug));
@@ -206,9 +175,7 @@ export async function buildTaxWorksheet(input: { year: number; personId?: number
     businesses,
     sections,
     documentCount: distinct.size,
-    tags: [...tags.values()].sort((a, b) => Math.abs(b.sum) - Math.abs(a.sum)),
     bookingCount,
-    bookingTotal: Math.round(bookingTotal * 100) / 100,
     depot,
     exemptionOrders,
     hints,
@@ -252,12 +219,10 @@ export function worksheetText(w: TaxWorksheet): string {
       out.push(`  ${d.id} | ${d.date ?? "-"} | ${d.title} | ${d.from ?? "-"}${d.confidence !== null ? ` | Anlage ${Math.round(d.confidence * 100)} %` : ""}`);
     }
   }
-  if (w.tags.length) {
-    out.push(`\n== Tax-relevant bookings of ${w.year} by tag (negative = paid) ==`);
-    for (const t of w.tags) out.push(`  ${t.tag}: ${t.count} booking(s), ${eur(t.sum)}`);
-    out.push(`  total: ${eur(w.bookingTotal)} over ${w.bookingCount} booking(s)`);
-  } else if (w.bookingCount === 0) {
+  if (w.bookingCount === 0) {
     out.push(`\nNo booking of ${w.year} is marked tax-relevant.`);
+  } else {
+    out.push(`\n${w.bookingCount} booking(s) of ${w.year} are marked tax-relevant. A form value comes from the evidence above, never from a sum of bookings; for such a sum call transaction_totals with tax_relevant true and the year's dates.`);
   }
   for (const b of w.businesses) {
     out.push(`\n== ${b.name} (${b.tax_section}, EÜR ${w.year}) ==`);

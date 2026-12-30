@@ -1,6 +1,6 @@
 # Tax return with f4mil: one flow for Belege that were not read right
 
-Status: stages 1 to 4 implemented. Analysis with screenshots in the Claude Doc
+Status: all five stages implemented. Analysis with screenshots in the Claude Doc
 "Steuererklärung mit f4mil: Ablauf, Brüche, Vorschlag" (28.12.2026).
 
 ## Problem
@@ -87,6 +87,17 @@ showed that the fixes were spread over the app:
    view; "Fortsetzen" switches to the walk, the walk's "Ausfüllhilfe öffnen"
    to the form. Leaving the form reloads the bar, returning to the Belege
    reloads the list.
-5. **Clean-up**: drop the sum by day, the admin-only "Belegwerte nachlesen" on
-   the user page, the same font sizes in both lists, documents open the same
-   way everywhere.
+5. **Clean-up** (implemented). The sum "Steuerrelevante Buchungen nach Tag"
+   is gone from the form, its PDF and the assistant's `tax_worksheet`; the
+   worksheet keeps only how many bookings are marked (`bookingCount`) and
+   tells the assistant to use `transaction_totals` for a sum. "Belegwerte
+   nachlesen" (admin only) moved from the tax page to Dokumente ›
+   Einstellungen › Verarbeitung (`components/admin/TaxValuesBackfillPanel.vue`).
+   The form uses the type sizes of the view "Belege": parts like its group
+   headings, Anlagen like its sections, rows and meta like its cards.
+   Documents open the same way in every view (`utils/taxDocumentOpen.ts`):
+   a Beleg of the year in the Beleg dialog for whoever may edit, otherwise
+   and for any other document (last year's, the stored PDF) the quick
+   preview; a modifier or the middle button opens the document page in a
+   new tab. Dialogs that link to a document ("Dokument öffnen", the search
+   for a missing Beleg) open it in a new tab, never a dialog over a dialog.

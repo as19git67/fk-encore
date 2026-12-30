@@ -981,7 +981,7 @@ const TAX_FORM = {
 };
 
 describe("tax_worksheet", () => {
-  it("arranges documents per Anlage without amounts, bookings by tag, the depot year and hints", async () => {
+  it("arranges documents per Anlage without amounts, counts the tax-relevant bookings, the depot year and hints", async () => {
     clients.documents.listTaxDocuments
       .mockResolvedValueOnce({
         year: 2025, total_documents: 2,
@@ -1020,9 +1020,10 @@ describe("tax_worksheet", () => {
     expect(out.text).toContain("73 | 2025-06-02 | Rechnung Gartenpflege | Beispiel Gartenbau | Anlage 80 %");
     expect(out.text).not.toContain("recognised");
     expect(clients.documents.getDocumentReceiptSuggestion).not.toHaveBeenCalled();
-    expect(out.text).toContain("Handwerker: 2 booking(s), -1180.00 EUR");
-    expect(out.text).toContain("(ohne Tag): 1 booking(s), -200.00 EUR");
-    expect(out.text).toContain("total: -1380.00 EUR over 3 booking(s)");
+    // The sum by tag was dropped (steuer-ablauf.md, stage 5): only the count, read as a total.
+    expect(clients.finance.listTransactions).toHaveBeenCalledWith(expect.objectContaining({ taxRelevant: true, limit: 1 }));
+    expect(out.text).toContain("3 booking(s) of 2025 are marked tax-relevant.");
+    expect(out.text).not.toContain("Handwerker:");
     expect(out.text).toContain("income (dividends, interest): 120.00 EUR from 4 payment(s); realized gain: 210.00 EUR from 1 sale(s); taxes withheld: 31.60 EUR");
     expect(out.text).toContain("Anlage KAP: 1 document(s) last year, none flagged for 2025 yet.");
     // The documents service did not answer: no figure is invented for the documents.

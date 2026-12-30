@@ -99,7 +99,7 @@ function worksheet(state: Map<number, { status: TaxValueStatus; cents: number }>
         }],
       },
     },
-    businesses: [], sections: [], documentCount: 3, tags: [], bookingCount: 0, bookingTotal: 0, depot: null, hints: [],
+    businesses: [], sections: [], documentCount: 3, bookingCount: 0, depot: null, hints: [],
   }
 }
 
@@ -209,8 +209,7 @@ function fullWorksheet(): TaxWorksheet {
       documents: [{ id: 111, title: 'Versicherungsbeitragsbescheinigung_Haftpflichtversicherung_2024.pdf', date: '2024-01-15', from: 'Beispiel Versicherung AG', confidence: 0.9 }],
     }],
     documentCount: 3,
-    tags: [{ tag: 'Steuer: Haushaltsnahe Dienstleistungen und Handwerkerleistungen', count: 12, sum: -123_456.78 }],
-    bookingCount: 12, bookingTotal: -123_456.78, depot: null,
+    bookingCount: 12, depot: null,
     hints: ['Ohne_Leerzeichen_geschriebene_sehr_lange_Hinweise_wie_Dateinamen_2024_Steuerbescheinigung.pdf dürfen die Seite nicht verbreitern.'],
   }
 }
