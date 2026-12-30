@@ -1,13 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/vue3'
 import { http, HttpResponse } from 'msw'
 import TaxInterviewWalk from '../components/documents/TaxInterviewWalk.vue'
-import type { InterviewBlock, InterviewStep, InterviewValue, InterviewWorth, TaxInterview } from '../api/documents'
+import type { InterviewBlock, InterviewItem, InterviewStep, InterviewValue, InterviewWorth, TaxInterview } from '../api/documents'
 import { defaultHandlers } from './handlers'
 
 /**
  * The guided tax return, one question per screen. The mocked server knows a
  * small part of the catalogue and keeps what is answered, so a round —
- * proposal "Stimmt", a gate, an amount, "Weiß ich noch nicht", the closing
+ * a proposal picked in advance, a gate, an amount, "Weiß ich noch nicht", the closing
  * list — can be played through in the story. Synthetic data only.
  */
 
@@ -31,8 +31,13 @@ const BLOCKS: InterviewBlock[] = [
     key: 'arbeit', number: 3, title: 'Arbeit (Anlage N)', scope: 'person', evidenceKinds: ['lohnsteuerbescheinigung'], anlagen: ['anlage-n'],
     gate: { key: 'arbeit.gate', label: 'Arbeitslohn bezogen?', kind: 'flag' },
     questions: [
+      {
+        key: 'n.alle_arbeitgeber', label: 'Sind das alle Arbeitgeber des Jahres?', kind: 'flag', shows: 'n.bruttoarbeitslohn',
+        help: 'Jedes Arbeitsverhältnis im Jahr hat eine eigene Lohnsteuerbescheinigung.',
+        onNo: 'Lade die fehlende Lohnsteuerbescheinigung unter Dokumente hoch.',
+      },
       { key: 'n.arbeitstage', label: 'Arbeitstage an der ersten Tätigkeitsstätte', kind: 'count' },
-      { key: 'n.weitere_werbungskosten', label: 'Weitere Werbungskosten ohne Beleg', help: 'Etwa Kontoführung, Fachliteratur ohne Rechnung.', kind: 'amount', formKey: 'werbungskosten.sonstige' },
+      { key: 'n.weitere_werbungskosten', label: 'Weitere Werbungskosten', help: 'Je Posten eine Zeile, mit Beleg oder Buchung, wo es eine gibt. Die Kontoführungspauschale von 16 € erkennt das Finanzamt ohne Nachweis an.', kind: 'items', formKey: 'werbungskosten.sonstige' },
     ],
   },
   {
@@ -50,17 +55,25 @@ const BLOCKS: InterviewBlock[] = [
 ]
 
 type Answers = Map<string, InterviewValue | null>
+/** The posts of list answers, by `${question}|${scope}`. */
+const posts = new Map<string, InterviewItem[]>()
+const PAUSCHALE: InterviewItem = { text: 'Kontoführungspauschale', cents: 1600, date: null, document_id: null, transaction_id: null }
 
 function walkOf(answers: Answers, worth: InterviewWorth[] = []): TaxInterview {
   const st = (block: string, question: string, scope = 'return', extra: Partial<InterviewStep> = {}): InterviewStep => {
     const key = `${question}|${scope}`
     const v = answers.get(key)
-    return { block, question, scope, gate: false, deferred: false, value: v ?? null, later: answers.has(key) && v === null, ...extra }
+    const items = posts.get(key)
+    return { block, question, scope, gate: false, deferred: false, value: v ?? null, later: answers.has(key) && v === null, ...(items && v != null ? { items } : {}), ...extra }
   }
   const steps: InterviewStep[] = [st('haushalt', 'haushalt.familienstand'), st('haushalt', 'haushalt.umzug')]
   const arbeit = st('arbeit', 'arbeit.gate', 'self', { gate: true })
   steps.push(arbeit)
-  if (arbeit.value === true) steps.push(st('arbeit', 'n.arbeitstage', 'self'), st('arbeit', 'n.weitere_werbungskosten', 'self'))
+  const employers = [
+    { document_id: 501, title: 'Lohnsteuerbescheinigung 2025 Beispiel GmbH', label: 'Bruttoarbeitslohn', cents: 4200000 },
+    { document_id: 502, title: 'Lohnsteuerbescheinigung 2025 Muster AG', label: 'Bruttoarbeitslohn', cents: 540000 },
+  ]
+  if (arbeit.value === true) steps.push(st('arbeit', 'n.alle_arbeitgeber', 'self', { documents: employers }), st('arbeit', 'n.arbeitstage', 'self'), st('arbeit', 'n.weitere_werbungskosten', 'self'))
   // A gate the app proposes from this year's values is asked in its place.
   const known = (d: InterviewStep) => d.value !== null || worth.some((w) => w.question === d.question && w.propose !== undefined)
   const deferred = ['kapital', 'vermietung'].map((b) => st(b, `${b}.gate`, 'return', { gate: true }))
@@ -71,11 +84,12 @@ function walkOf(answers: Answers, worth: InterviewWorth[] = []): TaxInterview {
     { question: 'haushalt.familienstand', scope: 'return', value: 'ledig', reason: 'Antwort 2024' },
     { question: 'arbeit.gate', scope: 'self', value: true, reason: 'Beleg 2025: lohnsteuerbescheinigung' },
     { question: 'n.arbeitstage', scope: 'self', value: 210, reason: 'Antwort 2024' },
+    { question: 'n.weitere_werbungskosten', scope: 'self', value: 1600, items: [PAUSCHALE], reason: 'ohne Nachweis anerkannt' },
     ...worth.flatMap((w) => (w.propose === undefined ? [] : [{ question: w.question, scope: w.scope, value: w.propose, reason: 'Belege 2025' }])),
   ].filter((p) => !answers.has(`${p.question}|${p.scope}`) || answers.get(`${p.question}|${p.scope}`) === null)
   return {
     year: 2025,
-    persons: [{ scope: 'self', label: 'Sie' }],
+    persons: [{ scope: 'self', label: 'Du' }],
     children: [],
     blocks: BLOCKS,
     answers: [...answers].flatMap(([k, value]) => (value === null ? [] : [{ question: k.split('|')[0]!, scope: k.split('|')[1]!, value }])),
@@ -89,12 +103,16 @@ function walkOf(answers: Answers, worth: InterviewWorth[] = []): TaxInterview {
 
 function handlers(start: [string, InterviewValue | null][] = [], worth: InterviewWorth[] = []) {
   const answers: Answers = new Map(start)
+  posts.clear()
   return [
     http.get('/api/documents/tax/interview', () => HttpResponse.json(walkOf(answers, worth))),
     http.post('/api/documents/tax/interview/answer', async ({ request }) => {
-      const body = (await request.json()) as { question: string; scope: string; value: InterviewValue | null; later?: boolean }
+      const body = (await request.json()) as { question: string; scope: string; value: InterviewValue | null; later?: boolean; items?: InterviewItem[] }
       const key = `${body.question}|${body.scope}`
-      if (body.value === null && !body.later) answers.delete(key)
+      if (body.items) {
+        posts.set(key, body.items)
+        answers.set(key, body.items.reduce((sum, i) => sum + i.cents, 0))
+      } else if (body.value === null && !body.later) answers.delete(key)
       else answers.set(key, body.value)
       return HttpResponse.json(walkOf(answers, worth))
     }),
@@ -114,7 +132,20 @@ type Story = StoryObj<typeof TaxInterviewWalk>
 /** The first question, with last year's answer as the proposal. */
 export const Start: Story = { parameters: { msw: { handlers: handlers() } } }
 
-/** An amount without a Beleg, in the middle of the walk. */
+/** Two employers' Lohnsteuerbescheinigungen, asked whether that is all. */
+export const Employers: Story = {
+  parameters: {
+    msw: {
+      handlers: handlers([
+        ['haushalt.familienstand|return', 'ledig'],
+        ['haushalt.umzug|return', false],
+        ['arbeit.gate|self', true],
+      ]),
+    },
+  },
+}
+
+/** A list of posts, the Kontoführungspauschale already in it, in the middle of the walk. */
 export const Amount: Story = {
   parameters: {
     msw: {
@@ -122,6 +153,7 @@ export const Amount: Story = {
         ['haushalt.familienstand|return', 'ledig'],
         ['haushalt.umzug|return', false],
         ['arbeit.gate|self', true],
+        ['n.alle_arbeitgeber|self', true],
         ['n.arbeitstage|self', 210],
       ]),
     },

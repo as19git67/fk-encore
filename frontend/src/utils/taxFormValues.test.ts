@@ -21,7 +21,7 @@ const value = (key: string, anlage: string, owner: string): TaxFormValue => ({
   anlage_name: `Anlage ${anlage}`,
   label: key,
   owner,
-  owner_label: owner === 'self' ? 'Person A (Sie)' : 'Person B (Ehegatte)',
+  owner_label: owner === 'self' ? 'Person A (du)' : 'Person B (Ehegatte)',
   line: 1,
   kennzahl: '100',
   place: 'Zeile 1 · Kz 100',
@@ -46,9 +46,9 @@ describe('groupFormValues', () => {
       value('v.a', 'vorsorge', 'self'),
     ])
     expect(groups.map((g) => [g.anlage, g.owner, g.values.map((v) => v.key)])).toEqual([
-      ['Anlage n', 'Person A (Sie)', ['n.a', 'n.b']],
+      ['Anlage n', 'Person A (du)', ['n.a', 'n.b']],
       ['Anlage n', 'Person B (Ehegatte)', ['n.a']],
-      ['Anlage vorsorge', 'Person A (Sie)', ['v.a']],
+      ['Anlage vorsorge', 'Person A (du)', ['v.a']],
     ])
   })
 })

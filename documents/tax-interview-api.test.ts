@@ -9,7 +9,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 import db from "../db/database";
 import { documentTaxValue, documents, taxReturnAnswer, userSubjectPersons } from "../db/schema";
 import { buildTaxFormValues } from "./tax-form-values";
-import { loadTaxInterview, saveTaxAnswer } from "./tax-interview-api";
+import { documentsOf, loadTaxInterview, proposalsFor, saveTaxAnswer } from "./tax-interview-api";
 
 const SINGLE = 991770;
 const FAMILY = 991771;
@@ -55,7 +55,11 @@ describe("tax interview", () => {
     expect(r.persons.map((p) => p.scope)).toEqual(["self"]);
     expect(r.next).toMatchObject({ question: "haushalt.familienstand", scope: "return" });
     expect(r.steps.filter((s) => s.deferred).length).toBe(9);
-    expect(r.proposals).toEqual([]);
+    // Only the Kontoführungspauschale, which needs no proof.
+    expect(r.proposals).toEqual([{
+      question: "n.weitere_werbungskosten", scope: "self", value: 1600, reason: "ohne Nachweis anerkannt",
+      items: [{ text: "Kontoführungspauschale", cents: 1600, date: null, document_id: null, transaction_id: null }],
+    }]);
   });
 
   it("stores, changes and removes an answer, and moves on", async () => {
@@ -83,7 +87,7 @@ describe("tax interview", () => {
     await expect(saveTaxAnswer(SINGLE, YEAR, null, "haushalt.familienstand", "return", "kompliziert")).rejects.toThrow(/one of/);
     await expect(saveTaxAnswer(SINGLE, YEAR, null, "arbeit.gate", "self", 1)).rejects.toThrow(/true or false/);
     await expect(saveTaxAnswer(SINGLE, YEAR, null, "arbeit.gate", "spouse", true)).rejects.toThrow(/not spouse/);
-    await expect(saveTaxAnswer(SINGLE, YEAR, null, "n.weitere_werbungskosten", "self", 12.5)).rejects.toThrow(/cents/);
+    await expect(saveTaxAnswer(SINGLE, YEAR, null, "so.immobilie_gewinn", "self", 12.5)).rejects.toThrow(/cents/);
     await expect(saveTaxAnswer(SINGLE, YEAR, null, "gibt.es.nicht", "return", true)).rejects.toThrow(/unknown question/);
   });
 
@@ -91,32 +95,74 @@ describe("tax interview", () => {
     await db.insert(userSubjectPersons).values([
       { user_id: FAMILY, full_name: "Partner Beispiel", relation_tag: "ehepartner", relation_kind: "spouse" },
       { user_id: FAMILY, full_name: "Kind Beispiel", relation_tag: "kind", relation_kind: "child", birth_date: "2014-05-01" },
+      { user_id: FAMILY, full_name: "Dezember Beispiel", relation_tag: "kind", relation_kind: "child", birth_date: `${YEAR - 18}-12-31` },
+      { user_id: FAMILY, full_name: "Jung Beispiel", relation_tag: "kind", relation_kind: "child", birth_date: `${YEAR - 17}-01-01` },
     ]);
     await saveTaxAnswer(FAMILY, YEAR - 1, null, "vorsorge.kv_art", "spouse", "gesetzlich");
     const r = await loadTaxInterview(FAMILY, YEAR, null);
     const [child] = await db.select({ id: userSubjectPersons.id }).from(userSubjectPersons)
       .where(eq(userSubjectPersons.full_name, "Kind Beispiel"));
     expect(r.persons.map((p) => p.scope)).toEqual(["self", "spouse"]);
-    expect(r.children).toEqual([{ scope: `child:${child!.id}`, label: "Kind Beispiel" }]);
+    expect(r.children).toContainEqual({ scope: `child:${child!.id}`, label: "Kind" });
     const proposal = (q: string, scope: string) => r.proposals.find((p) => p.question === q && p.scope === scope);
     expect(proposal("haushalt.familienstand", "return")?.value).toBe("verheiratet");
     expect(proposal("kinder.gate", "return")?.value).toBe(true);
     expect(proposal("kind.volljaehrig", `child:${child!.id}`)?.value).toBe(true);
+    // The year of the 18th birthday counts as of age, even on 31 December.
+    const scopeOf = (name: string) => r.children.find((c) => c.label === name)!.scope;
+    expect(proposal("kind.volljaehrig", scopeOf("Dezember"))?.value).toBe(true);
+    expect(proposal("kind.volljaehrig", scopeOf("Jung"))?.value).toBe(false);
     expect(proposal("vorsorge.kv_art", "spouse")).toMatchObject({ value: "gesetzlich", reason: `Antwort ${YEAR - 1}` });
     // The gate the app proposes "ja" for is asked in its place.
     expect(r.steps.find((s) => s.question === "kinder.gate")!.deferred).toBe(false);
   });
 
-  it("feeds an amount without a Beleg into the worksheet, and next year's missing list", async () => {
+  it("feeds the posts of a list into the worksheet, each under its text, and next year's missing list", async () => {
     await saveTaxAnswer(SINGLE, YEAR, null, "arbeit.gate", "self", true);
-    await saveTaxAnswer(SINGLE, YEAR, null, "n.weitere_werbungskosten", "self", 1600);
+    const r = await saveTaxAnswer(SINGLE, YEAR, null, "n.weitere_werbungskosten", "self", null, false, [
+      { text: " Kontoführungspauschale ", cents: 1600, date: null, document_id: null, transaction_id: null },
+      { text: "Fachbuch", cents: 3990, date: `${YEAR}-03-14`, document_id: null, transaction_id: null },
+    ]);
+    const step = r.steps.find((s) => s.question === "n.weitere_werbungskosten");
+    expect(step).toMatchObject({ value: 5590 });
+    expect(step!.items!.map((i) => i.text)).toEqual(["Kontoführungspauschale", "Fachbuch"]);
+    expect(r.proposals.find((p) => p.question === "n.weitere_werbungskosten")).toBeUndefined();
+
     const form = await buildTaxFormValues(SINGLE, YEAR, null);
     const v = form.values.find((x) => x.key === "werbungskosten.sonstige");
-    expect(v).toMatchObject({ owner: "self", cents: 1600, contributions: [], open: 0 });
-    expect(v!.answers).toEqual([{ question: "n.weitere_werbungskosten", label: expect.any(String), cents: 1600 }]);
+    expect(v).toMatchObject({ owner: "self", cents: 5590, contributions: [], open: 0 });
+    expect(v!.answers).toEqual([
+      { question: "n.weitere_werbungskosten", label: "Kontoführungspauschale", cents: 1600 },
+      { question: "n.weitere_werbungskosten", label: "Fachbuch", cents: 3990 },
+    ]);
 
     const next = await buildTaxFormValues(SINGLE, YEAR + 1, null);
-    expect(next.previous?.missing).toEqual([expect.objectContaining({ key: "werbungskosten.sonstige", previous_cents: 1600, kinds: [] })]);
+    expect(next.previous?.missing).toEqual([expect.objectContaining({ key: "werbungskosten.sonstige", previous_cents: 5590, kinds: [] })]);
+    // Last year's posts are no proposal: only the Pauschale is.
+    const later = await loadTaxInterview(SINGLE, YEAR + 1, null);
+    expect(later.proposals.find((p) => p.question === "n.weitere_werbungskosten")?.items).toHaveLength(1);
+  });
+
+  it("keeps an amount stored before the question took posts as one post, and refuses bad posts", async () => {
+    await db.insert(taxReturnAnswer).values({ user_id: SINGLE, tax_return_person_id: null, tax_year: YEAR, question_key: "n.weitere_werbungskosten", scope: "self", value: 1600 });
+    const r = await loadTaxInterview(SINGLE, YEAR, null);
+    expect(r.answers.find((a) => a.question === "n.weitere_werbungskosten")).toMatchObject({
+      value: 1600, items: [{ text: "Weitere Werbungskosten", cents: 1600 }],
+    });
+    const form = await buildTaxFormValues(SINGLE, YEAR, null);
+    expect(form.values.find((x) => x.key === "werbungskosten.sonstige")?.cents).toBe(1600);
+
+    const post = (p: Partial<{ text: string; cents: number; date: string | null }>) =>
+      saveTaxAnswer(SINGLE, YEAR, null, "n.weitere_werbungskosten", "self", null, false, [
+        { text: "Fachbuch", cents: 100, date: null, document_id: null, transaction_id: null, ...p },
+      ]);
+    await expect(post({ text: "  " })).rejects.toThrow(/text/);
+    await expect(post({ cents: 0 })).rejects.toThrow(/cents/);
+    await expect(post({ date: "14.03." })).rejects.toThrow(/date/);
+    await expect(saveTaxAnswer(SINGLE, YEAR, null, "n.weitere_werbungskosten", "self", 1600)).rejects.toThrow(/items/);
+    // An empty list is an answer: no further costs.
+    const none = await saveTaxAnswer(SINGLE, YEAR, null, "n.weitere_werbungskosten", "self", null, false, []);
+    expect(none.answers.find((a) => a.question === "n.weitere_werbungskosten")).toMatchObject({ value: 0, items: [] });
   });
 
   it("feeds days, kilometres and the Grad der Behinderung as numbers, and gains into the Anlage SO", async () => {
@@ -155,5 +201,46 @@ describe("tax interview", () => {
     r = await loadTaxInterview(SINGLE, YEAR, null);
     expect(r.proposals.find((p) => p.question === "kapital.gate")).toBeUndefined();
     expect(r.worth.find((w) => w.question === "kapital.gate")?.pays).toBe(true);
+  });
+});
+
+describe("employers in the walk", () => {
+  const home = {
+    persons: [{ scope: "self", label: "Person A (du)" }, { scope: "spouse", label: "Person B (Ehegatte)" }],
+    children: [],
+    churchTax: new Map<string, number | null>(),
+  };
+  const gates = (kinds: Map<string, Set<string>>) =>
+    proposalsFor(2034, [], kinds, home).filter((p) => p.question === "arbeit.gate").map((p) => p.scope);
+
+  it("answers the Arbeitslohn gate only for the person whose Lohnsteuerbescheinigung it is", () => {
+    expect(gates(new Map([["lohnsteuerbescheinigung", new Set(["self"])]]))).toEqual(["self"]);
+    expect(gates(new Map([["lohnsteuerbescheinigung", new Set(["self", "spouse"])]]))).toEqual(["self", "spouse"]);
+    // Not yet assigned to a person: it may be either.
+    expect(gates(new Map([["lohnsteuerbescheinigung", new Set(["none"])]]))).toEqual(["self", "spouse"]);
+  });
+
+  it("lists every employer's Bescheinigung of the person, one line per document", () => {
+    const value = (owner: string, contributions: { document_id: number; document_title: string; cents: number }[]) =>
+      ({ key: "n.bruttoarbeitslohn", owner, label: "Bruttoarbeitslohn", contributions }) as never;
+    const form = {
+      values: [
+        value("self", [
+          { document_id: 1, document_title: "Lohnsteuerbescheinigung Beispiel GmbH", cents: 3000000 },
+          { document_id: 2, document_title: "Lohnsteuerbescheinigung Muster AG", cents: 450000 },
+        ]),
+        value("spouse", [{ document_id: 3, document_title: "Lohnsteuerbescheinigung Test KG", cents: 2500000 }]),
+      ],
+    };
+    expect(documentsOf(form, "n.bruttoarbeitslohn", "self")).toEqual([
+      { document_id: 1, title: "Lohnsteuerbescheinigung Beispiel GmbH", label: "Bruttoarbeitslohn", cents: 3000000 },
+      { document_id: 2, title: "Lohnsteuerbescheinigung Muster AG", label: "Bruttoarbeitslohn", cents: 450000 },
+    ]);
+    expect(documentsOf(form, "n.bruttoarbeitslohn", "spouse").map((d) => d.document_id)).toEqual([3]);
+  });
+
+  it("does not carry last year's \"all employers\" over", () => {
+    const last = [{ question: "n.alle_arbeitgeber", scope: "self", value: true }];
+    expect(proposalsFor(2034, last, new Map(), home).find((p) => p.question === "n.alle_arbeitgeber")).toBeUndefined();
   });
 });

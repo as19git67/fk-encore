@@ -173,8 +173,8 @@ describe("values by form field", () => {
     await addSpouse();
     expect(await isJointReturn(USER, YEAR, null)).toBe(true);
     const r = await buildTaxFormValues(USER, YEAR);
-    expect(r.values.find((v) => v.key === "vorsorge.rv_arbeitnehmer")).toMatchObject({ owner: "spouse", owner_label: "Person B (Ehegatte)", kennzahl: "400", place: "Zeile 4 · Kz 400" });
-    expect(r.values.find((v) => v.key === "n.bruttoarbeitslohn")!.owner_label).toBe("Person A (Sie)");
+    expect(r.values.find((v) => v.key === "vorsorge.rv_arbeitnehmer")).toMatchObject({ owner: "spouse", owner_label: "Person B (Erika)", kennzahl: "400", place: "Zeile 4 · Kz 400" });
+    expect(r.values.find((v) => v.key === "n.bruttoarbeitslohn")!.owner_label).toBe("Person A (du)");
     expect(r.joint).toBe(true);
   });
 
@@ -363,8 +363,8 @@ describe("last year beside this year", () => {
 
 describe("ownerLabel", () => {
   it("names the owners as the forms do", () => {
-    expect(ownerLabel("self", true)).toBe("Person A (Sie)");
-    expect(ownerLabel("self", false)).toBe("Sie");
+    expect(ownerLabel("self", true)).toBe("Person A (du)");
+    expect(ownerLabel("self", false)).toBe("Du");
     expect(ownerLabel("spouse", true)).toBe("Person B (Ehegatte)");
     expect(ownerLabel("return", true)).toBe("Gemeinsam");
     expect(ownerLabel("child:7", false, new Map([["child:7", "Kind Beispiel"]]))).toBe("Kind Beispiel");

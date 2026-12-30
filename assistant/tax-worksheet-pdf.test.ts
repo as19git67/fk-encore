@@ -18,7 +18,7 @@ const contribution = (id: number, title: string, cents: number, status: Contribu
 
 const value = (over: Partial<FormValue>): FormValue => ({
   key: "n.bruttoarbeitslohn", anlage: "anlage-n", anlage_name: "Anlage N", label: "Bruttoarbeitslohn",
-  owner: "self", owner_label: "Person A (Sie)", line: 5, kennzahl: "110", place: "Zeile 5 · Kz 110", checked: true,
+  owner: "self", owner_label: "Person A (du)", line: 5, kennzahl: "110", place: "Zeile 5 · Kz 110", checked: true,
   source: "Anlage N 2025", form_note: null, prefilled: false, unit: "cents", cents: 0, contributions: [], notes: [], open: 0, previous_cents: null, answers: [],
   ...over,
 });
@@ -44,9 +44,9 @@ describe("kennzahlSheet", () => {
 
   it("groups by Anlage and person and lists the fields in the order of the form", () => {
     expect(sheet.groups.map((g) => [g.title, g.rows.map((r) => r.place)])).toEqual([
-      ["Anlage N – Person A (Sie)", ["Zeile 5 · Kz 110", "Zeile 6 · Kz 140"]],
-      ["Anlage KAP – Person A (Sie)", ["Zeile 12 · Kz 415", "Zeile 13 · Kz 416"]],
-      ["Vorsorgeaufwand – Person A (Sie)", ["siehe Hinweis zum Vordruck"]],
+      ["Anlage N – Person A (du)", ["Zeile 5 · Kz 110", "Zeile 6 · Kz 140"]],
+      ["Anlage KAP – Person A (du)", ["Zeile 12 · Kz 415", "Zeile 13 · Kz 416"]],
+      ["Vorsorgeaufwand – Person A (du)", ["siehe Hinweis zum Vordruck"]],
     ]);
   });
 
@@ -56,7 +56,7 @@ describe("kennzahlSheet", () => {
     expect(lohnsteuer).toMatchObject({ value: "7.950,40 €", from: "Lohnsteuerbescheinigung Beispiel GmbH", marks: [] });
     expect(sheet.appendix).toEqual([{
       n: 1,
-      title: "Zeile 5 · Kz 110 Bruttoarbeitslohn – Person A (Sie)",
+      title: "Zeile 5 · Kz 110 Bruttoarbeitslohn – Person A (du)",
       lines: [
         { document: "Lohnsteuerbescheinigung Beispiel GmbH (Nr. 1)", part: "Bruttoarbeitslohn", amount: "30.000,00 €", state: "ungeprüft" },
         { document: "Lohnsteuerbescheinigung Muster AG (Nr. 2)", part: "Bruttoarbeitslohn", amount: "12.000,00 €", state: "bestätigt" },
@@ -115,7 +115,7 @@ describe("renderTaxWorksheetPdf", () => {
   it("lists the values by Kennzahl and the appendix", async () => {
     const t = await text(await renderTaxWorksheetPdf(worksheet(FORM), "2026-10-19"));
     expect(t).toContain("Zusammenveranlagung");
-    expect(t).toContain("Anlage N – Person A (Sie)");
+    expect(t).toContain("Anlage N – Person A (du)");
     expect(t).toContain("Zeile 5 · Kz 110");
     expect(t).toContain("42.000,00 €");
     expect(t).toContain("siehe Anhang 1");

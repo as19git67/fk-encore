@@ -966,7 +966,7 @@ const TAX_FORM = {
   values: [
     {
       key: "n.bruttoarbeitslohn", anlage: "anlage-n", anlage_name: "Anlage N — Nichtselbstständige Arbeit", label: "Bruttoarbeitslohn",
-      owner: "self", owner_label: "Person A (Sie)", line: 5, kennzahl: "110", place: "Zeile 5 · Kz 110", checked: true, source: "Anlage N 2025", form_note: null,
+      owner: "self", owner_label: "Person A (du)", line: 5, kennzahl: "110", place: "Zeile 5 · Kz 110", checked: true, source: "Anlage N 2025", form_note: null,
       prefilled: true, cents: 4820000, notes: ["Vom Finanzamt elektronisch vorausgefüllt: nur prüfen."], open: 1, previous_cents: 4600000,
       contributions: [{ value_id: 1, document_id: 71, document_title: "Lohnsteuerbescheinigung 2025", evidence_kind: "lohnsteuerbescheinigung", evidence_kind_name: "Lohnsteuerbescheinigung", field_label: "Bruttoarbeitslohn", cents: 4820000, value_cents: 4820000, printed: "48.200,00", quote: null, page: 1, status: "read", note: null }],
     },
@@ -1046,7 +1046,7 @@ describe("tax_worksheet", () => {
     const out = await tool("tax_worksheet").run({ year: 2025 }, ctx());
     expect(clients.documents.getTaxFormValues).toHaveBeenCalledWith({ year: 2025, tax_return_person: undefined });
     expect(out.text).toContain("== Values by form field (joint assessment; form 2025) ==");
-    expect(out.text).toContain("  Anlage N — Nichtselbstständige Arbeit — Person A (Sie)\n    Zeile 5 · Kz 110 | Bruttoarbeitslohn | 48200.00 EUR | 2024: 46000.00 EUR | 1 unconfirmed | prefilled by the Finanzamt, check only");
+    expect(out.text).toContain("  Anlage N — Nichtselbstständige Arbeit — Person A (du)\n    Zeile 5 · Kz 110 | Bruttoarbeitslohn | 48200.00 EUR | 2024: 46000.00 EUR | 1 unconfirmed | prefilled by the Finanzamt, check only");
     expect(out.text).toContain("Had a value in 2024, none yet in 2025:\n    Sonderausgaben — Gemeinsam | Zeile 5 · Kz 123 | Zuwendungen an steuerbegünstigte Organisationen | 2024: 200.00 EUR from document 8 (Zuwendungsbestätigung Beispielverein)");
     expect(out.text).toContain("1 field(s) had a value in 2024 but none yet in 2025 (Zuwendungen an steuerbegünstigte Organisationen): check whether evidence is still missing.");
     expect(out.text).toContain("from document 71 (Lohnsteuerbescheinigung 2025, Lohnsteuerbescheinigung): Bruttoarbeitslohn 48200.00 EUR, unconfirmed, page 1");

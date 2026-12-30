@@ -17,18 +17,22 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import { api, APIError, Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
-import { documentTaxValue, documents, financeSaverAllowance, taxReturnAnswer, userSubjectPersons } from "../db/schema";
+import { documentTaxValue, documents, financeSaverAllowance, financeTransaction, taxReturnAnswer, userSubjectPersons } from "../db/schema";
+import { readableFinanceAccountIds } from "../finance/account-acl";
 import { allowanceFor } from "../finance/exemption-summary";
 import { requirePermission } from "../user/auth-handler";
-import { buildTaxFormValues, isJointReturn } from "./tax-form-values";
-import { INTERVIEW_BLOCKS, findQuestion, scopeOf, type InterviewBlock } from "./tax-interview/questions";
+import { buildTaxFormValues, isJointReturn, type TaxFormValuesResponse } from "./tax-form-values";
+import { INTERVIEW_BLOCKS, findQuestion, itemsOf, itemsSum, scopeOf, type AnswerItem, type InterviewBlock } from "./tax-interview/questions";
 import { answerKey, nextStep, walkSteps, type AnswerValue, type WalkStep } from "./tax-interview/walk";
 import { worthHints, type InterviewWorth } from "./tax-interview/worth";
+import { householdNames, personLabel } from "./tax-person-names";
 import { loadUserGroupIds, visibleDocumentsWhere } from "./visibility";
 
 /** Amounts above this are typing errors (10 Mio. €), as for corrected Beleg values. */
 const MAX_CENTS = 1_000_000_000;
 const MAX_COUNT = 100_000;
+/** Kontoführungspauschale: accepted by the Finanzämter without proof (administrative practice, not law). */
+export const ACCOUNT_FEE_CENTS = 1600;
 
 export interface InterviewScopeLabel {
   scope: string;
@@ -43,7 +47,10 @@ export interface InterviewKey {
 export interface InterviewAnswer {
   question: string;
   scope: string;
+  /** For a question with posts (`items`): their sum in cents. */
   value: AnswerValue;
+  /** The posts of a question of kind `items`. */
+  items?: AnswerItem[];
 }
 
 export interface InterviewProposal extends InterviewAnswer {
@@ -62,9 +69,38 @@ export interface TaxInterviewResponse {
   proposals: InterviewProposal[];
   /** Where a block pays and where it does not, with the numbers it rests on. */
   worth: InterviewWorth[];
-  steps: WalkStep[];
+  steps: InterviewStep[];
   /** The first question still without an answer; null when the walk is through. */
-  next: WalkStep | null;
+  next: InterviewStep | null;
+}
+
+/** A step of the walk, with the posts of its answer for a question of kind `items`. */
+export interface InterviewStep extends WalkStep {
+  items?: AnswerItem[];
+  /** For a question with `shows`: the year's Belege of that field for this person. */
+  documents?: InterviewDocument[];
+}
+
+/** One Beleg a step lists: "Lohnsteuerbescheinigung 2025 Beispiel GmbH · Bruttoarbeitslohn 42.000 €". */
+export interface InterviewDocument {
+  document_id: number;
+  title: string;
+  /** The field as the form names it. */
+  label: string;
+  cents: number | null;
+}
+
+/** Posts of one answer at most; more is a typing loop, not a tax return. */
+const MAX_ITEMS = 100;
+
+/** A stored answer as the API gives it: posts become their sum plus the list. */
+function answerOf(question: string, scope: string, stored: unknown): InterviewAnswer {
+  const q = findQuestion(question)?.question;
+  if (q?.kind === "items") {
+    const items = itemsOf(stored, q.label);
+    return { question, scope, value: itemsSum(items), items };
+  }
+  return { question, scope, value: stored as AnswerValue };
 }
 
 function returnCondition(personId: number | null) {
@@ -92,7 +128,7 @@ async function loadAnswers(userId: number, year: number, personId: number | null
     .where(and(eq(taxReturnAnswer.user_id, userId), eq(taxReturnAnswer.tax_year, year), returnCondition(personId)))
     .orderBy(taxReturnAnswer.id);
   return {
-    answers: rows.flatMap((r) => (r.value === null ? [] : [{ question: r.question, scope: r.scope, value: r.value }])),
+    answers: rows.flatMap((r) => (r.value === null ? [] : [answerOf(r.question, r.scope, r.value)])),
     later: rows.flatMap((r) => (r.value === null ? [{ question: r.question, scope: r.scope }] : [])),
   };
 }
@@ -105,25 +141,26 @@ interface Household {
 
 async function household(userId: number, year: number, personId: number | null): Promise<Household> {
   const joint = await isJointReturn(userId, year, personId);
+  const names = await householdNames(userId);
   const persons: InterviewScopeLabel[] = joint
-    ? [{ scope: "self", label: "Person A (Sie)" }, { scope: "spouse", label: "Person B (Ehegatte)" }]
-    : [{ scope: "self", label: "Sie" }];
+    ? [{ scope: "self", label: personLabel("self", true, names) }, { scope: "spouse", label: personLabel("spouse", true, names) }]
+    : [{ scope: "self", label: personLabel("self", false, names) }];
   if (personId !== null) return { persons, children: [], churchTax: new Map() };
   const rows = await db
     .select({ id: userSubjectPersons.id, name: userSubjectPersons.full_name, kind: userSubjectPersons.relation_kind, birth: userSubjectPersons.birth_date, church: userSubjectPersons.church_tax_pct })
     .from(userSubjectPersons)
     .where(and(eq(userSubjectPersons.user_id, userId), inArray(userSubjectPersons.relation_kind, ["self", "spouse", "child"])))
     .orderBy(userSubjectPersons.birth_date, userSubjectPersons.id);
-  const children = rows.filter((r) => r.kind === "child").map((r) => ({ scope: `child:${r.id}`, label: r.name, birth_date: r.birth }));
+  const children = rows.filter((r) => r.kind === "child").map((r) => ({ scope: `child:${r.id}`, label: names.get(`child:${r.id}`) ?? r.name, birth_date: r.birth }));
   const churchTax = new Map(rows.filter((r) => r.kind !== "child").map((r) => [r.kind as string, r.church]));
   return { persons, children, churchTax };
 }
 
-/** The evidence kinds of the year's read Belege the caller sees. */
-async function evidenceKindsOfYear(userId: number, year: number, personId: number | null): Promise<Set<string>> {
+/** The evidence kinds of the year's read Belege the caller sees, each with the owners its values are read for. */
+async function evidenceKindsOfYear(userId: number, year: number, personId: number | null): Promise<Map<string, Set<string>>> {
   const groupIds = await loadUserGroupIds(userId);
   const rows = await db
-    .selectDistinct({ kind: documentTaxValue.evidence_kind })
+    .selectDistinct({ kind: documentTaxValue.evidence_kind, owner: documentTaxValue.owner })
     .from(documentTaxValue)
     .innerJoin(documents, eq(documents.id, documentTaxValue.document_id))
     .where(and(
@@ -131,20 +168,25 @@ async function evidenceKindsOfYear(userId: number, year: number, personId: numbe
       visibleDocumentsWhere(userId, groupIds),
       personId === null ? isNull(documents.tax_return_person_id) : eq(documents.tax_return_person_id, personId),
     ));
-  return new Set(rows.map((r) => r.kind));
+  const out = new Map<string, Set<string>>();
+  for (const r of rows) out.set(r.kind, (out.get(r.kind) ?? new Set()).add(r.owner));
+  return out;
 }
 
-/** Of age at the end of the year, from a birth date "YYYY-MM-DD". */
+/** Turned 18 in the year or earlier, from a birth date "YYYY-MM-DD": the year of the 18th birthday counts as yes. */
 function ofAge(birth: string | null, year: number): boolean | null {
   const born = birth ? Number(birth.slice(0, 4)) : NaN;
   return Number.isInteger(born) ? year - born >= 18 : null;
 }
 
+/** Answers about this year's facts alone: last year's answer proposes nothing (a new employer is no less likely for it). */
+const NOT_CARRIED = new Set(["abschluss.vollstaendig", "n.alle_arbeitgeber"]);
+
 /** What the app proposes for each question, without a stored answer of this year. */
 export function proposalsFor(
   year: number,
   lastYear: readonly InterviewAnswer[],
-  kinds: ReadonlySet<string>,
+  kinds: ReadonlyMap<string, ReadonlySet<string>>,
   home: Household,
 ): InterviewProposal[] {
   const out = new Map<string, InterviewProposal>();
@@ -152,7 +194,7 @@ export function proposalsFor(
   for (const a of lastYear) {
     // A date or an amount of last year is no proposal for this one.
     const q = findQuestion(a.question)?.question;
-    if (!q || q.kind === "date" || q.kind === "amount" || a.question === "abschluss.vollstaendig") continue;
+    if (!q || q.kind === "date" || q.kind === "amount" || q.kind === "items" || NOT_CARRIED.has(a.question)) continue;
     put({ ...a, reason: `Antwort ${year - 1}` });
   }
   if (home.persons.some((p) => p.scope === "spouse")) {
@@ -169,21 +211,48 @@ export function proposalsFor(
     if (adult !== null) put({ question: "kind.volljaehrig", scope: c.scope, value: adult, reason: "Geburtsdatum bei den Bezugspersonen" });
   }
   if (home.children.length) put({ question: "kinder.gate", scope: "return", value: true, reason: "Kinder bei den Bezugspersonen" });
+  // The Kontoführungspauschale needs no proof: it starts the list of each person with Arbeitslohn.
+  for (const p of home.persons) {
+    const items = [{ text: "Kontoführungspauschale", cents: ACCOUNT_FEE_CENTS, date: null, document_id: null, transaction_id: null }];
+    put({ question: "n.weitere_werbungskosten", scope: p.scope, value: itemsSum(items), items, reason: "ohne Nachweis anerkannt" });
+  }
   for (const block of INTERVIEW_BLOCKS) {
-    const kind = block.evidenceKinds.find((k) => kinds.has(k));
-    if (!block.gate || !kind) continue;
-    const scopes = block.scope === "person" ? home.persons.map((p) => p.scope) : ["return"];
-    for (const scope of scopes) put({ question: block.gate.key, scope, value: true, reason: `Beleg ${year}: ${kind}` });
+    if (!block.gate) continue;
+    for (const scope of block.scope === "person" ? home.persons.map((p) => p.scope) : ["return"]) {
+      // A person block's Beleg answers the gate of its own person only; one of
+      // the household ("joint") or of nobody yet answers it for everyone.
+      const kind = block.evidenceKinds.find((k) => {
+        const owners = kinds.get(k);
+        if (!owners) return false;
+        if (block.scope !== "person") return true;
+        return owners.has(scope) || [...owners].some((o) => o !== "self" && o !== "spouse");
+      });
+      if (kind) put({ question: block.gate.key, scope, value: true, reason: `Beleg ${year}: ${kind}` });
+    }
+  }
+  return [...out.values()];
+}
+
+/**
+ * The year's Belege of one form field for one person, one line per document:
+ * each employer's Lohnsteuerbescheinigung with its Bruttoarbeitslohn.
+ */
+export function documentsOf(form: Pick<TaxFormValuesResponse, "values">, key: string, scope: string): InterviewDocument[] {
+  const out = new Map<number, InterviewDocument>();
+  for (const v of form.values) {
+    if (v.key !== key || v.owner !== scope) continue;
+    for (const c of v.contributions) {
+      const seen = out.get(c.document_id);
+      if (seen) seen.cents = (seen.cents ?? 0) + c.cents;
+      else out.set(c.document_id, { document_id: c.document_id, title: c.document_title, label: v.label, cents: c.cents });
+    }
   }
   return [...out.values()];
 }
 
 /** What pays, from the year's form values and the Sparer-Pauschbetrag of the year. */
-async function worthOf(userId: number, year: number, personId: number | null, home: Household): Promise<InterviewWorth[]> {
-  const [form, allowances] = await Promise.all([
-    buildTaxFormValues(userId, year, personId),
-    db.select().from(financeSaverAllowance),
-  ]);
+async function worthOf(year: number, form: TaxFormValuesResponse, home: Household): Promise<InterviewWorth[]> {
+  const allowances = await db.select().from(financeSaverAllowance);
   const allowance = allowanceFor(allowances, year);
   return worthHints({
     joint: form.joint,
@@ -202,7 +271,8 @@ export async function loadTaxInterview(userId: number, year: number, personId: n
     evidenceKindsOfYear(userId, year, personId),
     household(userId, year, personId),
   ]);
-  const worth = await worthOf(userId, year, personId, home);
+  const form = await buildTaxFormValues(userId, year, personId);
+  const worth = await worthOf(year, form, home);
   const answered = new Set(answers.map((a) => answerKey(a.question, a.scope)));
   // This year's numbers say more than last year's answer.
   const byKey = new Map(proposalsFor(year, lastYear, kinds, home).map((p) => [answerKey(p.question, p.scope), p]));
@@ -222,6 +292,17 @@ export async function loadTaxInterview(userId: number, year: number, personId: n
     known,
     later: new Set(later.map((l) => answerKey(l.question, l.scope))),
   });
+  const itemsByKey = new Map(answers.flatMap((a) => (a.items ? [[answerKey(a.question, a.scope), a.items] as const] : [])));
+  const withItems = (s: WalkStep): InterviewStep => {
+    const items = itemsByKey.get(answerKey(s.question, s.scope));
+    const shows = findQuestion(s.question)?.question.shows;
+    return {
+      ...s,
+      ...(items ? { items } : {}),
+      ...(shows ? { documents: documentsOf(form, shows, s.scope) } : {}),
+    };
+  };
+  const next = nextStep(steps);
   return {
     year,
     persons: home.persons,
@@ -231,8 +312,8 @@ export async function loadTaxInterview(userId: number, year: number, personId: n
     later,
     proposals,
     worth,
-    steps,
-    next: nextStep(steps),
+    steps: steps.map(withItems),
+    next: next ? withItems(next) : null,
   };
 }
 
@@ -257,7 +338,30 @@ export function checkAnswerValue(questionKey: string, value: AnswerValue): void 
     case "date":
       if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw bad("a date YYYY-MM-DD");
       return;
+    case "items":
+      throw bad("items, not a value");
   }
+}
+
+/** The posts as a question of kind `items` takes them, trimmed; an error names what is wrong. */
+export function checkItems(questionKey: string, items: readonly AnswerItem[]): AnswerItem[] {
+  const q = findQuestion(questionKey)?.question;
+  if (!q) throw APIError.invalidArgument(`unknown question ${questionKey}`);
+  if (q.kind !== "items") throw APIError.invalidArgument(`${questionKey} takes a value, not items`);
+  if (items.length > MAX_ITEMS) throw APIError.invalidArgument(`${questionKey} takes at most ${MAX_ITEMS} items`);
+  return items.map((i, n) => {
+    const bad = (what: string) => APIError.invalidArgument(`item ${n + 1} of ${questionKey}: ${what}`);
+    const text = (i.text ?? "").trim();
+    if (!text || text.length > 200) throw bad("text of 1 to 200 characters");
+    if (!Number.isInteger(i.cents) || i.cents <= 0 || i.cents > MAX_CENTS) throw bad("cents between 1 and 1000000000");
+    if (i.date !== null && i.date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(i.date)) throw bad("a date YYYY-MM-DD");
+    const id = (x: number | null | undefined, what: string) => {
+      if (x === null || x === undefined) return null;
+      if (!Number.isInteger(x) || x <= 0) throw bad(`${what} as a positive integer`);
+      return x;
+    };
+    return { text, cents: i.cents, date: i.date ?? null, document_id: id(i.document_id, "document_id"), transaction_id: id(i.transaction_id, "transaction_id") };
+  });
 }
 
 export async function saveTaxAnswer(
@@ -268,6 +372,7 @@ export async function saveTaxAnswer(
   scope: string,
   value: AnswerValue | null,
   later = false,
+  items?: readonly AnswerItem[],
 ): Promise<TaxInterviewResponse> {
   await checkOwnPerson(userId, personId);
   const found = findQuestion(questionKey);
@@ -283,22 +388,44 @@ export async function saveTaxAnswer(
     eq(taxReturnAnswer.question_key, questionKey),
     eq(taxReturnAnswer.scope, scope),
   );
-  if (value === null && !later) {
+  // Posts are stored as the list itself; the value of the answer is their sum.
+  const stored: AnswerValue | AnswerItem[] | null = items !== undefined && items !== null ? checkItems(questionKey, items) : value;
+  if (stored === null && !later) {
     await db.delete(taxReturnAnswer).where(where);
   } else {
-    if (later && value !== null) throw APIError.invalidArgument("later takes no value");
-    if (value !== null) checkAnswerValue(questionKey, value);
+    if (later && stored !== null) throw APIError.invalidArgument("later takes no value");
+    if (value !== null && items == null) checkAnswerValue(questionKey, value);
     const source = later ? "later" as const : "walk" as const;
     await db.transaction(async (tx) => {
       const [row] = await tx.select({ id: taxReturnAnswer.id }).from(taxReturnAnswer).where(where);
       if (row) {
-        await tx.update(taxReturnAnswer).set({ value, source, updated_at: new Date().toISOString() }).where(eq(taxReturnAnswer.id, row.id));
+        await tx.update(taxReturnAnswer).set({ value: stored as typeof taxReturnAnswer.$inferInsert["value"], source, updated_at: new Date().toISOString() }).where(eq(taxReturnAnswer.id, row.id));
       } else {
-        await tx.insert(taxReturnAnswer).values({ user_id: userId, tax_return_person_id: personId, tax_year: year, question_key: questionKey, scope, value, source });
+        await tx.insert(taxReturnAnswer).values({ user_id: userId, tax_return_person_id: personId, tax_year: year, question_key: questionKey, scope, value: stored as typeof taxReturnAnswer.$inferInsert["value"], source });
       }
     });
   }
   return loadTaxInterview(userId, year, personId);
+}
+
+/** A post may name only a Beleg and a booking its author sees. */
+async function checkItemSources(userId: number, items: readonly AnswerItem[]): Promise<void> {
+  const docIds = [...new Set(items.flatMap((i) => (i.document_id ? [i.document_id] : [])))];
+  if (docIds.length) {
+    const groupIds = await loadUserGroupIds(userId);
+    const seen = await db.select({ id: documents.id }).from(documents)
+      .where(and(inArray(documents.id, docIds), visibleDocumentsWhere(userId, groupIds)));
+    if (seen.length !== docIds.length) throw APIError.notFound("document not found");
+  }
+  const txIds = [...new Set(items.flatMap((i) => (i.transaction_id ? [i.transaction_id] : [])))];
+  if (txIds.length) {
+    const auth = getAuthData()!;
+    requirePermission(auth, "finance.view");
+    const accounts = await readableFinanceAccountIds(auth);
+    const seen = await db.select({ id: financeTransaction.id }).from(financeTransaction)
+      .where(and(inArray(financeTransaction.id, txIds), accounts === null ? undefined : inArray(financeTransaction.account_id, accounts.length ? accounts : [-1])));
+    if (seen.length !== txIds.length) throw APIError.notFound("booking not found");
+  }
 }
 
 function caller(permission: "documents.view" | "documents.edit"): number {
@@ -330,14 +457,19 @@ export interface SaveTaxAnswerRequest {
   tax_return_person?: number | null;
   question: string;
   scope: string;
-  /** Null removes the answer. Amounts in cents. */
+  /** Null removes the answer. Amounts in cents. Ignored when `items` is given. */
   value: boolean | number | string | null;
+  /** For a question of kind `items`: the posts, which replace the stored ones. An empty list is "keine". */
+  items?: AnswerItem[] | null;
   /** "Weiß ich noch nicht": no value, the question waits in "Noch offen". */
   later?: boolean;
 }
 
 export const saveTaxInterviewAnswer = api(
   { expose: true, method: "POST", path: "/documents/tax/interview/answer", auth: true },
-  async (req: SaveTaxAnswerRequest): Promise<TaxInterviewResponse> =>
-    saveTaxAnswer(caller("documents.edit"), checkYear(req.year), req.tax_return_person ?? null, req.question, req.scope, req.value, req.later ?? false),
+  async (req: SaveTaxAnswerRequest): Promise<TaxInterviewResponse> => {
+    const userId = caller("documents.edit");
+    if (req.items) await checkItemSources(userId, req.items);
+    return saveTaxAnswer(userId, checkYear(req.year), req.tax_return_person ?? null, req.question, req.scope, req.items ? null : req.value, req.later ?? false, req.items ?? undefined);
+  },
 );

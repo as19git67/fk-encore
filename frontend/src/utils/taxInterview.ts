@@ -56,7 +56,16 @@ export function valueLabel(question: InterviewQuestion | undefined, value: Inter
       return typeof value === 'number' ? value.toLocaleString('de-DE') : String(value)
     case 'date':
       return typeof value === 'string' ? parseLocalDate(value).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) : String(value)
+    case 'items':
+      return typeof value === 'number' ? (value === 0 ? 'keine' : euro.format(value / 100)) : String(value)
   }
+}
+
+/** "2 Posten · 55,90 €" for the overview, "keine" for an empty list. */
+export function itemsLabel(items: readonly { cents: number }[]): string {
+  if (!items.length) return 'keine'
+  const sum = items.reduce((s, i) => s + i.cents, 0)
+  return `${items.length === 1 ? '1 Posten' : `${items.length} Posten`} · ${euro.format(sum / 100)}`
 }
 
 /** Whom the question is about, or null when it is about the whole return of one person. */

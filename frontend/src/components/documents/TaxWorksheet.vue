@@ -466,12 +466,19 @@ watch(() => [props.year, props.personId] as const, () => void load(), { immediat
                       </span>
                       <span v-if="c.note" class="sub">{{ c.note }}</span>
                     </li>
-                    <li v-for="a in v.answers ?? []" :key="a.question">
+                    <li v-for="(a, n) in v.answers ?? []" :key="`${a.question}-${n}`">
                       <div class="contrib-head">
                         <span>Angabe im Durchgang</span>
                         <span class="amount">{{ formAmount(a.cents, v.unit) }}</span>
                       </div>
-                      <span class="sub">{{ a.label }}, ohne Beleg</span>
+                      <span class="sub">
+                        {{ a.label }},
+                        <RouterLink v-if="a.document_id" :to="`/dokumente/${a.document_id}`">mit Beleg</RouterLink>
+                        <template v-else>ohne Beleg</template>
+                        <template v-if="a.transaction_id">
+                          · <RouterLink :to="`/finanzen/umsaetze/${a.transaction_id}`">Buchung</RouterLink>
+                        </template>
+                      </span>
                     </li>
                   </ul>
                   <div v-if="canProof && proofOf(v.key, v.owner)" class="proof-line">

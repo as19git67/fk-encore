@@ -45,6 +45,7 @@ import { findFormField, formCatalogue, kennzahlFor, placeLabel, type FormField }
 import { householdOwner, type LinkedPerson } from "./tax-values";
 import { TAX_SECTIONS } from "./tax-sections";
 import { formAnswers, type FormAnswer } from "./tax-interview/form-answers";
+import { householdNames, personLabel } from "./tax-person-names";
 import { loadUserGroupIds, visibleDocumentsWhere } from "./visibility";
 
 /** Corrections above this are typing errors, not tax values (10 Mio. €). */
@@ -103,6 +104,9 @@ export interface TaxFormAnswer {
   label: string;
   /** In the unit of its value: cents, or the number of a count. */
   cents: number;
+  /** A post of a list answer: the Beleg or booking it names. */
+  document_id?: number | null;
+  transaction_id?: number | null;
 }
 
 /**
@@ -267,22 +271,12 @@ export async function isJointReturn(userId: number, year: number, personId: numb
   return rows.length > 0;
 }
 
-async function ownerNames(userId: number, owners: Iterable<string>): Promise<Map<string, string>> {
-  const ids = [...new Set([...owners].filter((o) => o.startsWith("child:") && o !== "child:?").map((o) => Number(o.slice(6))))]
-    .filter((n) => Number.isInteger(n));
-  const out = new Map<string, string>();
-  if (!ids.length) return out;
-  const rows = await db
-    .select({ id: userSubjectPersons.id, name: userSubjectPersons.full_name })
-    .from(userSubjectPersons)
-    .where(and(eq(userSubjectPersons.user_id, userId), inArray(userSubjectPersons.id, ids)));
-  for (const r of rows) out.set(`child:${r.id}`, r.name);
-  return out;
+async function ownerNames(userId: number): Promise<Map<string, string>> {
+  return householdNames(userId);
 }
 
 export function ownerLabel(owner: string, joint: boolean, names: ReadonlyMap<string, string> = new Map()): string {
-  if (owner === "self") return joint ? "Person A (Sie)" : "Sie";
-  if (owner === "spouse") return "Person B (Ehegatte)";
+  if (owner === "self" || owner === "spouse") return personLabel(owner, joint, names);
   if (owner === "return") return joint ? "Gemeinsam" : "Erklärung";
   if (owner === "person:?") return "Person nicht zugeordnet";
   if (owner === "child:?") return "Kind nicht zugeordnet";
@@ -485,7 +479,7 @@ export async function buildTaxFormValues(
   const byId = new Map(rows.map((r) => [r.id, r]));
   const checks = await heldChecks(rows.filter((r) => r.status === "read").map((r) => r.id));
   const catalogue = formCatalogue(year);
-  const names = await ownerNames(userId, [...mapping.values, ...last.mapping.values].map((v) => v.owner));
+  const names = await ownerNames(userId);
   const title = (r: StoredValue) => r.title ?? r.original_filename;
   // Last year by field and owner. A joint value of last year that is single
   // now (or the other way round) does not match: the owners differ.
@@ -550,7 +544,11 @@ export async function buildTaxFormValues(
   // value of their own where no Beleg feeds the field.
   for (const [k, sum] of answerSums(answers)) {
     const [key, owner] = k.split("|") as [string, string];
-    const items = sum.items.map((a) => ({ question: a.question, label: a.label, cents: a.cents }));
+    const items = sum.items.map((a) => ({
+      question: a.question, label: a.label, cents: a.cents,
+      ...(a.document_id ? { document_id: a.document_id } : {}),
+      ...(a.transaction_id ? { transaction_id: a.transaction_id } : {}),
+    }));
     const value = values.find((v) => v.key === key && v.owner === owner);
     if (value) {
       value.cents += sum.cents;
