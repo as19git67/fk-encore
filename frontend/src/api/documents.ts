@@ -7,7 +7,7 @@
  */
 
 import { API_BASE_URL, apiFetch } from './client'
-import type { TaxValueStatus } from './assistant'
+import type { TaxFormMissing, TaxValueStatus } from './assistant'
 
 export type DocumentStatus = 'pending' | 'extracting' | 'classifying' | 'ready' | 'failed' | 'encrypted'
 export type SearchMode = 'fts' | 'semantic' | 'hybrid'
@@ -1414,6 +1414,39 @@ export interface TaxOpenResponse {
 /** What is still open in a year: the walk of the "Noch offen" bar. */
 export function getTaxOpen(year: number, taxReturnPerson?: number | null): Promise<TaxOpenResponse> {
   return apiFetch(`/documents/tax/open${buildQuery({ year, ...(taxReturnPerson != null ? { tax_return_person: taxReturnPerson } : {}) })}`)
+}
+
+/**
+ * The check after the guided tax return (steuer-durchgang, stage 5): per read
+ * value whether it goes through as "von der App geprüft", and why not.
+ */
+export interface TaxCheckResponse {
+  year: number
+  /** When the check was asked for; null while it never was. */
+  requested_at: string | null
+  values: { value_id: number; document_id: number; accepted: boolean; findings: string[] }[]
+  documents: { document_id: number; verdict: 'schluessig' | 'fraglich' | 'fehlt' | null; reason: string | null }[]
+  accepted: number
+  flagged: number
+  /** Belege still waiting for the local model. */
+  pending: number
+  /** Fields with a value last year and none now. */
+  missing: TaxFormMissing[]
+}
+
+const checkQuery = (year: number, taxReturnPerson?: number | null) =>
+  buildQuery({ year, ...(taxReturnPerson != null ? { tax_return_person: taxReturnPerson } : {}) })
+
+export function getTaxCheck(year: number, taxReturnPerson?: number | null): Promise<TaxCheckResponse> {
+  return apiFetch(`/documents/tax/check${checkQuery(year, taxReturnPerson)}`)
+}
+
+export function runTaxCheck(year: number, taxReturnPerson?: number | null): Promise<TaxCheckResponse> {
+  return apiFetch('/documents/tax/check', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ year, ...(taxReturnPerson != null ? { tax_return_person: taxReturnPerson } : {}) }),
+  })
 }
 
 /** A document that may be the missing Beleg of a form field (stage 3 of the tax flow). */

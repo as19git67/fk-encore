@@ -263,11 +263,11 @@ export function formText(w: TaxWorksheet): string[] {
   for (const [name, values] of groups) {
     out.push(`  ${name}`);
     for (const v of values) {
-      const state = v.open ? `${v.open} unconfirmed` : "all confirmed";
+      const state = (v.open ? `${v.open} unconfirmed` : v.app_checked ? "nothing open" : "all confirmed") + (v.app_checked ? `, ${v.app_checked} accepted by the app's check (not by the user)` : "");
       const prev = form.previous && v.previous_cents !== null ? ` | ${form.previous.year}: ${formAmount(v.previous_cents, v.unit)}` : "";
       out.push(`    ${v.place} | ${v.label} | ${formAmount(v.cents, v.unit)}${v.unit === "count" ? " (a number, not euros)" : ""}${prev} | ${state}${v.prefilled ? " | prefilled by the Finanzamt, check only" : ""}`);
       for (const c of v.contributions) {
-        out.push(`      from document ${c.document_id} (${c.document_title}, ${c.evidence_kind_name}): ${c.field_label} ${centsEur(c.cents)}${c.basis ? ` (year's value from the linked bookings: ${c.basis})` : c.cents !== c.value_cents ? ` (share of ${centsEur(c.value_cents)})` : ""}, ${STATUS_TEXT[c.status] ?? c.status}${c.page ? `, page ${c.page}` : ""}`);
+        out.push(`      from document ${c.document_id} (${c.document_title}, ${c.evidence_kind_name}): ${c.field_label} ${centsEur(c.cents)}${c.basis ? ` (year's value from the linked bookings: ${c.basis})` : c.cents !== c.value_cents ? ` (share of ${centsEur(c.value_cents)})` : ""}, ${c.status === "read" && c.app_check?.accepted ? "accepted by the app's check" : STATUS_TEXT[c.status] ?? c.status}${c.page ? `, page ${c.page}` : ""}`);
       }
       for (const a of v.answers ?? []) out.push(`      from the guided walk (no Beleg): ${a.label} ${formAmount(a.cents, v.unit)}`);
       if (v.form_note) out.push(`      form: ${v.form_note}`);

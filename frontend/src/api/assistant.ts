@@ -609,6 +609,11 @@ export interface TaxFormContribution {
   note: string | null
   /** Where `cents` comes from when not read off the Beleg: "Summe von 12 Abbuchungen 2025; ab …". */
   basis: string | null
+  /**
+   * The check after the guided tax return, while it holds: `accepted` goes
+   * through as "von der App geprüft"; otherwise `findings` say why to look.
+   */
+  app_check?: { accepted: boolean; findings: string[] } | null
 }
 
 /** What a form value counts: cents, or a bare number (days, kilometres, Grad der Behinderung). */
@@ -635,8 +640,10 @@ export interface TaxFormValue {
   cents: number
   contributions: TaxFormContribution[]
   notes: string[]
-  /** Contributions not confirmed or corrected yet. */
+  /** Contributions not confirmed or corrected yet, nor accepted by the check. */
   open: number
+  /** Contributions the check accepted: the value rests on them and is marked. */
+  app_checked?: number
   /** The same field and owner last year, in cents; null when there was none. */
   previous_cents: number | null
   /** Answers of the guided tax return in `cents`, without a Beleg. */

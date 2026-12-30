@@ -33,6 +33,7 @@ const docQueueServiceLabels: Record<string, string> = {
   receipt_ocr: 'Beleg-OCR (PaddleOCR)',
   page_words: 'Wortpositionen (nachtragen)',
   tax_values: 'Steuerwerte aus Belegen',
+  tax_check: 'Prüfung nach dem Steuer-Durchgang',
 }
 
 const docTotalPending = computed(() =>

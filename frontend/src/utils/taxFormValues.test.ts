@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import type { TaxFormValue } from '../api/assistant'
 import type { TaxFormContribution } from '../api/assistant'
-import { eurosToCents, groupFormValues, nextOpenItem, openCheckItems, readAsWhole, TAX_VALUE_STATUS_LABEL, taxValueSeverity } from './taxFormValues'
+import {
+  APP_CHECKED_LABEL,
+  contributionLabel,
+  contributionSeverity,
+  eurosToCents,
+  groupFormValues,
+  nextOpenItem,
+  openCheckItems,
+  readAsWhole,
+  restsOnApp,
+  TAX_VALUE_STATUS_LABEL,
+  taxValueSeverity,
+} from './taxFormValues'
 
 const value = (key: string, anlage: string, owner: string): TaxFormValue => ({
   key,
@@ -86,6 +98,35 @@ describe('openCheckItems', () => {
     const c = { ...value('n.b', 'n', 'self'), contributions: [contribution(4, 'read')] }
     // n.b belongs to the first group (Anlage n), so it comes before Anlage k.
     expect(openCheckItems([a, b, c]).map((i) => i.value_id)).toEqual([1, 4, 3])
+  })
+
+  it('leaves out what the check after the walk let through', () => {
+    const a = {
+      ...value('n.a', 'n', 'self'),
+      contributions: [
+        { ...contribution(1, 'read'), app_check: { accepted: true, findings: [] } },
+        { ...contribution(2, 'read'), app_check: { accepted: false, findings: ['Person nicht zugeordnet.'] } },
+      ],
+    }
+    expect(openCheckItems([a]).map((i) => i.value_id)).toEqual([2])
+  })
+})
+
+describe('the check after the walk', () => {
+  it('labels an accepted value apart from the user\'s own confirmation', () => {
+    const accepted = { status: 'read' as const, app_check: { accepted: true, findings: [] } }
+    expect(contributionLabel(accepted)).toBe(APP_CHECKED_LABEL)
+    expect(contributionLabel(accepted)).not.toBe(TAX_VALUE_STATUS_LABEL.confirmed)
+    expect(contributionSeverity(accepted)).toBe('secondary')
+    expect(contributionLabel({ status: 'read', app_check: { accepted: false, findings: [] } })).toBe(TAX_VALUE_STATUS_LABEL.read)
+    // The user's word wins over a stored acceptance.
+    expect(contributionLabel({ status: 'confirmed', app_check: { accepted: true, findings: [] } })).toBe(TAX_VALUE_STATUS_LABEL.confirmed)
+  })
+
+  it('marks a form value that rests on a value only the app checked', () => {
+    expect(restsOnApp({ app_checked: 1 })).toBe(true)
+    expect(restsOnApp({ app_checked: 0 })).toBe(false)
+    expect(restsOnApp({})).toBe(false)
   })
 })
 

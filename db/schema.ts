@@ -950,6 +950,8 @@ export const documentJobServiceEnum = pgEnum("document_job_service", [
   "page_words",
   // Values read off tax evidence per form field (steuer-ausfuellhilfe, stage 2).
   "tax_values",
+  // The model's judgement of a Beleg after the guided tax return (steuer-durchgang, stage 5).
+  "tax_check",
 ]);
 
 export const documentJobStatusEnum = pgEnum("document_job_status", [
@@ -5239,6 +5241,53 @@ export const taxReturnAnswer = pgTable(
     ),
   ],
 );
+
+/**
+ * The check after the guided tax return (documentation/plans/
+ * steuer-durchgang.md, stage 5), asked for per return and year. From then on
+ * the values of that year are judged (`documents/tax-check/`).
+ */
+export const taxReturnCheck = pgTable(
+  "tax_return_check",
+  {
+    id: serial("id").primaryKey(),
+    user_id: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tax_return_person_id: integer("tax_return_person_id").references(() => userSubjectPersons.id, { onDelete: "cascade" }),
+    tax_year: integer("tax_year").notNull(),
+    requested_at: timestamp("requested_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+    evaluated_at: timestamp("evaluated_at", { mode: "string", withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("tax_return_check_key").on(table.user_id, sql`coalesce(${table.tax_return_person_id}, 0)`, table.tax_year),
+  ],
+);
+
+/** The local model's judgement of one Beleg for the kind it was read as; never a number. */
+export const documentTaxCheck = pgTable("document_tax_check", {
+  document_id: integer("document_id")
+    .primaryKey()
+    .references(() => documents.id, { onDelete: "cascade" }),
+  evidence_kind: text("evidence_kind").notNull(),
+  verdict: text("verdict").$type<"schluessig" | "fraglich" | "fehlt">().notNull(),
+  reason: text("reason").notNull(),
+  checked_at: timestamp("checked_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * The outcome of the check per read value. `value` is the value it judged:
+ * once the value changes, the outcome no longer holds.
+ */
+export const documentTaxValueCheck = pgTable("document_tax_value_check", {
+  value_id: integer("value_id")
+    .primaryKey()
+    .references(() => documentTaxValue.id, { onDelete: "cascade" }),
+  accepted: boolean("accepted").notNull(),
+  findings: jsonb("findings").$type<string[]>().notNull().default([]),
+  value: bigint("value", { mode: "number" }).notNull(),
+  checked_at: timestamp("checked_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+});
 
 /** Which evidence kind a document was read as; NULL when none of the candidates fit. */
 export const documentTaxReading = pgTable("document_tax_reading", {

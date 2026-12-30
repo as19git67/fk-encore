@@ -1718,6 +1718,36 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
   fehlen im PDF.
 - **Test:** –
 
+### FIN-STR-09 Werte von der App prüfen lassen
+
+- **Wo:** Ende des Durchgangs („Werte prüfen lassen“) oder in der
+  Ausfüllhilfe der Kasten über den Werten („Werte prüfen lassen“, danach
+  „Erneut prüfen“)
+- **Recht:** `documents.edit`
+- **Vorbedingung:** gelesene, noch ungeprüfte Werte des Jahres
+- **Schritte:**
+  1. Knopf drücken. Die Ausfüllhilfe öffnet sich mit dem Stand der Prüfung.
+  2. Während Belege auf das lokale KI-Modell warten, steht das im Kasten;
+     die Ausfüllhilfe schaut alle paar Sekunden nach.
+- **Ergebnis:** Ein Wert geht ohne Rückfrage durch, wenn alle Regeln passen
+  (Person zugeordnet, Betrag im Beleg verankert, Davon-Wert nicht größer als
+  sein Ganzes, Belegdatum im Steuerjahr oder Anfang des Folgejahres, bei
+  Handwerkern und Dienstleistungen eine verknüpfte Zahlung aufs Konto, keine
+  starke Abweichung vom Vorjahr), das KI-Modell den Beleg „schlüssig“ nennt
+  und du in diesem Feld schon mindestens 10 gelesene Werte selbst geprüft
+  und von den letzten 20 höchstens einen korrigiert hast. Er heißt dann
+  „von der App geprüft“ (nicht „bestätigt“), zählt nicht mehr als offen,
+  und jede Zeile, deren Wert auf einem solchen Wert beruht, ist farbig
+  hinterlegt, Summen eingeschlossen; das PDF sagt es neben dem Wert. Bei
+  den übrigen nennt die Ausfüllhilfe unter dem Wert, was dagegen spricht.
+- **Fehler und Grenzfälle:** Das KI-Modell nennt nie eine Zahl, nur
+  „schlüssig“, „fraglich“ oder „Beleg fehlt“ mit einem Satz. Bestätigst oder
+  korrigierst du einen Wert, gilt dein Wort; ändert sich ein Wert, gilt die
+  Prüfung für ihn nicht mehr. Eine Korrektur senkt das Vertrauen in das Feld
+  wieder. Felder, die im Vorjahr einen Wert hatten und jetzt keinen, stehen
+  auf der Steuerseite als eigene Zeile „Vom Vorjahr“.
+- **Test:** –
+
 ## BET: Betriebe (`/finanzen/betriebe`)
 
 Liste der Betriebe im steuerlichen Sinn (verpachtete Landwirtschaft,
@@ -2264,6 +2294,7 @@ fertig, fehlgeschlagen).
 | FIN-STR-06 | Belegwerte nachlesen | data.manage | – |
 | FIN-STR-07 | Zahlungsnachweise prüfen | view | – |
 | FIN-STR-08 | Umsatznachweis zu einem Formularwert | view | – |
+| FIN-STR-09 | Werte von der App prüfen lassen | write | – |
 | FIN-BET-01 | Betrieb anlegen | view | – |
 | FIN-BET-02 | Betrieb öffnen | view | – |
 | FIN-BTD-01 | Stammdaten bearbeiten oder löschen | view | – |

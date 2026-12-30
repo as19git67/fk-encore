@@ -7,7 +7,8 @@
  *     has not looked at the tax fields yet (`tax_reviewed`);
  *   - no kind: the document was read as a Beleg, kinds were on offer, and
  *     none fit — nothing of it reaches the form;
- *   - unchecked: values read by the model and not yet confirmed;
+ *   - unchecked: values read by the model, not yet confirmed and not
+ *     accepted by the check after the guided tax return (`tax-check/`);
  *   - missing: values the model looked for and did not find or could not
  *     verify (`rejected`).
  *
@@ -21,6 +22,7 @@ import { getAuthData } from "~encore/auth";
 import db from "../db/database";
 import { documentTaxReading, documentTaxSections, documentTaxValue, documents, userSubjectPersons } from "../db/schema";
 import { requirePermission } from "../user/auth-handler";
+import { acceptedByCheck } from "./tax-check/check";
 import { evidenceKindsFor, findEvidenceKind } from "./tax-evidence-kinds";
 import { loadUserGroupIds, visibleDocumentsWhere } from "./visibility";
 
@@ -61,7 +63,8 @@ export interface OpenInput {
   sections: readonly string[];
   /** Undefined before any reading; `null` kind when none fit. */
   reading: { kind: string | null } | undefined;
-  values: readonly { kind: string; status: string }[];
+  /** `accepted`: the check after the guided tax return let the value through. */
+  values: readonly { kind: string; status: string; accepted?: boolean }[];
 }
 
 /** One Beleg's open items; null when nothing is open. */
@@ -77,7 +80,7 @@ export function openOf(d: OpenInput): TaxOpenDocument | null {
       && d.reading !== undefined
       && d.reading.kind === null
       && evidenceKindsFor(d.sections, d.documentType).length > 0,
-    unchecked: ofKind.filter((v) => v.status === "read").length,
+    unchecked: ofKind.filter((v) => v.status === "read" && !v.accepted).length,
     missing: ofKind.filter((v) => v.status === "rejected").length,
   };
   return out.uncertain || out.no_kind || out.unchecked || out.missing ? out : null;
@@ -130,7 +133,7 @@ export async function loadTaxOpen(userId: number, year: number, taxReturnPerson:
       .from(documentTaxSections).where(inArray(documentTaxSections.document_id, ids)),
     db.select({ id: documentTaxReading.document_id, kind: documentTaxReading.evidence_kind })
       .from(documentTaxReading).where(inArray(documentTaxReading.document_id, ids)),
-    db.select({ id: documentTaxValue.document_id, kind: documentTaxValue.evidence_kind, status: documentTaxValue.status })
+    db.select({ id: documentTaxValue.document_id, kind: documentTaxValue.evidence_kind, status: documentTaxValue.status, accepted: acceptedByCheck })
       .from(documentTaxValue).where(inArray(documentTaxValue.document_id, ids)),
   ]);
   const open = docs

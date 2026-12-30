@@ -14,6 +14,7 @@ import ProgressBar from 'primevue/progressbar'
 import Tag from 'primevue/tag'
 import {
   getTaxInterview,
+  runTaxCheck,
   saveTaxInterviewAnswer,
   type InterviewStep,
   type InterviewValue,
@@ -49,6 +50,24 @@ const emit = defineEmits<{
 }>()
 
 const walk = ref<TaxInterview | null>(props.initial ?? null)
+/**
+ * The check after the walk (stage 5): the rules and the local model look at
+ * the values read off the Belege; then the Ausfüllhilfe shows what went
+ * through and what wants a look.
+ */
+const checking = ref(false)
+async function checkAndOpen() {
+  checking.value = true
+  error.value = ''
+  try {
+    await runTaxCheck(props.year, props.personId)
+    emit('open-worksheet')
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Die Prüfung konnte nicht gestartet werden'
+  } finally {
+    checking.value = false
+  }
+}
 const loading = ref(!props.initial)
 const saving = ref(false)
 const error = ref('')
@@ -408,10 +427,20 @@ defineExpose({ reload: load })
           </li>
         </ul>
         <p v-else class="walk__muted">Alle Fragen sind beantwortet. Die Beträge stehen in der Ausfüllhilfe.</p>
+        <p v-if="canEdit" class="walk__muted">
+          Jetzt kann die App die von den Belegen gelesenen Werte prüfen: Was Regeln und KI-Modell für sicher halten,
+          geht ohne Rückfrage durch und ist in der Ausfüllhilfe farbig markiert.
+        </p>
         <div class="walk__foot">
           <Button v-if="canGoBack" label="Zurück" icon="pi pi-arrow-left" text @click="back" />
           <span class="walk__spacer" />
-          <Button label="Ausfüllhilfe öffnen" icon="pi pi-list-check" @click="emit('open-worksheet')" />
+          <Button
+            :label="canEdit ? 'Nur Ausfüllhilfe öffnen' : 'Ausfüllhilfe öffnen'"
+            icon="pi pi-list-check"
+            :text="canEdit"
+            @click="emit('open-worksheet')"
+          />
+          <Button v-if="canEdit" label="Werte prüfen lassen" icon="pi pi-verified" :loading="checking" @click="checkAndOpen" />
         </div>
       </section>
 

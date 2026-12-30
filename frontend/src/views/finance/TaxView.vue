@@ -18,7 +18,7 @@ import TaxInterviewWalk from '../../components/documents/TaxInterviewWalk.vue'
 import TaxBookingsWithoutBeleg from '../../components/finance/TaxBookingsWithoutBeleg.vue'
 import BelegPaymentLine from '../../components/finance/BelegPaymentLine.vue'
 import { getPaymentProofGaps, type PaymentProofGaps } from '../../api/finance'
-import { getTaxInterview, getTaxOpen, type TaxInterview, type TaxOpenResponse } from '../../api/documents'
+import { getTaxCheck, getTaxInterview, getTaxOpen, type TaxInterview, type TaxOpenResponse } from '../../api/documents'
 import { openParts, openWalk, REASON_LABEL } from '../../utils/taxOpen'
 import { useListToolbar, useListView } from '../../composables/useListToolbar'
 import type { FilterChip } from '../../components/layout/listToolbar'
@@ -268,6 +268,22 @@ async function loadLater() {
     laterCount.value = 0
   }
 }
+/**
+ * Fields with a value last year and none this year (steuer-durchgang, stage
+ * 5): each is a question — is a Beleg missing? They wait in the bar.
+ */
+const missingLastYear = ref(0)
+async function loadMissing() {
+  if (selectedYear.value === null) {
+    missingLastYear.value = 0
+    return
+  }
+  try {
+    missingLastYear.value = (await getTaxCheck(selectedYear.value, taxReturnPersonId.value)).missing.length
+  } catch {
+    missingLastYear.value = 0
+  }
+}
 const countLater = (walk: TaxInterview) => walk.steps.filter((s) => s.value === null && s.later).length
 const parts = computed(() => openParts(open.value, payments.value))
 function openWorksheetFromWalk() {
@@ -284,6 +300,7 @@ async function loadData(quiet = false) {
   void loadPayments()
   void loadOpen()
   void loadLater()
+  void loadMissing()
   try {
     data.value = await listTaxDocuments({
       ...(selectedYear.value != null ? { year: selectedYear.value } : {}),
@@ -409,7 +426,10 @@ function formatDate(dateStr: string | null): string {
 // Values confirmed in the form close items of the bar; back on the Belege the
 // list shows what changed there.
 watch(showing, (next, before) => {
-  if (before === 'formular') void loadOpen()
+  if (before === 'formular') {
+    void loadOpen()
+    void loadMissing()
+  }
   if (next === 'belege' && before !== 'belege') void loadData(true)
 })
 
@@ -471,6 +491,13 @@ onMounted(async () => {
         <span class="open-bar__title">Durchgang {{ selectedYear }}:</span>
         <span class="open-bar__parts">{{ laterCount === 1 ? '1 Frage auf später' : `${laterCount} Fragen auf später` }}</span>
         <Button label="Fortsetzen" icon="pi pi-play" size="small" class="open-bar__go" @click="view.value.value = 'durchgang'" />
+      </div>
+      <div v-if="selectedYear !== null && missingLastYear > 0" class="open-bar" role="status">
+        <span class="open-bar__title">Vom Vorjahr:</span>
+        <span class="open-bar__parts">
+          {{ missingLastYear === 1 ? '1 Feld hatte' : `${missingLastYear} Felder hatten` }} {{ selectedYear - 1 }} einen Wert und {{ selectedYear }} noch keinen
+        </span>
+        <Button label="Im Formular ansehen" icon="pi pi-list-check" size="small" class="open-bar__go" @click="view.value.value = 'formular'" />
       </div>
     </template>
 

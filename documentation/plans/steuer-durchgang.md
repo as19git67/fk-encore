@@ -1,6 +1,6 @@
 # Guided tax return: one question at a time
 
-Status: stages 1 to 3 implemented. Concept with the question tree in the Claude Doc
+Status: all five stages implemented. Concept with the question tree in the Claude Doc
 "Geführte Steuererklärung: Fragenbaum" (28.12.2026).
 
 ## Idea
@@ -160,5 +160,30 @@ Always asked: 1, 9, 10, 13. The others sit behind one gate each.
    other income only raises the burden, so "wirkt sich nicht aus" holds;
    without costs the hint names the burden. Without values there is no
    hint: the app never guesses that something does not pay.
-5. **Check after the walk**: rules, model, status "accepted by the app",
-   measured threshold, colour marking in the worksheet.
+5. **Check after the walk** (implemented): asked for per return and year
+   (`tax_return_check`, migration 0345) from the end of the walk or the
+   worksheet, `POST`/`GET /documents/tax/check` in
+   `documents/tax-check-api.ts`. Rules, threshold and the model's answer are
+   pure in `documents/tax-check/rules.ts`: person resolved, amount anchored
+   (unless the form takes the bookings), a "davon" not above its whole, the
+   Beleg dated in the tax year or the year after, payment to an account where
+   the kind says `payment: "required"`, and the form value within 50 % (at
+   least 200 €, or 5 for a count) of last year. Caps are no finding: a capped
+   value is read right, and the worksheet's notes say what the cap does. The
+   model's verdict per Beleg and kind (`document_tax_check`, queue service
+   `tax_check` after `tax_values`, `tax-check/verdict.ts`) is
+   "schluessig"/"fraglich"/"fehlt" with one sentence and no amount; anything
+   else is no verdict and the job fails. The threshold per kind and field is
+   the user's own record: at least `MIN_DECISIONS` (10) confirmed or
+   corrected values, and of the latest 20 at most 5 % corrected, so one new
+   correction among few lowers it again. The outcome per value is stored in
+   `document_tax_value_check` with the value it judged; it holds only while
+   the value is still `read` and unchanged, so the user's word always wins.
+   A verdict marks every check stale and the next look evaluates again
+   (`refreshTaxCheckIfStale` in `GET /documents/tax/form-values`). Accepted
+   values carry `app_check` and count as `app_checked`, not as `open`, also
+   in "Noch offen"; the worksheet shades every row that rests on one
+   ("von der App geprüft", apart from "bestätigt"), the PDF says it beside
+   the value. Fields of last year without a value now are a line of their
+   own in the bar ("Vom Vorjahr"). A block that does not fit the household
+   is not checked yet.

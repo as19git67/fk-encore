@@ -103,6 +103,8 @@ function worksheet(state: Map<number, { status: TaxValueStatus; cents: number }>
   }
 }
 
+const NOT_CHECKED = { year: 2024, requested_at: null, values: [], documents: [], accepted: 0, flagged: 0, pending: 0, missing: [] }
+
 function handlers() {
   const state = new Map<number, { status: TaxValueStatus; cents: number }>()
   const original = new Map([[1, 123450], [2, 50000], [3, 8000]])
@@ -120,6 +122,8 @@ function handlers() {
       state.set(id, { status: 'corrected', cents: value_cents })
       return HttpResponse.json({ id, status: 'corrected', value_cents })
     }),
+    http.get('/api/documents/tax/check', () => HttpResponse.json(NOT_CHECKED)),
+    http.post('/api/documents/tax/check', () => HttpResponse.json({ ...NOT_CHECKED, requested_at: '2025-03-01T10:00:00Z', accepted: 0, flagged: 3, pending: 3 })),
     http.get('/api/documents/:id/file', () =>
       new HttpResponse(makeInvoicePdf(), { headers: { 'Content-Type': 'application/pdf' } }),
     ),
@@ -219,5 +223,37 @@ export const AufDemHandy: Story = {
   parameters: {
     msw: { handlers: [http.get('/api/assistant/tax-worksheet', () => HttpResponse.json(fullWorksheet())), ...handlers()] },
     viewport: { defaultViewport: 'mobile1' },
+  },
+}
+
+/**
+ * After the check: one value went through as "von der App geprüft" and the
+ * row that rests on it is marked; another stays open with the reason.
+ */
+function checkedWorksheet(): TaxWorksheet {
+  const sheet = worksheet(new Map())
+  const [value] = sheet.form!.values
+  value!.contributions = value!.contributions.map((c, i) => ({
+    ...c,
+    app_check: i === 0
+      ? { accepted: true, findings: [] }
+      : { accepted: false, findings: ['KI-Modell: fraglich – Das Dokument ist eine Mahnung, keine Rechnung.'] },
+  }))
+  value!.open = 2
+  value!.app_checked = 1
+  return sheet
+}
+
+export const NachDerPruefung: Story = {
+  name: 'Nach der Prüfung',
+  parameters: {
+    msw: {
+      handlers: [
+        http.get('/api/assistant/tax-worksheet', () => HttpResponse.json(checkedWorksheet())),
+        http.get('/api/documents/tax/check', () =>
+          HttpResponse.json({ ...NOT_CHECKED, requested_at: '2025-03-01T10:00:00Z', accepted: 1, flagged: 2, pending: 0 })),
+        ...handlers(),
+      ],
+    },
   },
 }

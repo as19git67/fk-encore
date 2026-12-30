@@ -23,6 +23,7 @@ import { and, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { api, APIError, Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
+import { heldChecks, refreshTaxCheckIfStale } from "./tax-check/check";
 import {
   documentSubjectPersons,
   documentTaxReading,
@@ -88,6 +89,12 @@ export interface TaxFormContribution {
    * read off the Beleg.
    */
   basis: string | null;
+  /**
+   * The check after the guided tax return, while it still holds (the value is
+   * unconfirmed and unchanged): `accepted` goes through as "von der App
+   * geprüft", otherwise `findings` say why the user should look.
+   */
+  app_check: { accepted: boolean; findings: string[] } | null;
 }
 
 /** An answer of the guided tax return that feeds a form value without a Beleg. */
@@ -129,8 +136,10 @@ export interface TaxFormValue {
   cents: number;
   contributions: TaxFormContribution[];
   notes: string[];
-  /** Contributions neither confirmed nor corrected by the user yet. */
+  /** Contributions neither confirmed nor corrected by the user nor accepted by the check. */
   open: number;
+  /** Contributions the check accepted: the value rests on them, the worksheet marks it. */
+  app_checked: number;
   /** The same field and owner last year, in cents; null when there was none. */
   previous_cents: number | null;
   /** Answers of the guided tax return in `cents`, beside the Belege ("Angabe im Durchgang"). */
@@ -474,6 +483,7 @@ export async function buildTaxFormValues(
   ]);
   const { rows, joint, mapping } = current;
   const byId = new Map(rows.map((r) => [r.id, r]));
+  const checks = await heldChecks(rows.filter((r) => r.status === "read").map((r) => r.id));
   const catalogue = formCatalogue(year);
   const names = await ownerNames(userId, [...mapping.values, ...last.mapping.values].map((v) => v.owner));
   const title = (r: StoredValue) => r.title ?? r.original_filename;
@@ -508,6 +518,7 @@ export async function buildTaxFormValues(
         status: r.status,
         note: r.note,
         basis: c.basis ?? null,
+        app_check: checks.get(r.id) ?? null,
       };
     });
     return {
@@ -528,7 +539,8 @@ export async function buildTaxFormValues(
       cents: v.cents,
       contributions,
       notes: v.notes,
-      open: contributions.filter((c) => c.status === "read").length,
+      open: contributions.filter((c) => c.status === "read" && !c.app_check?.accepted).length,
+      app_checked: contributions.filter((c) => c.status === "read" && c.app_check?.accepted).length,
       previous_cents: previousCents(v.field.key, v.owner),
       answers: [],
     };
@@ -566,6 +578,7 @@ export async function buildTaxFormValues(
       contributions: [],
       notes: [],
       open: 0,
+      app_checked: 0,
       previous_cents: previousCents(key, owner),
       answers: items,
     });
@@ -749,6 +762,8 @@ export const getTaxFormValues = api(
     const auth = getAuthData()!;
     // Values that come from bookings need the bookings; without finance.view they stay open.
     const finance = auth.scope !== "media" && auth.permissions.includes("finance.view") ? { financeAdmin: hasFinanceAdmin(auth) } : null;
+    // A verdict of the model arrived since the check last looked: look again first.
+    await refreshTaxCheckIfStale(userId, checkYear(year), tax_return_person ?? null, finance);
     return buildTaxFormValues(userId, checkYear(year), tax_return_person ?? null, finance);
   },
 );
