@@ -27,7 +27,9 @@ import Tag from 'primevue/tag'
 import PdfViewer from '../PdfViewer.vue'
 import BelegPaymentLine from '../finance/BelegPaymentLine.vue'
 import {
+  assignTaxProperty,
   confirmTaxValue,
+  createTaxProperty,
   fetchDocumentBytes,
   findDocumentTextBoxes,
   getTaxBeleg,
@@ -79,6 +81,11 @@ const actionError = ref('')
 const busy = ref<string | null>(null)
 const people = ref<SubjectPerson[]>([])
 const personIds = ref<number[]>([])
+/** The rented property of an Anlage V Beleg; `NEW_PROPERTY` opens the name field. */
+const NEW_PROPERTY = -1
+const propertyId = ref<number | null>(null)
+const newPropertyName = ref('')
+const addingProperty = ref(false)
 const year = ref<number | null>(null)
 const gaps = ref<PaymentProofGaps | null>(null)
 const premiumNote = ref('')
@@ -157,6 +164,8 @@ async function load(id: number, focus: string | null) {
 function apply(b: TaxBeleg) {
   beleg.value = b
   personIds.value = [...b.subject_person_ids]
+  propertyId.value = b.property?.assigned ?? null
+  addingProperty.value = false
   year.value = b.tax_year
   const d: Record<string, number | null> = {}
   const m: Record<string, string> = {}
@@ -347,6 +356,53 @@ function saveYear() {
   })
 }
 
+const propertyOptions = computed(() => [
+  ...(beleg.value?.property?.options ?? []),
+  { id: NEW_PROPERTY, name: 'Neues Objekt …' },
+])
+
+/** With one property and no choice, the values go there; the field says so. */
+const propertyPlaceholder = computed(() => {
+  const options = beleg.value?.property?.options ?? []
+  if (options.length === 1) return `${options[0]!.name} (einziges Objekt)`
+  return options.length ? 'Nicht zugeordnet' : 'Noch kein Objekt angelegt'
+})
+
+function chooseProperty(id: number | null) {
+  const b = beleg.value
+  if (!b) return
+  if (id === NEW_PROPERTY) {
+    propertyId.value = NEW_PROPERTY
+    addingProperty.value = true
+    newPropertyName.value = ''
+    void nextTick(() => document.getElementById('beleg-property-name')?.focus())
+    return
+  }
+  if (id === (b.property?.assigned ?? null)) return
+  void run('property', async () => {
+    await assignTaxProperty(b.document_id, id)
+    apply(await getTaxBeleg(b.document_id))
+    emit('changed')
+  })
+}
+
+function cancelProperty() {
+  addingProperty.value = false
+  propertyId.value = beleg.value?.property?.assigned ?? null
+}
+
+function addProperty() {
+  const b = beleg.value
+  const name = newPropertyName.value.trim()
+  if (!b || !name) return
+  void run('property', async () => {
+    const created = await createTaxProperty(name)
+    await assignTaxProperty(b.document_id, created.id)
+    apply(await getTaxBeleg(b.document_id))
+    emit('changed')
+  })
+}
+
 function savePersons() {
   const b = beleg.value
   if (!b) return
@@ -508,6 +564,35 @@ function saveLabel(f: BelegField): string {
             :disabled="!canEdit || busy !== null"
             @hide="savePersons"
           />
+
+          <template v-if="beleg.property">
+            <label for="beleg-property" class="label">Objekt</label>
+            <div class="stack">
+              <Select
+                :model-value="propertyId"
+                input-id="beleg-property"
+                :options="propertyOptions"
+                option-label="name"
+                option-value="id"
+                :placeholder="propertyPlaceholder"
+                :show-clear="propertyId !== null && propertyId !== NEW_PROPERTY"
+                :disabled="!canEdit || busy !== null"
+                @update:model-value="chooseProperty"
+              />
+              <form v-if="addingProperty" class="property-new" @submit.prevent="addProperty">
+                <InputText
+                  id="beleg-property-name"
+                  v-model="newPropertyName"
+                  aria-label="Name des vermieteten Objekts"
+                  placeholder="z. B. Wohnung 2. OG"
+                  maxlength="120"
+                />
+                <Button type="submit" label="Anlegen" size="small" :disabled="!newPropertyName.trim() || busy !== null" />
+                <Button type="button" label="Abbrechen" size="small" text @click="cancelProperty" />
+              </form>
+              <small class="property-hint">Die Anlage V gibt es je vermietetem Objekt einmal.</small>
+            </div>
+          </template>
         </div>
 
         <Message v-if="beleg.tax_role !== 'beleg'" severity="info" size="small">
@@ -707,6 +792,23 @@ function saveLabel(f: BelegField): string {
   padding-top: var(--space-2);
   font-size: var(--text-sm);
   color: var(--p-text-muted-color);
+}
+
+.property-hint {
+  font-size: var(--text-xs);
+  color: var(--p-text-muted-color);
+}
+
+.property-new {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.property-new .p-inputtext {
+  flex: 1 1 8rem;
+  min-width: 0;
 }
 
 .stack {

@@ -18,8 +18,9 @@
  * - Anlage AV has no field for the contributions: the provider transmits them.
  * - Zeile 7 of the Anlage Kind (the Familienkasse) is a name, no amount: the
  *   worksheet states it beside the Kindergeld of Zeile 6.
- * - Anlage V per property: the app has no properties yet, so the guided walk
- *   feeds none of its lines.
+ * - Anlage V per property: values gather under the rented property their
+ *   Beleg is assigned to (`document_tax_property`); the guided walk feeds
+ *   none of its lines.
  */
 
 import type { FormField } from "./catalogue";
@@ -158,7 +159,8 @@ const ENTRIES: readonly (Entry & { place?: Place })[] = [
   { key: "werbungskosten_v.erhaltung", anlage: "werbungskosten-v", label: "Erhaltungsaufwendungen", kind: "amount", scope: "property", prefilled: false, place: at(55, null, V, { formNote: "2025 voll abzuziehende Erhaltungsaufwendungen; auf bis zu 5 Jahre verteilte Zeile 57." }) },
   { key: "werbungskosten_v.grundsteuer", anlage: "werbungskosten-v", label: "Grundsteuer", kind: "amount", scope: "property", prefilled: false, place: at(null, null, V, { formNote: "Umgelegt: Zeile 73 (umgelegte Kosten); nicht umgelegt: Zeile 76." }) },
   { key: "werbungskosten_v.versicherungen", anlage: "werbungskosten-v", label: "Versicherungen", kind: "amount", scope: "property", prefilled: false, place: at(null, null, V, { formNote: "Umgelegt: Zeile 73 (umgelegte Kosten); nicht umgelegt: Zeile 76." }) },
-  { key: "werbungskosten_v.verwaltung", anlage: "werbungskosten-v", label: "Verwaltungskosten", kind: "amount", scope: "property", prefilled: false, place: at(76, null, V, { formNote: "Nicht umgelegte Kosten, zusammen mit Bank- und Kontoführungsgebühren." }) },
+  { key: "werbungskosten_v.umgelegte_kosten", anlage: "werbungskosten-v", label: "Umlagefähige Betriebskosten", kind: "amount", scope: "property", prefilled: false, place: at(73, null, V, { formNote: "Umgelegte Kosten, denen die Umlagen des Mieters in Zeile 20 gegenüberstehen." }) },
+  { key: "werbungskosten_v.verwaltung", anlage: "werbungskosten-v", label: "Verwaltungs- und andere nicht umgelegte Kosten", kind: "amount", scope: "property", prefilled: false, place: at(76, null, V, { formNote: "Nicht umgelegte Kosten, zusammen mit Bank- und Kontoführungsgebühren." }) },
 ];
 
 export const FORM_FIELDS_2025: readonly FormField[] = ENTRIES.map(({ place, ...e }) => ({

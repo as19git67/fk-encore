@@ -6446,3 +6446,23 @@ export const mcpChanges = pgTable(
   },
   (table) => [index("mcp_changes_user_idx").on(table.user_id, table.created_at)],
 );
+
+// Rented properties for the Anlage V (migration 0346): one Anlage V each.
+export const taxProperty = pgTable("tax_property", {
+  id: serial("id").primaryKey(),
+  user_id: integer("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+});
+
+// Which rented property a Beleg is about (migration 0346).
+export const documentTaxProperty = pgTable("document_tax_property", {
+  document_id: integer("document_id")
+    .primaryKey()
+    .references(() => documents.id, { onDelete: "cascade" }),
+  property_id: integer("property_id")
+    .notNull()
+    .references(() => taxProperty.id, { onDelete: "cascade" }),
+});

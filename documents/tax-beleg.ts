@@ -25,6 +25,7 @@ import { hasUnfinishedJob } from "./scan-queue";
 import { triggerWorkers } from "./scan-worker";
 import { EVIDENCE_KINDS, findEvidenceKind, type EvidenceField, type EvidenceKind } from "./tax-evidence-kinds";
 import { findFormField, placeLabel } from "./tax-forms/catalogue";
+import { assignedProperty, listTaxProperties } from "./tax-properties";
 import { TAX_SECTIONS } from "./tax-sections";
 import { linkedPersons, ownerFor, queueTaxValuesIfEvidence } from "./tax-values";
 import { loadVisibleDocument } from "./visibility";
@@ -88,6 +89,12 @@ export interface TaxBeleg {
   /** Every kind the dialog offers. */
   kinds: BelegKindOption[];
   fields: BelegField[];
+  /**
+   * For a kind whose values go onto the Anlage V: the rented property they
+   * belong to (`tax-properties.ts`). `assigned` is the user's choice; null
+   * with a single property means that one.
+   */
+  property: { assigned: number | null; options: { id: number; name: string }[] } | null;
 }
 
 function caller(permission: "documents.view" | "documents.edit"): { userId: number; admin: boolean } {
@@ -134,6 +141,11 @@ export function belegFields(
   });
 }
 
+/** Whether a kind's values go onto the Anlage V, i.e. to a rented property. */
+export function aboutProperty(kind: EvidenceKind, year: number | null): boolean {
+  return kind.fields.some((f) => f.formKey && findFormField(year ?? new Date().getFullYear(), f.formKey)?.scope === "property");
+}
+
 export async function loadTaxBeleg(userId: number, documentId: number, admin: boolean): Promise<TaxBeleg> {
   const doc = await loadVisibleDocument(userId, documentId, admin);
   const [sections, persons, [reading], values, pending] = await Promise.all([
@@ -173,6 +185,9 @@ export async function loadTaxBeleg(userId: number, documentId: number, admin: bo
     read_at: reading?.read_at ?? null,
     kinds: EVIDENCE_KINDS.map(kindOption),
     fields: kind ? belegFields(kind, doc.tax_year ?? null, rows) : [],
+    property: kind && aboutProperty(kind, doc.tax_year ?? null)
+      ? { assigned: await assignedProperty(doc.id), options: (await listTaxProperties(userId)).map((p) => ({ id: p.id, name: p.name })) }
+      : null,
   };
 }
 

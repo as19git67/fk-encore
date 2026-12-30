@@ -343,6 +343,104 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
     recognise: "Bescheinigung oder Rechnung einer Privatschule über Schulgeld.",
     fields: [{ key: "schulgeld", label: "Schulgeld ohne Beherbergung, Betreuung und Verpflegung", kind: "amount", formKey: "kind.schulgeld" }],
   },
+
+  // ── Vermietung (Anlage V) ───────────────────────────────────────────
+  // documentation/plans/steuer-vermietung.md. The values go to the rented
+  // property the Beleg is assigned to (`document_tax_property`). A
+  // Wirtschaftsplan is a forecast, never a Beleg: the classifier makes it a
+  // Bezug, and the WEG kind says so.
+  {
+    key: "weg_jahresabrechnung",
+    name: "WEG-Jahresabrechnung (Hausgeld)",
+    sections: ["werbungskosten-v", "anlage-v"],
+    documentTypes: ["abrechnung"],
+    recognise: "Jahres- oder Einzelabrechnung der Wohnungseigentümergemeinschaft (Hausgeldabrechnung) für eine vermietete Eigentumswohnung. Nicht der Wirtschaftsplan: der ist eine Vorschau auf das kommende Jahr und kein Beleg.",
+    fields: [
+      { key: "gesamtkosten", label: "Gesamtkosten der Einheit laut Einzelabrechnung", hint: "Summe der Kosten, die auf die Wohnung entfallen, nicht die Kosten der ganzen Anlage", kind: "amount", formKey: null },
+      {
+        key: "umlagefaehig", label: "Umlagefähige Kosten der Einheit", hint: "auf den Mieter umlegbare Betriebskosten (Heizung, Wasser, Müll, Hausmeister, Versicherung …)", kind: "amount",
+        formKey: "werbungskosten_v.umgelegte_kosten", partOf: { field: "gesamtkosten", ownLine: true },
+        help: "Die Betriebskosten, die du auf den Mieter umlegen kannst. Die Vorauszahlungen des Mieters darauf sind Einnahmen (Umlagen).",
+      },
+      {
+        key: "nicht_umlagefaehig", label: "Nicht umlagefähige Kosten der Einheit", hint: "Verwaltervergütung, Instandhaltung, Bankgebühren; ohne Zuführung zur Erhaltungsrücklage", kind: "amount",
+        formKey: "werbungskosten_v.verwaltung", partOf: { field: "gesamtkosten", ownLine: true },
+        help: "Kosten, die du selbst trägst: Verwaltervergütung, Kontoführung der Gemeinschaft, kleine Reparaturen. Die Zuführung zur Erhaltungsrücklage gehört nicht dazu.",
+      },
+      {
+        key: "zufuehrung_ruecklage", label: "Zuführung zur Erhaltungsrücklage (Instandhaltungsrücklage)", kind: "amount", formKey: null,
+        help: "Zählt nicht als Werbungskosten, solange das Geld in der Rücklage liegt. Abziehbar wird es erst, wenn die Gemeinschaft es für eine Erhaltung ausgibt.",
+      },
+      {
+        key: "entnahme_erhaltung", label: "Entnahme aus der Erhaltungsrücklage für Erhaltungsmaßnahmen (Anteil der Einheit)", hint: "nur Ausgaben des Jahres für Reparaturen und Instandhaltung, die aus der Rücklage bezahlt wurden", kind: "amount",
+        formKey: "werbungskosten_v.erhaltung",
+        help: "Was die Gemeinschaft im Jahr aus der Rücklage für Reparaturen ausgegeben hat, dein Anteil. Das ist abziehbar, die Zuführung nicht.",
+      },
+    ],
+    checks: [
+      (v) => atMost((v.umlagefaehig ?? 0) + (v.nicht_umlagefaehig ?? 0), v.gesamtkosten, 1, "Umlagefähige und nicht umlagefähige Kosten zusammen über den Gesamtkosten"),
+    ],
+  },
+  {
+    key: "mietabrechnung",
+    name: "Abrechnung der Mietverwaltung",
+    sections: ["anlage-v", "werbungskosten-v"],
+    documentTypes: ["abrechnung", "bescheinigung"],
+    recognise: "Jahresabrechnung der Mietverwaltung bzw. Sondereigentumsverwaltung (SEV) an den Eigentümer: Mieteingänge, Nebenkostenvorauszahlungen des Mieters, Verwaltervergütung, weitergeleitetes Hausgeld.",
+    fields: [
+      { key: "kaltmiete", label: "Mieteinnahmen ohne Nebenkosten (Kaltmiete) des Jahres", kind: "amount", formKey: "v.mieteinnahmen", help: "Die im Jahr eingegangene Kaltmiete. Nebenkostenvorauszahlungen stehen darunter getrennt." },
+      { key: "umlagen", label: "Vom Mieter gezahlte Nebenkostenvorauszahlungen", hint: "Betriebskosten- oder Nebenkostenvorauszahlung, Heizkostenvorauszahlung", kind: "amount", formKey: "v.umlagen" },
+      { key: "verwaltergebuehr", label: "Vergütung der Miet- oder Sondereigentumsverwaltung", kind: "amount", formKey: "werbungskosten_v.verwaltung" },
+      {
+        key: "hausgeld", label: "An die Eigentümergemeinschaft weitergeleitetes Hausgeld", kind: "amount", formKey: null,
+        help: "Steht in der WEG-Jahresabrechnung aufgeteilt. Hier nicht noch einmal zählen.",
+      },
+    ],
+  },
+  {
+    key: "grundsteuerbescheid",
+    name: "Grundsteuerbescheid",
+    sections: ["werbungskosten-v"],
+    documentTypes: ["bescheid"],
+    recognise: "Grundsteuer- oder Grundbesitzabgabenbescheid der Gemeinde für das vermietete Objekt.",
+    fields: [
+      { key: "grundsteuer", label: "Grundsteuer für das Jahr", hint: "der Jahresbetrag, nicht die einzelne Fälligkeit", kind: "amount", formKey: "werbungskosten_v.grundsteuer" },
+      { key: "abgaben", label: "Weitere Grundbesitzabgaben (Müllabfuhr, Abwasser, Straßenreinigung)", kind: "amount", formKey: "werbungskosten_v.umgelegte_kosten" },
+    ],
+  },
+  {
+    key: "darlehen_zinsbescheinigung",
+    name: "Zinsbescheinigung Darlehen",
+    sections: ["werbungskosten-v"],
+    documentTypes: ["bescheinigung", "abrechnung"],
+    recognise: "Jahreskontoauszug oder Zinsbescheinigung der Bank zu einem Darlehen, mit dem das vermietete Objekt finanziert ist.",
+    fields: [
+      { key: "zinsen", label: "Gezahlte Zinsen des Jahres", kind: "amount", formKey: "werbungskosten_v.schuldzinsen" },
+      { key: "tilgung", label: "Tilgung des Jahres", kind: "amount", formKey: null, help: "Die Tilgung zahlt das Darlehen zurück und zählt nicht als Werbungskosten." },
+    ],
+  },
+  {
+    key: "erhaltungsrechnung",
+    payment: "useful",
+    name: "Rechnung Erhaltung am Mietobjekt",
+    sections: ["werbungskosten-v"],
+    documentTypes: ["rechnung", "beleg"],
+    recognise: "Rechnung eines Handwerkers oder Lieferanten für eine Reparatur oder Instandhaltung am vermieteten Objekt. Nicht für die selbst bewohnte Wohnung.",
+    fields: [
+      {
+        key: "rechnungsbetrag", label: "Rechnungsbetrag brutto", kind: "amount", formKey: "werbungskosten_v.erhaltung",
+        help: "Der ganze Betrag mit Material und Umsatzsteuer. Innerhalb von drei Jahren nach dem Kauf zählen Arbeiten über 15 % des Gebäudewerts als Herstellungskosten (AfA).",
+      },
+    ],
+  },
+  {
+    key: "gebaeudeversicherung",
+    name: "Gebäudeversicherung des Mietobjekts",
+    sections: ["werbungskosten-v"],
+    documentTypes: ["rechnung", "vertrag", "bescheinigung"],
+    recognise: "Beitragsrechnung einer Wohngebäude- oder Haus- und Grundbesitzerhaftpflichtversicherung für das vermietete Objekt. Nicht, wenn die Eigentümergemeinschaft das Gebäude versichert: dann steht der Beitrag in der WEG-Abrechnung.",
+    fields: [{ key: "jahresbeitrag", label: "Jahresbeitrag", hint: "der Beitrag für ein Jahr, mit Versicherungsteuer", kind: "amount", formKey: "werbungskosten_v.versicherungen" }],
+  },
 ];
 
 /** The kinds a document may be, given its sections and its document type. */

@@ -134,7 +134,8 @@ export function previousFinding(v: CheckedFormValue): string | null {
 /** The rules for one read value, without the model and the field's trust. */
 export function ruleFindings(year: number, v: CheckedValue, doc: CheckedDocument | undefined): string[] {
   const out: string[] = [];
-  if (v.owner.includes("?")) out.push("Person nicht zugeordnet.");
+  if (v.owner === "property:?") out.push("Objekt nicht zugeordnet.");
+  else if (v.owner.includes("?")) out.push("Person nicht zugeordnet.");
   if (!v.basis && (!v.quote || v.page === null)) out.push("Betrag nicht im Beleg verankert.");
   if (v.cents < 0) out.push("Negativer Betrag.");
   if (v.partOf?.cents != null && v.cents > v.partOf.cents) out.push(`Größer als „${v.partOf.label}“ auf demselben Beleg.`);

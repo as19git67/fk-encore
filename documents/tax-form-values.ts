@@ -46,6 +46,7 @@ import { householdOwner, type LinkedPerson } from "./tax-values";
 import { TAX_SECTIONS } from "./tax-sections";
 import { formAnswers, type FormAnswer } from "./tax-interview/form-answers";
 import { householdNames, personLabel } from "./tax-person-names";
+import { propertyNames, propertyOwners } from "./tax-properties";
 import { loadUserGroupIds, visibleDocumentsWhere } from "./visibility";
 
 /** Corrections above this are typing errors, not tax values (10 Mio. €). */
@@ -272,7 +273,8 @@ export async function isJointReturn(userId: number, year: number, personId: numb
 }
 
 async function ownerNames(userId: number): Promise<Map<string, string>> {
-  return householdNames(userId);
+  const [people, properties] = await Promise.all([householdNames(userId), propertyNames(userId)]);
+  return new Map([...people, ...properties]);
 }
 
 export function ownerLabel(owner: string, joint: boolean, names: ReadonlyMap<string, string> = new Map()): string {
@@ -282,7 +284,7 @@ export function ownerLabel(owner: string, joint: boolean, names: ReadonlyMap<str
   if (owner === "child:?") return "Kind nicht zugeordnet";
   if (owner === "property:?") return "Objekt nicht zugeordnet";
   if (owner.startsWith("child:")) return names.get(owner) ?? `Kind ${owner.slice(6)}`;
-  if (owner.startsWith("property:")) return `Objekt ${owner.slice(9)}`;
+  if (owner.startsWith("property:")) return names.get(owner) ?? `Objekt ${owner.slice(9)}`;
   return owner;
 }
 
@@ -370,7 +372,7 @@ async function readingCounts(userId: number, year: number, personId: number | nu
 async function currentOwners(userId: number, year: number, rows: readonly StoredValue[]): Promise<Map<number, ValueOwner>> {
   const docIds = [...new Set(rows.map((r) => r.document_id))];
   if (!docIds.length) return new Map();
-  const [links, selfRows] = await Promise.all([
+  const [links, selfRows, properties] = await Promise.all([
     db
       .select({ document_id: documentSubjectPersons.document_id, id: userSubjectPersons.id, relationKind: userSubjectPersons.relation_kind })
       .from(documentSubjectPersons)
@@ -380,15 +382,22 @@ async function currentOwners(userId: number, year: number, rows: readonly Stored
       .select({ id: userSubjectPersons.id })
       .from(userSubjectPersons)
       .where(and(eq(userSubjectPersons.user_id, userId), eq(userSubjectPersons.relation_kind, "self"))),
+    propertyOwners(userId, docIds),
   ]);
   const byDoc = new Map<number, LinkedPerson[]>();
   for (const l of links) byDoc.set(l.document_id, [...(byDoc.get(l.document_id) ?? []), { id: l.id, relationKind: l.relationKind ?? "other" }]);
   const out = new Map<number, ValueOwner>();
   for (const r of rows) {
-    const persons = byDoc.get(r.document_id) ?? [];
-    if (!persons.length && r.owner !== "none") continue;
     const formKey = findEvidenceKind(r.evidence_kind)?.fields.find((f) => f.key === r.field_key)?.formKey ?? null;
     const scope = formKey ? findFormField(year, formKey)?.scope : undefined;
+    // A rented property: the one the Beleg is assigned to, or the only one.
+    if (scope === "property") {
+      const property = properties.get(r.document_id);
+      if (property) out.set(r.id, property);
+      continue;
+    }
+    const persons = byDoc.get(r.document_id) ?? [];
+    if (!persons.length && r.owner !== "none") continue;
     out.set(r.id, householdOwner(scope, persons, selfRows.length > 0));
   }
   return out;
