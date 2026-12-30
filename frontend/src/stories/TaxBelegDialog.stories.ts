@@ -190,7 +190,7 @@ export const WegAbrechnung: Story = {
         confidence: 0.91,
         kind: { key: 'weg_jahresabrechnung', name: 'WEG-Jahresabrechnung (Hausgeld)', chosen_by: 'model' },
         fields: WEG_FIELDS,
-        property: { assigned: null, options: [{ id: 1, name: 'Wohnung 2. OG' }, { id: 2, name: 'Wohnung Musterstadt' }] },
+        property: { assigned: null, options: [{ id: 1, name: 'Wohnung Beispielstraße' }, { id: 2, name: 'Wohnung Musterstadt' }] },
       })),
     },
   },

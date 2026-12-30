@@ -584,7 +584,7 @@ function saveLabel(f: BelegField): string {
                   id="beleg-property-name"
                   v-model="newPropertyName"
                   aria-label="Name des vermieteten Objekts"
-                  placeholder="z. B. Wohnung 2. OG"
+                  placeholder="z. B. Wohnung Beispielstraße"
                   maxlength="120"
                 />
                 <Button type="submit" label="Anlegen" size="small" :disabled="!newPropertyName.trim() || busy !== null" />
