@@ -75,7 +75,7 @@ function walkOf(answers: Answers, worth: InterviewWorth[] = []): TaxInterview {
   ].filter((p) => !answers.has(`${p.question}|${p.scope}`) || answers.get(`${p.question}|${p.scope}`) === null)
   return {
     year: 2025,
-    persons: [{ scope: 'self', label: 'Sie' }],
+    persons: [{ scope: 'self', label: 'Du' }],
     children: [],
     blocks: BLOCKS,
     answers: [...answers].flatMap(([k, value]) => (value === null ? [] : [{ question: k.split('|')[0]!, scope: k.split('|')[1]!, value }])),

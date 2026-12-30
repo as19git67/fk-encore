@@ -141,7 +141,9 @@ export const INTERVIEW_BLOCKS: readonly InterviewBlock[] = [
       flag("kind.kindergeld_ganzjaehrig", "Gab es Kindergeld für alle zwölf Monate?", {
         help: "Einzutragen ist der Anspruch, nicht die Auszahlung; die Monate stehen im Kindergeldbescheid.",
       }),
-      flag("kind.volljaehrig", "War das Kind im Jahr 18 oder älter?"),
+      flag("kind.volljaehrig", "Ist das Kind im Jahr 18 geworden oder war es schon älter?", {
+        help: "Auch „ja“, wenn der 18. Geburtstag in diesem Jahr lag: dann zählt ab dann, ob das Kind in Ausbildung oder Studium war.",
+      }),
       flag("kind.ausbildung", "War das Kind in Ausbildung oder Studium?", { when: [{ question: "kind.volljaehrig", is: true }] }),
       flag("kind.auswaerts", "War es dafür auswärts untergebracht?", { when: [{ question: "kind.ausbildung", is: true }] }),
       flag("kind.betreuung", "Gab es Kosten für Kita, Hort, Tagesmutter oder Babysitter?", {
@@ -168,7 +170,9 @@ export const INTERVIEW_BLOCKS: readonly InterviewBlock[] = [
       flag("n.lohnsteuerbescheinigung_ok", "Stimmen die Zahlen der Lohnsteuerbescheinigung?", {
         help: "Der Arbeitgeber hat sie ans Finanzamt übermittelt; nur Abweichungen sind einzutragen.",
       }),
-      flag("n.pendeln", "Bist du zur ersten Tätigkeitsstätte gefahren?"),
+      flag("n.pendeln", "Bist du zur Arbeit gefahren oder gegangen?", {
+        help: "Gemeint ist die erste Tätigkeitsstätte, also der Betrieb, dem dich der Arbeitgeber dauerhaft zugeordnet hat. Das Verkehrsmittel ist egal: Auto, Bus und Bahn, Fahrrad oder zu Fuß zählen gleich, die Pauschale richtet sich nur nach der Entfernung. Nicht dazu zählen Flüge und eine kostenlose Sammelbeförderung des Arbeitgebers. Waren Bus- und Bahntickets im Jahr teurer als die Pauschale, zählen stattdessen die Ticketkosten; dafür hat die Anlage N eine eigene Zeile für öffentliche Verkehrsmittel.",
+      }),
       {
         key: "n.entfernung_km",
         label: "Einfache Entfernung in vollen Kilometern",

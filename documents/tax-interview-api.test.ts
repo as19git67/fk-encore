@@ -91,17 +91,23 @@ describe("tax interview", () => {
     await db.insert(userSubjectPersons).values([
       { user_id: FAMILY, full_name: "Partner Beispiel", relation_tag: "ehepartner", relation_kind: "spouse" },
       { user_id: FAMILY, full_name: "Kind Beispiel", relation_tag: "kind", relation_kind: "child", birth_date: "2014-05-01" },
+      { user_id: FAMILY, full_name: "Dezember Beispiel", relation_tag: "kind", relation_kind: "child", birth_date: `${YEAR - 18}-12-31` },
+      { user_id: FAMILY, full_name: "Jung Beispiel", relation_tag: "kind", relation_kind: "child", birth_date: `${YEAR - 17}-01-01` },
     ]);
     await saveTaxAnswer(FAMILY, YEAR - 1, null, "vorsorge.kv_art", "spouse", "gesetzlich");
     const r = await loadTaxInterview(FAMILY, YEAR, null);
     const [child] = await db.select({ id: userSubjectPersons.id }).from(userSubjectPersons)
       .where(eq(userSubjectPersons.full_name, "Kind Beispiel"));
     expect(r.persons.map((p) => p.scope)).toEqual(["self", "spouse"]);
-    expect(r.children).toEqual([{ scope: `child:${child!.id}`, label: "Kind Beispiel" }]);
+    expect(r.children).toContainEqual({ scope: `child:${child!.id}`, label: "Kind" });
     const proposal = (q: string, scope: string) => r.proposals.find((p) => p.question === q && p.scope === scope);
     expect(proposal("haushalt.familienstand", "return")?.value).toBe("verheiratet");
     expect(proposal("kinder.gate", "return")?.value).toBe(true);
     expect(proposal("kind.volljaehrig", `child:${child!.id}`)?.value).toBe(true);
+    // The year of the 18th birthday counts as of age, even on 31 December.
+    const scopeOf = (name: string) => r.children.find((c) => c.label === name)!.scope;
+    expect(proposal("kind.volljaehrig", scopeOf("Dezember"))?.value).toBe(true);
+    expect(proposal("kind.volljaehrig", scopeOf("Jung"))?.value).toBe(false);
     expect(proposal("vorsorge.kv_art", "spouse")).toMatchObject({ value: "gesetzlich", reason: `Antwort ${YEAR - 1}` });
     // The gate the app proposes "ja" for is asked in its place.
     expect(r.steps.find((s) => s.question === "kinder.gate")!.deferred).toBe(false);

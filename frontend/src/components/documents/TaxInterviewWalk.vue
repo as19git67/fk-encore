@@ -47,6 +47,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'open-worksheet'): void
   (e: 'changed', walk: TaxInterview): void
+  (e: 'pause'): void
 }>()
 
 const walk = ref<TaxInterview | null>(props.initial ?? null)
@@ -316,7 +317,7 @@ defineExpose({ reload: load })
       <!-- One question. -->
       <section v-else-if="step && question" class="walk__card" aria-labelledby="walk-question">
         <p class="walk__block">
-          {{ block?.number }}. {{ block?.title }}<template v-if="who"> · {{ who }}</template>
+          {{ block?.number }}. {{ block?.title }}<template v-if="who"> · <strong class="walk__who">{{ who }}</strong></template>
         </p>
         <h2 id="walk-question" ref="questionRef" tabindex="-1" class="walk__question">{{ question.label }}</h2>
         <p v-if="question.help" class="walk__muted">{{ question.help }}</p>
@@ -390,6 +391,15 @@ defineExpose({ reload: load })
 
         <div class="walk__foot">
           <Button v-if="canGoBack" label="Zurück" icon="pi pi-arrow-left" text :disabled="saving" @click="back" />
+          <Button
+            label="Pausieren"
+            icon="pi pi-pause"
+            text
+            severity="secondary"
+            :disabled="saving"
+            title="Alle Antworten sind gespeichert; „Weitermachen“ beginnt bei der ersten offenen Frage"
+            @click="emit('pause')"
+          />
           <span class="walk__spacer" />
           <Button
             v-if="step.value === null"
@@ -469,7 +479,7 @@ defineExpose({ reload: load })
                 @click="jumpTo(s)"
               >
                 <span>{{ stepLabel(s) }}</span>
-                <span class="walk__muted">
+                <span class="walk__muted walk__answer">
                   {{ s.value !== null ? valueLabel(questionOf(walk!, s), s.value) : s.later ? 'auf später' : 'offen' }}
                 </span>
               </Button>
@@ -507,6 +517,11 @@ defineExpose({ reload: load })
   border: 1px solid var(--p-content-border-color);
   border-radius: var(--p-border-radius-md);
   background: var(--p-content-background);
+}
+.walk__who {
+  color: var(--p-text-color);
+  font-size: var(--text-lg);
+  font-weight: 700;
 }
 .walk__block {
   margin: 0;
@@ -629,10 +644,21 @@ defineExpose({ reload: load })
 }
 .walk__link {
   display: flex;
-  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: baseline;
   gap: var(--space-2);
   padding: var(--space-1) 0;
   text-align: left;
+}
+/* In the overview the answer stands on the right of its question, also when the question wraps. */
+.walk__overview-steps .walk__link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: 100%;
+}
+.walk__answer {
+  max-width: 16rem;
+  text-align: right;
 }
 .walk__link--current {
   font-weight: 600;

@@ -24,6 +24,7 @@ import { buildTaxFormValues, isJointReturn } from "./tax-form-values";
 import { INTERVIEW_BLOCKS, findQuestion, scopeOf, type InterviewBlock } from "./tax-interview/questions";
 import { answerKey, nextStep, walkSteps, type AnswerValue, type WalkStep } from "./tax-interview/walk";
 import { worthHints, type InterviewWorth } from "./tax-interview/worth";
+import { householdNames, personLabel } from "./tax-person-names";
 import { loadUserGroupIds, visibleDocumentsWhere } from "./visibility";
 
 /** Amounts above this are typing errors (10 Mio. €), as for corrected Beleg values. */
@@ -105,16 +106,17 @@ interface Household {
 
 async function household(userId: number, year: number, personId: number | null): Promise<Household> {
   const joint = await isJointReturn(userId, year, personId);
+  const names = await householdNames(userId);
   const persons: InterviewScopeLabel[] = joint
-    ? [{ scope: "self", label: "Person A (Sie)" }, { scope: "spouse", label: "Person B (Ehegatte)" }]
-    : [{ scope: "self", label: "Sie" }];
+    ? [{ scope: "self", label: personLabel("self", true, names) }, { scope: "spouse", label: personLabel("spouse", true, names) }]
+    : [{ scope: "self", label: personLabel("self", false, names) }];
   if (personId !== null) return { persons, children: [], churchTax: new Map() };
   const rows = await db
     .select({ id: userSubjectPersons.id, name: userSubjectPersons.full_name, kind: userSubjectPersons.relation_kind, birth: userSubjectPersons.birth_date, church: userSubjectPersons.church_tax_pct })
     .from(userSubjectPersons)
     .where(and(eq(userSubjectPersons.user_id, userId), inArray(userSubjectPersons.relation_kind, ["self", "spouse", "child"])))
     .orderBy(userSubjectPersons.birth_date, userSubjectPersons.id);
-  const children = rows.filter((r) => r.kind === "child").map((r) => ({ scope: `child:${r.id}`, label: r.name, birth_date: r.birth }));
+  const children = rows.filter((r) => r.kind === "child").map((r) => ({ scope: `child:${r.id}`, label: names.get(`child:${r.id}`) ?? r.name, birth_date: r.birth }));
   const churchTax = new Map(rows.filter((r) => r.kind !== "child").map((r) => [r.kind as string, r.church]));
   return { persons, children, churchTax };
 }
@@ -134,7 +136,7 @@ async function evidenceKindsOfYear(userId: number, year: number, personId: numbe
   return new Set(rows.map((r) => r.kind));
 }
 
-/** Of age at the end of the year, from a birth date "YYYY-MM-DD". */
+/** Turned 18 in the year or earlier, from a birth date "YYYY-MM-DD": the year of the 18th birthday counts as yes. */
 function ofAge(birth: string | null, year: number): boolean | null {
   const born = birth ? Number(birth.slice(0, 4)) : NaN;
   return Number.isInteger(born) ? year - born >= 18 : null;

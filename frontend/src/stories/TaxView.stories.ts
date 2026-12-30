@@ -120,7 +120,7 @@ export const Telefon: Story = {
 /** A walk one answer in: the second question, with last year's answer as the proposal. */
 const WALK: TaxInterview = {
   year: 2024,
-  persons: [{ scope: 'self', label: 'Sie' }],
+  persons: [{ scope: 'self', label: 'Du' }],
   children: [],
   blocks: [{
     key: 'haushalt', number: 1, title: 'Haushalt', scope: 'return', gate: null, evidenceKinds: [], anlagen: [],

@@ -254,18 +254,25 @@ async function loadOpen() {
     open.value = null
   }
 }
-/** Questions of the walk put off with "Weiß ich noch nicht": they wait in the bar. */
+/**
+ * Questions of the walk put off with "Weiß ich noch nicht", and those not yet
+ * reached by a walk that has begun (paused): they wait in the bar.
+ */
 const laterCount = ref(0)
+const pausedCount = ref(0)
+function countWalk(walk: TaxInterview | null) {
+  laterCount.value = walk ? countLater(walk) : 0
+  pausedCount.value = walk ? countPaused(walk) : 0
+}
 async function loadLater() {
   if (selectedYear.value === null) {
-    laterCount.value = 0
+    countWalk(null)
     return
   }
   try {
-    const walk = await getTaxInterview(selectedYear.value, taxReturnPersonId.value)
-    laterCount.value = countLater(walk)
+    countWalk(await getTaxInterview(selectedYear.value, taxReturnPersonId.value))
   } catch {
-    laterCount.value = 0
+    countWalk(null)
   }
 }
 /**
@@ -285,7 +292,17 @@ async function loadMissing() {
   }
 }
 const countLater = (walk: TaxInterview) => walk.steps.filter((s) => s.value === null && s.later).length
+/** Unanswered questions of a walk that has begun; 0 before the first answer. */
+const countPaused = (walk: TaxInterview) =>
+  walk.steps.some((s) => s.value !== null) ? walk.steps.filter((s) => s.value === null && !s.later).length : 0
+function pauseWalk() {
+  view.value.value = 'belege'
+}
 const parts = computed(() => openParts(open.value, payments.value))
+const walkBarText = computed(() => [
+  pausedCount.value > 0 ? `pausiert, ${pausedCount.value === 1 ? '1 Frage' : `${pausedCount.value} Fragen`} noch offen` : null,
+  laterCount.value > 0 ? (laterCount.value === 1 ? '1 Frage auf später' : `${laterCount.value} Fragen auf später`) : null,
+].filter(Boolean).join(' · '))
 function openWorksheetFromWalk() {
   view.value.value = 'formular'
 }
@@ -487,10 +504,10 @@ onMounted(async () => {
           <span>Alle Belege {{ selectedYear }} geprüft.</span>
         </template>
       </div>
-      <div v-if="selectedYear !== null && laterCount > 0" class="open-bar" role="status">
+      <div v-if="selectedYear !== null && (laterCount > 0 || pausedCount > 0)" class="open-bar" role="status">
         <span class="open-bar__title">Durchgang {{ selectedYear }}:</span>
-        <span class="open-bar__parts">{{ laterCount === 1 ? '1 Frage auf später' : `${laterCount} Fragen auf später` }}</span>
-        <Button label="Fortsetzen" icon="pi pi-play" size="small" class="open-bar__go" @click="view.value.value = 'durchgang'" />
+        <span class="open-bar__parts">{{ walkBarText }}</span>
+        <Button label="Weitermachen" icon="pi pi-play" size="small" class="open-bar__go" @click="view.value.value = 'durchgang'" />
       </div>
       <div v-if="selectedYear !== null && missingLastYear > 0" class="open-bar" role="status">
         <span class="open-bar__title">Vom Vorjahr:</span>
@@ -572,7 +589,8 @@ onMounted(async () => {
         :year="selectedYear"
         :person-id="taxReturnPersonId"
         :can-edit="auth.hasPermission('documents.edit')"
-        @changed="laterCount = countLater($event)"
+        @changed="countWalk($event)"
+        @pause="pauseWalk"
         @open-worksheet="openWorksheetFromWalk"
       />
     </div>

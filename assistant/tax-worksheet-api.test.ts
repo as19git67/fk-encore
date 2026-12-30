@@ -49,7 +49,7 @@ describe("GET /assistant/tax-worksheet", () => {
     flagged();
     clients.documents.getTaxFormValues.mockResolvedValue({
       year: 2025, catalogue_year: 2025, exact: true, joint: false, documents_read: 1, documents_unread: 0,
-      values: [{ key: "n.lohnsteuer", anlage: "anlage-n", anlage_name: "Anlage N", label: "Lohnsteuer", owner: "self", owner_label: "Sie", line: 6, kennzahl: "140", place: "Zeile 6 · Kz 140", checked: true, source: "Anlage N 2025", form_note: null, prefilled: true, cents: 795040, contributions: [], notes: [], open: 2 }],
+      values: [{ key: "n.lohnsteuer", anlage: "anlage-n", anlage_name: "Anlage N", label: "Lohnsteuer", owner: "self", owner_label: "Du", line: 6, kennzahl: "140", place: "Zeile 6 · Kz 140", checked: true, source: "Anlage N 2025", form_note: null, prefilled: true, cents: 795040, contributions: [], notes: [], open: 2 }],
       skipped: [],
     });
     const w = await getTaxWorksheet({ year: 2025, person_id: 4 });

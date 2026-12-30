@@ -51,7 +51,7 @@ describe('valueLabel', () => {
   })
 })
 
-const walk = (steps: InterviewStep[], persons = [{ scope: 'self', label: 'Sie' }]): TaxInterview => ({
+const walk = (steps: InterviewStep[], persons = [{ scope: 'self', label: 'Du' }]): TaxInterview => ({
   year: 2025,
   persons,
   children: [{ scope: 'child:7', label: 'Kind Beispiel' }],
