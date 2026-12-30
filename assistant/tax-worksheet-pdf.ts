@@ -17,6 +17,13 @@ const euroCents = (c: number) => new Intl.NumberFormat("de-DE", { style: "curren
 /** A form value in its unit: euros, or the bare number of days, kilometres or a Grad der Behinderung. */
 const formAmount = (n: number, unit: string | undefined) => (unit === "count" ? new Intl.NumberFormat("de-DE").format(n) : euroCents(n));
 
+/** Where a value without a Beleg comes from, as the sheet names it. */
+function answerSource(a: { origin?: string }): string {
+  if (a.origin === "bookings") return "Aus Buchungen";
+  if (a.origin === "property") return "Objektangaben";
+  return "Angabe im Durchgang";
+}
+
 export interface SheetRow {
   place: string;
   label: string;
@@ -72,7 +79,8 @@ export function kennzahlSheet(form: WorksheetForm | null): KennzahlSheet {
       let from = "";
       const answers = v.answers ?? [];
       if (!v.contributions.length && answers.length === 1) {
-        from = "Angabe im Durchgang";
+        const a = answers[0]!;
+        from = answerSource(a) + (a.origin ? ` (${a.label})` : "");
       } else if (v.contributions.length === 1 && !answers.length) {
         const c = v.contributions[0]!;
         from = c.document_title + (c.basis ? ` (${c.basis})` : c.cents !== c.value_cents ? ` (Hälfte von ${euroCents(c.value_cents)})` : "");
@@ -87,7 +95,7 @@ export function kennzahlSheet(form: WorksheetForm | null): KennzahlSheet {
             amount: euroCents(c.cents) + (c.basis ? ` (${c.basis})` : c.cents !== c.value_cents ? ` (Hälfte von ${euroCents(c.value_cents)})` : ""),
             state: c.status === "read" && c.app_check?.accepted ? "von der App geprüft" : STATE[c.status] ?? c.status,
           })).concat(answers.map((a) => ({
-            document: "Angabe im Durchgang",
+            document: answerSource(a),
             part: a.label,
             amount: formAmount(a.cents, v.unit),
             state: "Angabe",

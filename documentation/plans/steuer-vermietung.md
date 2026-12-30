@@ -1,6 +1,6 @@
 # Belege zur vermieteten Immobilie (Anlage V)
 
-Status: stage 1 implemented. The plan is in English, like the other tax plans.
+Status: all stages implemented. The plan is in English, like the other tax plans.
 
 ## Problem
 
@@ -65,10 +65,38 @@ such value would have stood on "Objekt nicht zugeordnet".
    - the check names "Objekt nicht zugeordnet";
    - the walk's block "Vermietung" proposes its gate from these Belege;
    - field "Objekt" in the Beleg dialog, with "Neues Objekt …".
-2. **Rent from the bookings:** incoming rent on an account as a source for
-   Zeile 13 where no Mietverwaltung sends a statement; the bookings tagged
-   with the property.
-3. **Property details for the Vordruck:** address, share of ownership,
-   purchase date and building value for the AfA (Zeile 33 ff.), "an
-   Angehörige vermietet" per property instead of per return; a page to manage
-   the properties outside the Beleg dialog.
+2. **Rent from the bookings** (implemented, 30.12.2026: "Mit den
+   offenen Punkten weitermachen"):
+   - a property names the tag of its incoming rent (`booking_tag`); the
+     incoming bookings of the year with that tag, on accounts the caller may
+     read, are the rent (`taggedBookings` in `documents/tax-properties.ts`);
+   - the lease's monthly Kaltmiete and Nebenkosten-Vorauszahlung split every
+     payment into Zeile 13 and Zeile 20 (`rentFromBookings` in
+     `documents/tax-property-income.ts`); without both amounts everything is
+     rent and a note says the Umlagen are not split;
+   - a statement of the Mietverwaltung for the property and year wins: the
+     bookings are then not counted, a note says so (never twice);
+   - outgoing bookings with the tag are not deducted: a refund to the tenant
+     belongs in Zeile 21, a note names them;
+   - without `finance.view` the bookings stay out.
+3. **Property details for the Vordruck** (implemented, same day):
+   - migration 0347: address (Zeilen 4/5), purchase or completion date, year
+     of completion, the building's cost, an own AfA rate, the booking tag
+     with the lease's split, "an Angehörige vermietet";
+   - the AfA (Zeile 33, `buildingAfa`): linear at the rate of § 7 Abs. 4
+     EStG by the year of completion (2.5 % before 1925, 3 % from 2023, else
+     2 %) or the user's own rate, months from the month of purchase in the
+     first year, never beyond the building's cost; without cost, date or
+     rate no AfA (never guessed);
+   - a property let to relatives puts its rent and Umlagen into Zeilen 19
+     and 22, with the hint on the 50 %/66 % rule;
+   - the worksheet labels a property with its address and shows these values
+     as "Objektangaben" and "Aus Buchungen" beside the Belege, with a link to
+     the page;
+   - page Finanzen › Steuer › Vermietete Objekte (`TaxPropertiesView.vue`,
+     `PATCH /documents/tax/properties/:id` takes every detail).
+
+Not done: the share of ownership (the 2025 Anlage V has no line for it; a
+co-owned property is entered with the user's share of the cost), Zeile 34
+for partly rented buildings, Sonder-AfA (§ 7b) and the five-year spread of
+large repairs (Zeile 57).

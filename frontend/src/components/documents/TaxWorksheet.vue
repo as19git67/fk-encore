@@ -468,10 +468,14 @@ watch(() => [props.year, props.personId] as const, () => void load(), { immediat
                     </li>
                     <li v-for="(a, n) in v.answers ?? []" :key="`${a.question}-${n}`">
                       <div class="contrib-head">
-                        <span>Angabe im Durchgang</span>
+                        <span>{{ a.origin === 'bookings' ? 'Aus Buchungen' : a.origin === 'property' ? 'Objektangaben' : 'Angabe im Durchgang' }}</span>
                         <span class="amount">{{ formAmount(a.cents, v.unit) }}</span>
                       </div>
-                      <span class="sub">
+                      <span v-if="a.origin" class="sub">
+                        {{ a.label }} ·
+                        <RouterLink :to="{ name: 'finance-tax-properties' }">Objekt bearbeiten</RouterLink>
+                      </span>
+                      <span v-else class="sub">
                         {{ a.label }},
                         <RouterLink v-if="a.document_id" :to="`/dokumente/${a.document_id}`">mit Beleg</RouterLink>
                         <template v-else>ohne Beleg</template>

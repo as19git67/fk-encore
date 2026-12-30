@@ -658,6 +658,10 @@ export interface TaxFormAnswer {
   /** A post of a list answer: the Beleg or booking it names. */
   document_id?: number | null
   transaction_id?: number | null
+  /** Not from the guided walk: the property's details (AfA) or its tagged rent bookings. */
+  origin?: 'property' | 'bookings'
+  tag?: string
+  count?: number
 }
 
 /** A field with a value last year and none this year. */
