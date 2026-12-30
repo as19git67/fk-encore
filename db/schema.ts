@@ -5227,7 +5227,7 @@ export const taxReturnAnswer = pgTable(
     /** `return`, `self`, `spouse` or `child:<subject person id>`. */
     scope: text("scope").notNull(),
     /** Null with source `later`: "Weiß ich noch nicht", the question waits in "Noch offen". */
-    value: jsonb("value").$type<boolean | number | string>(),
+    value: jsonb("value").$type<boolean | number | string | Record<string, unknown>[]>(),
     source: text("source").$type<"walk" | "later">().notNull().default("walk"),
     updated_at: timestamp("updated_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
   },

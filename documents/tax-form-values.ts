@@ -104,6 +104,9 @@ export interface TaxFormAnswer {
   label: string;
   /** In the unit of its value: cents, or the number of a count. */
   cents: number;
+  /** A post of a list answer: the Beleg or booking it names. */
+  document_id?: number | null;
+  transaction_id?: number | null;
 }
 
 /**
@@ -541,7 +544,11 @@ export async function buildTaxFormValues(
   // value of their own where no Beleg feeds the field.
   for (const [k, sum] of answerSums(answers)) {
     const [key, owner] = k.split("|") as [string, string];
-    const items = sum.items.map((a) => ({ question: a.question, label: a.label, cents: a.cents }));
+    const items = sum.items.map((a) => ({
+      question: a.question, label: a.label, cents: a.cents,
+      ...(a.document_id ? { document_id: a.document_id } : {}),
+      ...(a.transaction_id ? { transaction_id: a.transaction_id } : {}),
+    }));
     const value = values.find((v) => v.key === key && v.owner === owner);
     if (value) {
       value.cents += sum.cents;

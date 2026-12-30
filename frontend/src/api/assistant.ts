@@ -655,6 +655,9 @@ export interface TaxFormAnswer {
   question: string
   label: string
   cents: number
+  /** A post of a list answer: the Beleg or booking it names. */
+  document_id?: number | null
+  transaction_id?: number | null
 }
 
 /** A field with a value last year and none this year. */

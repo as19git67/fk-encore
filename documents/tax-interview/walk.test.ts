@@ -30,16 +30,17 @@ describe("question catalogue", () => {
     }
   });
 
-  it("gives every choice its options and only amounts and counts a form field of the same kind and scope", () => {
+  it("gives every choice its options and only amounts, counts and lists a form field of the same kind and scope", () => {
     for (const b of INTERVIEW_BLOCKS) {
       for (const q of b.questions) {
         if (q.kind === "choice") expect(q.options?.length, q.key).toBeGreaterThan(1);
         if (!q.formKey) continue;
-        expect(["amount", "count"], q.key).toContain(q.kind);
+        expect(["amount", "count", "items"], q.key).toContain(q.kind);
         for (const year of CATALOGUE_YEARS) {
           const field = findFormField(year, q.formKey);
           expect(field, `${q.key} → ${q.formKey}`).toBeDefined();
-          expect(field!.kind, q.key).toBe(q.kind);
+          // The posts of a list are amounts.
+          expect(field!.kind, q.key).toBe(q.kind === "items" ? "amount" : q.kind);
           // A person's answer feeds a person's field, the return's the return's.
           expect(field!.scope, q.key).toBe(scopeOf(b, q, false));
           expect(b.anlagen, `${q.key} fills ${field!.anlage}`).toContain(field!.anlage);

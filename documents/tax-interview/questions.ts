@@ -21,7 +21,22 @@
  */
 export type InterviewScope = "return" | "person" | "child";
 
-export type AnswerKind = "flag" | "choice" | "amount" | "count" | "date";
+export type AnswerKind = "flag" | "choice" | "amount" | "count" | "date" | "items";
+
+/**
+ * One entry of an `items` answer: several amounts under one question
+ * ("Weitere Werbungskosten"), each with its own text and, where there is
+ * one, the date, the Beleg or the booking it comes from. The answer's value
+ * is their sum.
+ */
+export interface AnswerItem {
+  text: string;
+  cents: number;
+  /** YYYY-MM-DD. */
+  date: string | null;
+  document_id: number | null;
+  transaction_id: number | null;
+}
 
 export interface AnswerOption {
   value: string;
@@ -44,7 +59,7 @@ export interface InterviewQuestion {
   /** The block's scope unless the question is about someone else (church tax per person in the household block). */
   scope?: InterviewScope;
   when?: Condition[];
-  /** For an amount or a count: the form field the answer feeds as a value without a Beleg (kind matching the field's). */
+  /** For an amount, a count or items: the form field the answer feeds as a value without a Beleg (kind matching the field's). */
   formKey?: string;
 }
 
@@ -200,9 +215,9 @@ export const INTERVIEW_BLOCKS: readonly InterviewBlock[] = [
       flag("n.fortbildung", "Gab es Kosten für Fortbildung?"),
       {
         key: "n.weitere_werbungskosten",
-        label: "Weitere Werbungskosten ohne Beleg",
-        help: "Zum Beispiel die Kontoführungspauschale von 16 €.",
-        kind: "amount",
+        label: "Weitere Werbungskosten",
+        help: "Je Posten eine Zeile, mit Beleg oder Buchung, wo es eine gibt: Gewerkschaftsbeitrag, Berufskleidung, Bewerbungen. Die Kontoführungspauschale von 16 € erkennt das Finanzamt ohne Nachweis an.",
+        kind: "items",
         formKey: "werbungskosten.sonstige",
       },
       flag("n.zweitwohnung", "Hattest du am Arbeitsort eine zweite Wohnung (doppelte Haushaltsführung)?"),
@@ -420,3 +435,27 @@ export function scopeOf(block: InterviewBlock, question: InterviewQuestion, isGa
   if (isGate) return block.scope === "person" ? "person" : "return";
   return question.scope ?? block.scope;
 }
+
+/** The posts of an `items` answer; a plain amount stored before the question took posts is one post. */
+export function itemsOf(value: unknown, label = "Weitere Werbungskosten"): AnswerItem[] {
+  if (typeof value === "number" && Number.isInteger(value) && value > 0) {
+    return [{ text: label, cents: value, date: null, document_id: null, transaction_id: null }];
+  }
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((v) => {
+    if (!v || typeof v !== "object") return [];
+    const o = v as Record<string, unknown>;
+    const cents = Number(o.cents);
+    if (typeof o.text !== "string" || !Number.isInteger(cents)) return [];
+    const id = (x: unknown) => (typeof x === "number" && Number.isInteger(x) ? x : null);
+    return [{
+      text: o.text,
+      cents,
+      date: typeof o.date === "string" ? o.date : null,
+      document_id: id(o.document_id),
+      transaction_id: id(o.transaction_id),
+    }];
+  });
+}
+
+export const itemsSum = (items: readonly AnswerItem[]): number => items.reduce((sum, i) => sum + i.cents, 0);

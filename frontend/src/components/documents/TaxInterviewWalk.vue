@@ -12,10 +12,13 @@ import InputNumber from 'primevue/inputnumber'
 import Message from 'primevue/message'
 import ProgressBar from 'primevue/progressbar'
 import Tag from 'primevue/tag'
+import TaxAnswerItems from './TaxAnswerItems.vue'
+import { useAuthStore } from '../../stores/auth'
 import {
   getTaxInterview,
   runTaxCheck,
   saveTaxInterviewAnswer,
+  type InterviewItem,
   type InterviewStep,
   type InterviewValue,
   type TaxInterview,
@@ -32,6 +35,7 @@ import {
   stepAfter,
   stepBefore,
   stepKey,
+  itemsLabel,
   valueLabel,
   worthOf,
 } from '../../utils/taxInterview'
@@ -140,7 +144,7 @@ watch(step, (s) => {
   void nextTick(() => questionRef.value?.focus())
 }, { immediate: true })
 
-async function save(s: InterviewStep, value: InterviewValue | null, later = false): Promise<TaxInterview | null> {
+async function save(s: InterviewStep, value: InterviewValue | null, later = false, items?: InterviewItem[]): Promise<TaxInterview | null> {
   saving.value = true
   error.value = ''
   try {
@@ -151,6 +155,7 @@ async function save(s: InterviewStep, value: InterviewValue | null, later = fals
       scope: s.scope,
       value,
       later,
+      ...(items ? { items } : {}),
     })
     walk.value = next
     emit('changed', next)
@@ -164,11 +169,11 @@ async function save(s: InterviewStep, value: InterviewValue | null, later = fals
 }
 
 /** Answer the question on screen and go on. */
-async function answer(value: InterviewValue | null, later = false) {
+async function answer(value: InterviewValue | null, later = false, items?: InterviewItem[]) {
   const s = step.value
   if (!s || !props.canEdit) return
   const key = stepKey(s)
-  const next = await save(s, value, later)
+  const next = await save(s, value, later, items)
   if (next) {
     const after = stepAfter(next.steps, key)
     currentKey.value = after ? stepKey(after) : null
@@ -188,6 +193,21 @@ function typedValue(): InterviewValue | null {
   }
 }
 const typedMissing = computed(() => ['amount', 'count', 'date'].includes(question.value?.kind ?? '') && typedValue() === null)
+
+/** The posts of a list question: the editor holds them until "Weiter". */
+const itemsRef = ref<{ items: InterviewItem[]; incomplete: boolean } | null>(null)
+const auth = useAuthStore()
+const canSearchBookings = computed(() => auth.hasPermission('finance.view'))
+const initialItems = computed<InterviewItem[]>(() => {
+  const s = step.value
+  if (!s) return []
+  if (s.items) return s.items
+  return s.value === null ? proposal.value?.items ?? [] : []
+})
+function onItemsWeiter() {
+  if (!itemsRef.value || itemsRef.value.incomplete) return
+  void answer(null, false, itemsRef.value.items)
+}
 
 function onWeiter() {
   const v = typedValue()
@@ -331,7 +351,13 @@ defineExpose({ reload: load })
           </span>
         </p>
 
-        <div v-if="proposal && step.value === null" class="walk__proposal">
+        <p v-if="question.kind === 'items' && proposal && step.value === null" class="walk__muted">
+          Schon eingetragen: {{ (proposal.items ?? []).map((i) => i.text).join(', ') }} · {{ proposal.reason }}
+        </p>
+        <p v-else-if="question.kind === 'items' && step.value !== null" class="walk__muted">
+          Bisher: <strong>{{ itemsLabel(step.items ?? []) }}</strong>
+        </p>
+        <div v-else-if="proposal && step.value === null" class="walk__proposal">
           <span>
             Vorschlag: <strong>{{ valueLabel(question, proposal.value) }}</strong>
             <span class="walk__muted"> · {{ proposal.reason }}</span>
@@ -357,6 +383,19 @@ defineExpose({ reload: load })
             @click="answer(o.value)"
           />
         </div>
+        <form v-else-if="question.kind === 'items'" class="walk__items" @submit.prevent="onItemsWeiter">
+          <TaxAnswerItems
+            ref="itemsRef"
+            :key="stepKey(step)"
+            :initial="initialItems"
+            :year="year"
+            :disabled="!canEdit"
+            :can-search-bookings="canSearchBookings"
+          />
+          <div>
+            <Button type="submit" label="Weiter" icon="pi pi-arrow-right" icon-pos="right" :disabled="!canEdit || saving || (itemsRef?.incomplete ?? false)" />
+          </div>
+        </form>
         <form v-else class="walk__typed" @submit.prevent="onWeiter">
           <InputNumber
             v-if="question.kind === 'amount'"
@@ -480,7 +519,7 @@ defineExpose({ reload: load })
               >
                 <span>{{ stepLabel(s) }}</span>
                 <span class="walk__muted walk__answer">
-                  {{ s.value !== null ? valueLabel(questionOf(walk!, s), s.value) : s.later ? 'auf später' : 'offen' }}
+                  {{ s.value !== null ? (s.items ? itemsLabel(s.items) : valueLabel(questionOf(walk!, s), s.value)) : s.later ? 'auf später' : 'offen' }}
                 </span>
               </Button>
             </li>
@@ -517,6 +556,11 @@ defineExpose({ reload: load })
   border: 1px solid var(--p-content-border-color);
   border-radius: var(--p-border-radius-md);
   background: var(--p-content-background);
+}
+.walk__items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
 }
 .walk__who {
   color: var(--p-text-color);

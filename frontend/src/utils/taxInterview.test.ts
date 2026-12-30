@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { InterviewStep, TaxInterview } from '../api/documents'
-import { deferredGates, overview, progressOf, scopeLabel, stepAfter, stepBefore, stepKey, valueLabel, worthOf } from './taxInterview'
+import { deferredGates, overview, progressOf, scopeLabel, stepAfter, stepBefore, stepKey, valueLabel, worthOf, itemsLabel } from './taxInterview'
 
 const s = (question: string, value: InterviewStep['value'] = null, extra: Partial<InterviewStep> = {}): InterviewStep => ({
   block: question.split('.')[0]!,
@@ -48,6 +48,13 @@ describe('valueLabel', () => {
     expect(valueLabel({ key: 'q', label: 'q', kind: 'amount' }, 123456)).toBe('1.234,56\u00a0€')
     expect(valueLabel({ key: 'q', label: 'q', kind: 'date' }, '2025-03-01')).toBe('01.03.2025')
     expect(valueLabel({ key: 'q', label: 'q', kind: 'count' }, null)).toBe('–')
+    expect(valueLabel({ key: 'q', label: 'q', kind: 'items' }, 0)).toBe('keine')
+  })
+
+  it('counts the posts of a list and adds them up', () => {
+    expect(itemsLabel([])).toBe('keine')
+    expect(itemsLabel([{ cents: 1600 }])).toBe('1 Posten · 16,00\u00a0€')
+    expect(itemsLabel([{ cents: 1600 }, { cents: 3990 }])).toBe('2 Posten · 55,90\u00a0€')
   })
 })
 

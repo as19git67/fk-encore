@@ -1,6 +1,7 @@
 /**
  * The answers of the guided tax return that feed the worksheet: amounts and
- * counts (days, kilometres, Grad der Behinderung) of questions with a
+ * counts (days, kilometres, Grad der Behinderung) and the posts of lists
+ * ("Weitere Werbungskosten") of questions with a
  * `formKey`, values without a Beleg (decision 4 of
  * documentation/plans/steuer-durchgang.md).
  */
@@ -8,7 +9,7 @@
 import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import db from "../../db/database";
 import { taxReturnAnswer } from "../../db/schema";
-import { INTERVIEW_BLOCKS } from "./questions";
+import { INTERVIEW_BLOCKS, itemsOf } from "./questions";
 
 export interface FormAnswer {
   question: string;
@@ -20,9 +21,12 @@ export interface FormAnswer {
   /** Cents for an amount, the number itself for a count. */
   cents: number;
   unit: "cents" | "count";
+  /** A post of a list answer: the Beleg or booking it names. */
+  document_id?: number | null;
+  transaction_id?: number | null;
 }
 
-const FEEDING = INTERVIEW_BLOCKS.flatMap((b) => b.questions).filter((q) => q.formKey && (q.kind === "amount" || q.kind === "count"));
+const FEEDING = INTERVIEW_BLOCKS.flatMap((b) => b.questions).filter((q) => q.formKey && (q.kind === "amount" || q.kind === "count" || q.kind === "items"));
 
 export async function formAnswers(userId: number, year: number, personId: number | null): Promise<FormAnswer[]> {
   if (!FEEDING.length) return [];
@@ -39,6 +43,13 @@ export async function formAnswers(userId: number, year: number, personId: number
     .orderBy(taxReturnAnswer.id);
   return rows.flatMap((r) => {
     const q = FEEDING.find((f) => f.key === r.question)!;
+    // Each post of a list is its own line in the worksheet, under its own text.
+    if (q.kind === "items") {
+      return itemsOf(r.value, q.label).map((i) => ({
+        question: q.key, label: i.text, formKey: q.formKey!, owner: r.scope, cents: i.cents, unit: "cents" as const,
+        document_id: i.document_id, transaction_id: i.transaction_id,
+      }));
+    }
     const cents = Number(r.value);
     return Number.isInteger(cents) && cents > 0 ? [{ question: q.key, label: q.label, formKey: q.formKey!, owner: r.scope, cents, unit: q.kind === "count" ? "count" as const : "cents" as const }] : [];
   });

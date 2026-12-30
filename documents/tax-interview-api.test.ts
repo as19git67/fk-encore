@@ -55,7 +55,11 @@ describe("tax interview", () => {
     expect(r.persons.map((p) => p.scope)).toEqual(["self"]);
     expect(r.next).toMatchObject({ question: "haushalt.familienstand", scope: "return" });
     expect(r.steps.filter((s) => s.deferred).length).toBe(9);
-    expect(r.proposals).toEqual([]);
+    // Only the Kontoführungspauschale, which needs no proof.
+    expect(r.proposals).toEqual([{
+      question: "n.weitere_werbungskosten", scope: "self", value: 1600, reason: "ohne Nachweis anerkannt",
+      items: [{ text: "Kontoführungspauschale", cents: 1600, date: null, document_id: null, transaction_id: null }],
+    }]);
   });
 
   it("stores, changes and removes an answer, and moves on", async () => {
@@ -83,7 +87,7 @@ describe("tax interview", () => {
     await expect(saveTaxAnswer(SINGLE, YEAR, null, "haushalt.familienstand", "return", "kompliziert")).rejects.toThrow(/one of/);
     await expect(saveTaxAnswer(SINGLE, YEAR, null, "arbeit.gate", "self", 1)).rejects.toThrow(/true or false/);
     await expect(saveTaxAnswer(SINGLE, YEAR, null, "arbeit.gate", "spouse", true)).rejects.toThrow(/not spouse/);
-    await expect(saveTaxAnswer(SINGLE, YEAR, null, "n.weitere_werbungskosten", "self", 12.5)).rejects.toThrow(/cents/);
+    await expect(saveTaxAnswer(SINGLE, YEAR, null, "so.immobilie_gewinn", "self", 12.5)).rejects.toThrow(/cents/);
     await expect(saveTaxAnswer(SINGLE, YEAR, null, "gibt.es.nicht", "return", true)).rejects.toThrow(/unknown question/);
   });
 
@@ -113,16 +117,52 @@ describe("tax interview", () => {
     expect(r.steps.find((s) => s.question === "kinder.gate")!.deferred).toBe(false);
   });
 
-  it("feeds an amount without a Beleg into the worksheet, and next year's missing list", async () => {
+  it("feeds the posts of a list into the worksheet, each under its text, and next year's missing list", async () => {
     await saveTaxAnswer(SINGLE, YEAR, null, "arbeit.gate", "self", true);
-    await saveTaxAnswer(SINGLE, YEAR, null, "n.weitere_werbungskosten", "self", 1600);
+    const r = await saveTaxAnswer(SINGLE, YEAR, null, "n.weitere_werbungskosten", "self", null, false, [
+      { text: " Kontoführungspauschale ", cents: 1600, date: null, document_id: null, transaction_id: null },
+      { text: "Fachbuch", cents: 3990, date: `${YEAR}-03-14`, document_id: null, transaction_id: null },
+    ]);
+    const step = r.steps.find((s) => s.question === "n.weitere_werbungskosten");
+    expect(step).toMatchObject({ value: 5590 });
+    expect(step!.items!.map((i) => i.text)).toEqual(["Kontoführungspauschale", "Fachbuch"]);
+    expect(r.proposals.find((p) => p.question === "n.weitere_werbungskosten")).toBeUndefined();
+
     const form = await buildTaxFormValues(SINGLE, YEAR, null);
     const v = form.values.find((x) => x.key === "werbungskosten.sonstige");
-    expect(v).toMatchObject({ owner: "self", cents: 1600, contributions: [], open: 0 });
-    expect(v!.answers).toEqual([{ question: "n.weitere_werbungskosten", label: expect.any(String), cents: 1600 }]);
+    expect(v).toMatchObject({ owner: "self", cents: 5590, contributions: [], open: 0 });
+    expect(v!.answers).toEqual([
+      { question: "n.weitere_werbungskosten", label: "Kontoführungspauschale", cents: 1600 },
+      { question: "n.weitere_werbungskosten", label: "Fachbuch", cents: 3990 },
+    ]);
 
     const next = await buildTaxFormValues(SINGLE, YEAR + 1, null);
-    expect(next.previous?.missing).toEqual([expect.objectContaining({ key: "werbungskosten.sonstige", previous_cents: 1600, kinds: [] })]);
+    expect(next.previous?.missing).toEqual([expect.objectContaining({ key: "werbungskosten.sonstige", previous_cents: 5590, kinds: [] })]);
+    // Last year's posts are no proposal: only the Pauschale is.
+    const later = await loadTaxInterview(SINGLE, YEAR + 1, null);
+    expect(later.proposals.find((p) => p.question === "n.weitere_werbungskosten")?.items).toHaveLength(1);
+  });
+
+  it("keeps an amount stored before the question took posts as one post, and refuses bad posts", async () => {
+    await db.insert(taxReturnAnswer).values({ user_id: SINGLE, tax_return_person_id: null, tax_year: YEAR, question_key: "n.weitere_werbungskosten", scope: "self", value: 1600 });
+    const r = await loadTaxInterview(SINGLE, YEAR, null);
+    expect(r.answers.find((a) => a.question === "n.weitere_werbungskosten")).toMatchObject({
+      value: 1600, items: [{ text: "Weitere Werbungskosten", cents: 1600 }],
+    });
+    const form = await buildTaxFormValues(SINGLE, YEAR, null);
+    expect(form.values.find((x) => x.key === "werbungskosten.sonstige")?.cents).toBe(1600);
+
+    const post = (p: Partial<{ text: string; cents: number; date: string | null }>) =>
+      saveTaxAnswer(SINGLE, YEAR, null, "n.weitere_werbungskosten", "self", null, false, [
+        { text: "Fachbuch", cents: 100, date: null, document_id: null, transaction_id: null, ...p },
+      ]);
+    await expect(post({ text: "  " })).rejects.toThrow(/text/);
+    await expect(post({ cents: 0 })).rejects.toThrow(/cents/);
+    await expect(post({ date: "14.03." })).rejects.toThrow(/date/);
+    await expect(saveTaxAnswer(SINGLE, YEAR, null, "n.weitere_werbungskosten", "self", 1600)).rejects.toThrow(/items/);
+    // An empty list is an answer: no further costs.
+    const none = await saveTaxAnswer(SINGLE, YEAR, null, "n.weitere_werbungskosten", "self", null, false, []);
+    expect(none.answers.find((a) => a.question === "n.weitere_werbungskosten")).toMatchObject({ value: 0, items: [] });
   });
 
   it("feeds days, kilometres and the Grad der Behinderung as numbers, and gains into the Anlage SO", async () => {

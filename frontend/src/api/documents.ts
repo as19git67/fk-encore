@@ -1832,7 +1832,17 @@ export function deleteDocumentFollowUp(documentId: number) {
 // ── Guided tax return (documentation/plans/steuer-durchgang.md) ──────────────
 
 export type InterviewScopeKind = 'return' | 'person' | 'child'
-export type InterviewAnswerKind = 'flag' | 'choice' | 'amount' | 'count' | 'date'
+export type InterviewAnswerKind = 'flag' | 'choice' | 'amount' | 'count' | 'date' | 'items'
+
+/** One post of a list answer ("Weitere Werbungskosten"); the answer's value is their sum in cents. */
+export interface InterviewItem {
+  text: string
+  cents: number
+  /** YYYY-MM-DD. */
+  date: string | null
+  document_id: number | null
+  transaction_id: number | null
+}
 export type InterviewValue = boolean | number | string
 
 export interface InterviewQuestion {
@@ -1863,6 +1873,8 @@ export interface InterviewKey {
 
 export interface InterviewAnswer extends InterviewKey {
   value: InterviewValue
+  /** The posts of a question of kind `items`. */
+  items?: InterviewItem[]
 }
 
 export interface InterviewProposal extends InterviewAnswer {
@@ -1887,6 +1899,8 @@ export interface InterviewStep {
   deferred: boolean
   value: InterviewValue | null
   later: boolean
+  /** The posts of the answer of a question of kind `items`. */
+  items?: InterviewItem[]
 }
 
 export interface TaxInterview {
@@ -1914,6 +1928,8 @@ export function saveTaxInterviewAnswer(req: {
   scope: string
   value: InterviewValue | null
   later?: boolean
+  /** For a question of kind `items`: the posts, replacing the stored ones; `[]` is "keine". */
+  items?: InterviewItem[]
 }): Promise<TaxInterview> {
   return apiFetch('/documents/tax/interview/answer', { method: 'POST', body: JSON.stringify(req) })
 }
