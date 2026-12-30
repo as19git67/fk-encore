@@ -9,7 +9,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 import db from "../db/database";
 import { documentTaxValue, documents, taxReturnAnswer, userSubjectPersons } from "../db/schema";
 import { buildTaxFormValues } from "./tax-form-values";
-import { loadTaxInterview, saveTaxAnswer } from "./tax-interview-api";
+import { documentsOf, loadTaxInterview, proposalsFor, saveTaxAnswer } from "./tax-interview-api";
 
 const SINGLE = 991770;
 const FAMILY = 991771;
@@ -201,5 +201,46 @@ describe("tax interview", () => {
     r = await loadTaxInterview(SINGLE, YEAR, null);
     expect(r.proposals.find((p) => p.question === "kapital.gate")).toBeUndefined();
     expect(r.worth.find((w) => w.question === "kapital.gate")?.pays).toBe(true);
+  });
+});
+
+describe("employers in the walk", () => {
+  const home = {
+    persons: [{ scope: "self", label: "Person A (du)" }, { scope: "spouse", label: "Person B (Ehegatte)" }],
+    children: [],
+    churchTax: new Map<string, number | null>(),
+  };
+  const gates = (kinds: Map<string, Set<string>>) =>
+    proposalsFor(2034, [], kinds, home).filter((p) => p.question === "arbeit.gate").map((p) => p.scope);
+
+  it("answers the Arbeitslohn gate only for the person whose Lohnsteuerbescheinigung it is", () => {
+    expect(gates(new Map([["lohnsteuerbescheinigung", new Set(["self"])]]))).toEqual(["self"]);
+    expect(gates(new Map([["lohnsteuerbescheinigung", new Set(["self", "spouse"])]]))).toEqual(["self", "spouse"]);
+    // Not yet assigned to a person: it may be either.
+    expect(gates(new Map([["lohnsteuerbescheinigung", new Set(["none"])]]))).toEqual(["self", "spouse"]);
+  });
+
+  it("lists every employer's Bescheinigung of the person, one line per document", () => {
+    const value = (owner: string, contributions: { document_id: number; document_title: string; cents: number }[]) =>
+      ({ key: "n.bruttoarbeitslohn", owner, label: "Bruttoarbeitslohn", contributions }) as never;
+    const form = {
+      values: [
+        value("self", [
+          { document_id: 1, document_title: "Lohnsteuerbescheinigung Beispiel GmbH", cents: 3000000 },
+          { document_id: 2, document_title: "Lohnsteuerbescheinigung Muster AG", cents: 450000 },
+        ]),
+        value("spouse", [{ document_id: 3, document_title: "Lohnsteuerbescheinigung Test KG", cents: 2500000 }]),
+      ],
+    };
+    expect(documentsOf(form, "n.bruttoarbeitslohn", "self")).toEqual([
+      { document_id: 1, title: "Lohnsteuerbescheinigung Beispiel GmbH", label: "Bruttoarbeitslohn", cents: 3000000 },
+      { document_id: 2, title: "Lohnsteuerbescheinigung Muster AG", label: "Bruttoarbeitslohn", cents: 450000 },
+    ]);
+    expect(documentsOf(form, "n.bruttoarbeitslohn", "spouse").map((d) => d.document_id)).toEqual([3]);
+  });
+
+  it("does not carry last year's \"all employers\" over", () => {
+    const last = [{ question: "n.alle_arbeitgeber", scope: "self", value: true }];
+    expect(proposalsFor(2034, last, new Map(), home).find((p) => p.question === "n.alle_arbeitgeber")).toBeUndefined();
   });
 });

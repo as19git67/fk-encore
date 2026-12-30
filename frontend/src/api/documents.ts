@@ -1853,6 +1853,10 @@ export interface InterviewQuestion {
   options?: { value: string; label: string }[]
   scope?: InterviewScopeKind
   formKey?: string
+  /** The form field whose Belege the step lists, one per document. */
+  shows?: string
+  /** Said under the question once "Nein" is picked: what to do then. */
+  onNo?: string
 }
 
 export interface InterviewBlock {
@@ -1901,6 +1905,16 @@ export interface InterviewStep {
   later: boolean
   /** The posts of the answer of a question of kind `items`. */
   items?: InterviewItem[]
+  /** For a question with `shows`: the year's Belege of that field for this person. */
+  documents?: InterviewDocument[]
+}
+
+export interface InterviewDocument {
+  document_id: number
+  title: string
+  /** The field as the form names it ("Bruttoarbeitslohn"). */
+  label: string
+  cents: number | null
 }
 
 export interface TaxInterview {

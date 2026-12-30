@@ -6,11 +6,13 @@
  * answer at once and goes on where the walk was left.
  */
 import { computed, nextTick, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import Button from 'primevue/button'
 import DatePicker from 'primevue/datepicker'
 import InputNumber from 'primevue/inputnumber'
 import Message from 'primevue/message'
 import ProgressBar from 'primevue/progressbar'
+import RadioButton from 'primevue/radiobutton'
 import Tag from 'primevue/tag'
 import TaxAnswerItems from './TaxAnswerItems.vue'
 import { useAuthStore } from '../../stores/auth'
@@ -85,6 +87,11 @@ const questionRef = ref<HTMLElement | null>(null)
 const amount = ref<number | null>(null)
 const count = ref<number | null>(null)
 const date = ref<Date | null>(null)
+/** The option picked for a flag or choice question, before "Weiter". */
+const picked = ref<InterviewValue | null>(null)
+const formId = 'walk-answer-form'
+const euro = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' })
+const FLAG_OPTIONS = [{ value: true, label: 'Ja' }, { value: false, label: 'Nein' }] as const
 
 async function load() {
   loading.value = true
@@ -141,6 +148,7 @@ watch(step, (s) => {
   amount.value = question.value?.kind === 'amount' && typeof v === 'number' ? v / 100 : null
   count.value = question.value?.kind === 'count' && typeof v === 'number' ? v : null
   date.value = question.value?.kind === 'date' && typeof v === 'string' ? parseLocalDate(v) : null
+  picked.value = question.value?.kind === 'flag' || question.value?.kind === 'choice' ? v : null
   void nextTick(() => questionRef.value?.focus())
 }, { immediate: true })
 
@@ -188,11 +196,19 @@ function typedValue(): InterviewValue | null {
       return count.value
     case 'date':
       return date.value ? toLocalIsoDate(date.value) : null
+    case 'flag':
+    case 'choice':
+      return picked.value
     default:
       return null
   }
 }
-const typedMissing = computed(() => ['amount', 'count', 'date'].includes(question.value?.kind ?? '') && typedValue() === null)
+/** The radio options of a flag or choice question. */
+const radioOptions = computed<readonly { value: InterviewValue; label: string }[]>(() => {
+  if (question.value?.kind === 'flag') return FLAG_OPTIONS
+  if (question.value?.kind === 'choice') return question.value.options ?? []
+  return []
+})
 
 /** The posts of a list question: the editor holds them until "Weiter". */
 const itemsRef = ref<{ items: InterviewItem[]; incomplete: boolean } | null>(null)
@@ -204,14 +220,27 @@ const initialItems = computed<InterviewItem[]>(() => {
   if (s.items) return s.items
   return s.value === null ? proposal.value?.items ?? [] : []
 })
-function onItemsWeiter() {
-  if (!itemsRef.value || itemsRef.value.incomplete) return
-  void answer(null, false, itemsRef.value.items)
-}
+/** "Weiter" can go: a value is picked or typed, or the list is complete. */
+const canWeiter = computed(() => {
+  if (question.value?.kind === 'items') return !(itemsRef.value?.incomplete ?? false)
+  return typedValue() !== null
+})
 
+/**
+ * "Weiter" at the foot, for every kind of question: stores what is picked or
+ * typed, or goes on without a save when it is the stored answer unchanged.
+ */
 function onWeiter() {
+  const s = step.value
+  if (!s || !canWeiter.value) return
+  if (question.value?.kind === 'items') {
+    if (itemsRef.value) void answer(null, false, itemsRef.value.items)
+    return
+  }
   const v = typedValue()
-  if (v !== null) void answer(v)
+  if (v === null) return
+  if (s.value !== null && s.value === v) goOn()
+  else void answer(v)
 }
 
 /** Past an answered question without changing it. */
@@ -304,26 +333,18 @@ defineExpose({ reload: load })
               <strong>{{ gateTitle(g) }}</strong>
               <span class="walk__muted">{{ stepLabel(g) }}</span>
             </span>
-            <span class="walk__yesno">
-              <Button
-                label="Ja"
-                size="small"
-                :outlined="g.value !== true"
-                :disabled="!canEdit || saving"
-                :aria-pressed="g.value === true"
-                :aria-label="`${gateTitle(g)}: Ja`"
-                @click="answerClosing(g, true)"
-              />
-              <Button
-                label="Nein"
-                size="small"
-                severity="secondary"
-                :outlined="g.value !== false"
-                :disabled="!canEdit || saving"
-                :aria-pressed="g.value === false"
-                :aria-label="`${gateTitle(g)}: Nein`"
-                @click="answerClosing(g, false)"
-              />
+            <span class="walk__yesno" role="radiogroup" :aria-label="gateTitle(g)">
+              <span v-for="o in FLAG_OPTIONS" :key="String(o.value)" class="walk__radio">
+                <RadioButton
+                  :model-value="g.value"
+                  :input-id="`walk-closing-${stepKey(g)}-${o.value}`"
+                  :name="`walk-closing-${stepKey(g)}`"
+                  :value="o.value"
+                  :disabled="!canEdit || saving"
+                  @update:model-value="answerClosing(g, o.value)"
+                />
+                <label :for="`walk-closing-${stepKey(g)}-${o.value}`">{{ o.label }}</label>
+              </span>
             </span>
           </li>
         </ul>
@@ -357,34 +378,42 @@ defineExpose({ reload: load })
         <p v-else-if="question.kind === 'items' && step.value !== null" class="walk__muted">
           Bisher: <strong>{{ itemsLabel(step.items ?? []) }}</strong>
         </p>
-        <div v-else-if="proposal && step.value === null" class="walk__proposal">
-          <span>
-            Vorschlag: <strong>{{ valueLabel(question, proposal.value) }}</strong>
-            <span class="walk__muted"> · {{ proposal.reason }}</span>
-          </span>
-          <Button label="Stimmt" icon="pi pi-check" size="small" :disabled="!canEdit || saving" @click="answer(proposal.value)" />
-        </div>
-        <p v-else-if="step.value !== null" class="walk__muted">
+        <p v-else-if="proposal && step.value === null" class="walk__proposal">
+          Vorschlag: <strong>{{ valueLabel(question, proposal.value) }}</strong>
+          <span class="walk__muted"> · {{ proposal.reason }}<template v-if="radioOptions.length"> · schon ausgewählt</template></span>
+        </p>
+        <p v-else-if="step.value !== null && question.kind !== 'flag' && question.kind !== 'choice'" class="walk__muted">
           Bisher: <strong>{{ valueLabel(question, step.value) }}</strong>
         </p>
 
-        <div v-if="question.kind === 'flag'" class="walk__choices">
-          <Button label="Ja" :outlined="step.value !== true" :disabled="!canEdit || saving" @click="answer(true)" />
-          <Button label="Nein" severity="secondary" :outlined="step.value !== false" :disabled="!canEdit || saving" @click="answer(false)" />
-        </div>
-        <div v-else-if="question.kind === 'choice'" class="walk__choices walk__choices--list">
-          <Button
-            v-for="o in question.options ?? []"
-            :key="o.value"
-            :label="o.label"
-            :outlined="step.value !== o.value"
-            :severity="step.value === o.value ? undefined : 'secondary'"
-            :disabled="!canEdit || saving"
-            @click="answer(o.value)"
-          />
-        </div>
-        <form v-else-if="question.kind === 'items'" class="walk__items" @submit.prevent="onItemsWeiter">
+        <ul v-if="step.documents?.length" class="walk__documents" aria-label="Gefundene Belege">
+          <li v-for="d in step.documents" :key="d.document_id" class="walk__document">
+            <RouterLink :to="`/dokumente/${d.document_id}`" class="walk__document-title">{{ d.title }}</RouterLink>
+            <span v-if="d.cents !== null" class="walk__document-amount">{{ d.label }}: {{ euro.format(d.cents / 100) }}</span>
+          </li>
+        </ul>
+        <p v-else-if="question.shows" class="walk__muted">Für {{ year }} ist dazu noch kein Beleg gelesen.</p>
+
+        <form :id="formId" class="walk__form" @submit.prevent="onWeiter">
+          <div
+            v-if="radioOptions.length"
+            class="walk__radios"
+            role="radiogroup"
+            aria-labelledby="walk-question"
+          >
+            <div v-for="(o, i) in radioOptions" :key="String(o.value)" class="walk__radio">
+              <RadioButton
+                v-model="picked"
+                :input-id="`walk-option-${i}`"
+                name="walk-answer"
+                :value="o.value"
+                :disabled="!canEdit || saving"
+              />
+              <label :for="`walk-option-${i}`">{{ o.label }}</label>
+            </div>
+          </div>
           <TaxAnswerItems
+            v-else-if="question.kind === 'items'"
             ref="itemsRef"
             :key="stepKey(step)"
             :initial="initialItems"
@@ -392,13 +421,8 @@ defineExpose({ reload: load })
             :disabled="!canEdit"
             :can-search-bookings="canSearchBookings"
           />
-          <div>
-            <Button type="submit" label="Weiter" icon="pi pi-arrow-right" icon-pos="right" :disabled="!canEdit || saving || (itemsRef?.incomplete ?? false)" />
-          </div>
-        </form>
-        <form v-else class="walk__typed" @submit.prevent="onWeiter">
           <InputNumber
-            v-if="question.kind === 'amount'"
+            v-else-if="question.kind === 'amount'"
             v-model="amount"
             mode="currency"
             currency="EUR"
@@ -425,8 +449,11 @@ defineExpose({ reload: load })
             :aria-label="question.label"
             :disabled="!canEdit"
           />
-          <Button type="submit" label="Weiter" icon="pi pi-arrow-right" icon-pos="right" :disabled="!canEdit || saving || typedMissing" />
         </form>
+        <p v-if="question.onNo && picked === false" class="walk__note" role="note">
+          <i class="pi pi-info-circle" aria-hidden="true" />
+          <span>{{ question.onNo }}</span>
+        </p>
 
         <div class="walk__foot">
           <Button v-if="canGoBack" label="Zurück" icon="pi pi-arrow-left" text :disabled="saving" @click="back" />
@@ -450,13 +477,12 @@ defineExpose({ reload: load })
             @click="answer(null, true)"
           />
           <Button
-            v-else
+            type="submit"
+            :form="formId"
             label="Weiter"
-            text
             icon="pi pi-arrow-right"
             icon-pos="right"
-            :disabled="saving"
-            @click="goOn"
+            :disabled="!canEdit || saving || !canWeiter"
           />
         </div>
       </section>
@@ -557,11 +583,6 @@ defineExpose({ reload: load })
   border-radius: var(--p-border-radius-md);
   background: var(--p-content-background);
 }
-.walk__items {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
 .walk__who {
   color: var(--p-text-color);
   font-size: var(--text-lg);
@@ -601,29 +622,75 @@ defineExpose({ reload: load })
   color: var(--p-text-muted-color);
 }
 .walk__proposal {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  margin: 0;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--p-border-radius-md);
   background: var(--p-content-hover-background);
 }
-.walk__choices {
+.walk__form {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.walk__choices--list {
   flex-direction: column;
-  align-items: stretch;
+  align-items: flex-start;
+  gap: var(--space-3);
 }
-.walk__typed {
+.walk__form > :deep(.items) {
+  align-self: stretch;
+}
+.walk__radios {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-self: stretch;
+  gap: var(--space-3);
+}
+.walk__radio {
+  display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+.walk__radio :deep(.p-radiobutton) {
+  flex-shrink: 0;
+}
+.walk__radio label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+  color: var(--p-text-color);
+}
+.walk__note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--p-text-color);
+}
+.walk__note i {
+  margin-top: 0.15em;
+  color: var(--p-primary-color);
+}
+.walk__documents {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  list-style: none;
+  border-radius: var(--p-border-radius-md);
+  background: var(--p-content-hover-background);
+}
+.walk__document {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.walk__document-title {
+  color: var(--p-primary-color);
+}
+.walk__document-amount {
+  color: var(--p-text-muted-color);
+  font-variant-numeric: tabular-nums;
 }
 .walk__foot {
   display: flex;
@@ -663,7 +730,7 @@ defineExpose({ reload: load })
 }
 .walk__yesno {
   display: flex;
-  gap: var(--space-1);
+  gap: var(--space-4);
 }
 .walk__done-icon {
   color: var(--p-primary-color);

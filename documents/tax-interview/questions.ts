@@ -61,6 +61,10 @@ export interface InterviewQuestion {
   when?: Condition[];
   /** For an amount, a count or items: the form field the answer feeds as a value without a Beleg (kind matching the field's). */
   formKey?: string;
+  /** A form field whose Belege the step lists for its person, one line per document (each employer's Lohnsteuerbescheinigung). */
+  shows?: string;
+  /** Said under the question once "Nein" is picked: what to do then. */
+  onNo?: string;
 }
 
 export interface InterviewBlock {
@@ -182,8 +186,14 @@ export const INTERVIEW_BLOCKS: readonly InterviewBlock[] = [
     evidenceKinds: ["lohnsteuerbescheinigung"],
     anlagen: ["anlage-n", "werbungskosten-n"],
     questions: [
-      flag("n.lohnsteuerbescheinigung_ok", "Stimmen die Zahlen der Lohnsteuerbescheinigung?", {
-        help: "Der Arbeitgeber hat sie ans Finanzamt übermittelt; nur Abweichungen sind einzutragen.",
+      flag("n.alle_arbeitgeber", "Sind das alle Arbeitgeber des Jahres?", {
+        help: "Jedes Arbeitsverhältnis im Jahr hat eine eigene Lohnsteuerbescheinigung: auch ein Wechsel im Lauf des Jahres, ein Zweitjob mit Steuerklasse 6 oder eine kurze Aushilfe. Ein Minijob mit Pauschalsteuer gehört nicht in die Erklärung.",
+        shows: "n.bruttoarbeitslohn",
+        onNo: "Lade die fehlende Lohnsteuerbescheinigung unter Dokumente hoch. Sobald sie gelesen ist, steht sie hier in der Liste und ihre Werte in der Ausfüllhilfe; bis dahin fehlen sie in der Erklärung.",
+      }),
+      flag("n.lohnsteuerbescheinigung_ok", "Stimmen die Zahlen der Lohnsteuerbescheinigungen?", {
+        help: "Die Arbeitgeber haben sie ans Finanzamt übermittelt; nur Abweichungen sind einzutragen. Die Werte jeder Bescheinigung prüfst du in der Ausfüllhilfe.",
+        shows: "n.bruttoarbeitslohn",
       }),
       flag("n.pendeln", "Bist du zur Arbeit gefahren oder gegangen?", {
         help: "Gemeint ist die erste Tätigkeitsstätte, also der Betrieb, dem dich der Arbeitgeber dauerhaft zugeordnet hat. Das Verkehrsmittel ist egal: Auto, Bus und Bahn, Fahrrad oder zu Fuß zählen gleich, die Pauschale richtet sich nur nach der Entfernung. Nicht dazu zählen Flüge und eine kostenlose Sammelbeförderung des Arbeitgebers. Waren Bus- und Bahntickets im Jahr teurer als die Pauschale, zählen stattdessen die Ticketkosten; dafür hat die Anlage N eine eigene Zeile für öffentliche Verkehrsmittel.",

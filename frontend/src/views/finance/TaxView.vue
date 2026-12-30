@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Chip from 'primevue/chip'
 import Select from 'primevue/select'
+import SelectButton from 'primevue/selectbutton'
 import Tag from 'primevue/tag'
 import PageLayout from '../../components/layout/PageLayout.vue'
 import ListToolbar from '../../components/layout/ListToolbar.vue'
@@ -97,9 +98,9 @@ const error = ref('')
  */
 const view = useListView({
   options: [
-    { value: 'belege', label: 'Belege', icon: 'pi pi-folder-open' },
+    { value: 'durchgang', label: 'Schritt für Schritt', icon: 'pi pi-directions' },
     { value: 'formular', label: 'Formular', icon: 'pi pi-list-check' },
-    { value: 'durchgang', label: 'Durchgang', icon: 'pi pi-directions' },
+    { value: 'belege', label: 'Belege', icon: 'pi pi-folder-open' },
   ],
   defaultValue: 'belege',
 })
@@ -187,7 +188,7 @@ const toolbar = useListToolbar({
     activeCount: activeFilterCount,
     clearAll: clearFilters,
   },
-  view,
+  // The views switch the whole page, so they stand on the title line (`#actions`), not in the toolbar.
   result: {
     // The tax list arrives whole — no paging, so loaded is the total.
     loaded: () => data.value?.total_documents ?? 0,
@@ -479,6 +480,25 @@ onMounted(async () => {
     :anchor-key="ANCHOR_KEY"
     :resolve-anchor="resolveListAnchor"
   >
+    <template #actions>
+      <SelectButton
+        :model-value="showing"
+        :options="view.options"
+        option-label="label"
+        option-value="value"
+        :allow-empty="false"
+        class="page-views"
+        aria-label="Ansicht der Steuerseite"
+        data-testid="tax-views"
+        @update:model-value="(v: string) => { view.value.value = v }"
+      >
+        <template #option="{ option }">
+          <i :class="option.icon" aria-hidden="true" />
+          <span>{{ option.label }}</span>
+        </template>
+      </SelectButton>
+    </template>
+
     <template #notice>
       <ErrorBanner v-if="error" :message="error" closable @retry="reload" @close="error = ''" />
       <div
@@ -505,7 +525,7 @@ onMounted(async () => {
         </template>
       </div>
       <div v-if="selectedYear !== null && (laterCount > 0 || pausedCount > 0)" class="open-bar" role="status">
-        <span class="open-bar__title">Durchgang {{ selectedYear }}:</span>
+        <span class="open-bar__title">Schritt für Schritt {{ selectedYear }}:</span>
         <span class="open-bar__parts">{{ walkBarText }}</span>
         <Button label="Weitermachen" icon="pi pi-play" size="small" class="open-bar__go" @click="view.value.value = 'durchgang'" />
       </div>
@@ -573,8 +593,8 @@ onMounted(async () => {
     <EmptyState
       v-if="showing !== 'belege' && selectedYear === null"
       icon="pi pi-calendar"
-      :title="showing === 'formular' ? 'Formular für ein Steuerjahr' : 'Durchgang für ein Steuerjahr'"
-      message="Wähle oben ein Steuerjahr; Formular und Durchgang gelten immer für ein Jahr."
+      :title="showing === 'formular' ? 'Formular für ein Steuerjahr' : 'Schritt für Schritt durch ein Steuerjahr'"
+      message="Wähle oben ein Steuerjahr; Formular und „Schritt für Schritt“ gelten immer für ein Jahr."
     />
     <TaxWorksheet
       v-else-if="showing === 'formular' && selectedYear !== null"
@@ -696,6 +716,28 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* The page's three views: a switch for the whole page, as big as the title line allows. */
+.page-views :deep(.p-togglebutton) {
+  gap: var(--space-2);
+  padding-inline: var(--space-4);
+  font-weight: 600;
+}
+
+@media (max-width: 639px) {
+  .page-views {
+    display: flex;
+    width: 100%;
+  }
+
+  .page-views :deep(.p-togglebutton) {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-inline: var(--space-2);
+    font-size: var(--text-sm);
+    white-space: normal;
+  }
+}
+
 /* Page frame and title: PageLayout (issue #1272). */
 .walk-view {
   max-width: 640px;

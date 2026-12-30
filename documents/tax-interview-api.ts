@@ -21,7 +21,7 @@ import { documentTaxValue, documents, financeSaverAllowance, financeTransaction,
 import { readableFinanceAccountIds } from "../finance/account-acl";
 import { allowanceFor } from "../finance/exemption-summary";
 import { requirePermission } from "../user/auth-handler";
-import { buildTaxFormValues, isJointReturn } from "./tax-form-values";
+import { buildTaxFormValues, isJointReturn, type TaxFormValuesResponse } from "./tax-form-values";
 import { INTERVIEW_BLOCKS, findQuestion, itemsOf, itemsSum, scopeOf, type AnswerItem, type InterviewBlock } from "./tax-interview/questions";
 import { answerKey, nextStep, walkSteps, type AnswerValue, type WalkStep } from "./tax-interview/walk";
 import { worthHints, type InterviewWorth } from "./tax-interview/worth";
@@ -77,6 +77,17 @@ export interface TaxInterviewResponse {
 /** A step of the walk, with the posts of its answer for a question of kind `items`. */
 export interface InterviewStep extends WalkStep {
   items?: AnswerItem[];
+  /** For a question with `shows`: the year's Belege of that field for this person. */
+  documents?: InterviewDocument[];
+}
+
+/** One Beleg a step lists: "Lohnsteuerbescheinigung 2025 Beispiel GmbH · Bruttoarbeitslohn 42.000 €". */
+export interface InterviewDocument {
+  document_id: number;
+  title: string;
+  /** The field as the form names it. */
+  label: string;
+  cents: number | null;
 }
 
 /** Posts of one answer at most; more is a typing loop, not a tax return. */
@@ -145,11 +156,11 @@ async function household(userId: number, year: number, personId: number | null):
   return { persons, children, churchTax };
 }
 
-/** The evidence kinds of the year's read Belege the caller sees. */
-async function evidenceKindsOfYear(userId: number, year: number, personId: number | null): Promise<Set<string>> {
+/** The evidence kinds of the year's read Belege the caller sees, each with the owners its values are read for. */
+async function evidenceKindsOfYear(userId: number, year: number, personId: number | null): Promise<Map<string, Set<string>>> {
   const groupIds = await loadUserGroupIds(userId);
   const rows = await db
-    .selectDistinct({ kind: documentTaxValue.evidence_kind })
+    .selectDistinct({ kind: documentTaxValue.evidence_kind, owner: documentTaxValue.owner })
     .from(documentTaxValue)
     .innerJoin(documents, eq(documents.id, documentTaxValue.document_id))
     .where(and(
@@ -157,7 +168,9 @@ async function evidenceKindsOfYear(userId: number, year: number, personId: numbe
       visibleDocumentsWhere(userId, groupIds),
       personId === null ? isNull(documents.tax_return_person_id) : eq(documents.tax_return_person_id, personId),
     ));
-  return new Set(rows.map((r) => r.kind));
+  const out = new Map<string, Set<string>>();
+  for (const r of rows) out.set(r.kind, (out.get(r.kind) ?? new Set()).add(r.owner));
+  return out;
 }
 
 /** Turned 18 in the year or earlier, from a birth date "YYYY-MM-DD": the year of the 18th birthday counts as yes. */
@@ -166,11 +179,14 @@ function ofAge(birth: string | null, year: number): boolean | null {
   return Number.isInteger(born) ? year - born >= 18 : null;
 }
 
+/** Answers about this year's facts alone: last year's answer proposes nothing (a new employer is no less likely for it). */
+const NOT_CARRIED = new Set(["abschluss.vollstaendig", "n.alle_arbeitgeber"]);
+
 /** What the app proposes for each question, without a stored answer of this year. */
 export function proposalsFor(
   year: number,
   lastYear: readonly InterviewAnswer[],
-  kinds: ReadonlySet<string>,
+  kinds: ReadonlyMap<string, ReadonlySet<string>>,
   home: Household,
 ): InterviewProposal[] {
   const out = new Map<string, InterviewProposal>();
@@ -178,7 +194,7 @@ export function proposalsFor(
   for (const a of lastYear) {
     // A date or an amount of last year is no proposal for this one.
     const q = findQuestion(a.question)?.question;
-    if (!q || q.kind === "date" || q.kind === "amount" || q.kind === "items" || a.question === "abschluss.vollstaendig") continue;
+    if (!q || q.kind === "date" || q.kind === "amount" || q.kind === "items" || NOT_CARRIED.has(a.question)) continue;
     put({ ...a, reason: `Antwort ${year - 1}` });
   }
   if (home.persons.some((p) => p.scope === "spouse")) {
@@ -201,20 +217,42 @@ export function proposalsFor(
     put({ question: "n.weitere_werbungskosten", scope: p.scope, value: itemsSum(items), items, reason: "ohne Nachweis anerkannt" });
   }
   for (const block of INTERVIEW_BLOCKS) {
-    const kind = block.evidenceKinds.find((k) => kinds.has(k));
-    if (!block.gate || !kind) continue;
-    const scopes = block.scope === "person" ? home.persons.map((p) => p.scope) : ["return"];
-    for (const scope of scopes) put({ question: block.gate.key, scope, value: true, reason: `Beleg ${year}: ${kind}` });
+    if (!block.gate) continue;
+    for (const scope of block.scope === "person" ? home.persons.map((p) => p.scope) : ["return"]) {
+      // A person block's Beleg answers the gate of its own person only; one of
+      // the household ("joint") or of nobody yet answers it for everyone.
+      const kind = block.evidenceKinds.find((k) => {
+        const owners = kinds.get(k);
+        if (!owners) return false;
+        if (block.scope !== "person") return true;
+        return owners.has(scope) || [...owners].some((o) => o !== "self" && o !== "spouse");
+      });
+      if (kind) put({ question: block.gate.key, scope, value: true, reason: `Beleg ${year}: ${kind}` });
+    }
+  }
+  return [...out.values()];
+}
+
+/**
+ * The year's Belege of one form field for one person, one line per document:
+ * each employer's Lohnsteuerbescheinigung with its Bruttoarbeitslohn.
+ */
+export function documentsOf(form: Pick<TaxFormValuesResponse, "values">, key: string, scope: string): InterviewDocument[] {
+  const out = new Map<number, InterviewDocument>();
+  for (const v of form.values) {
+    if (v.key !== key || v.owner !== scope) continue;
+    for (const c of v.contributions) {
+      const seen = out.get(c.document_id);
+      if (seen) seen.cents = (seen.cents ?? 0) + c.cents;
+      else out.set(c.document_id, { document_id: c.document_id, title: c.document_title, label: v.label, cents: c.cents });
+    }
   }
   return [...out.values()];
 }
 
 /** What pays, from the year's form values and the Sparer-Pauschbetrag of the year. */
-async function worthOf(userId: number, year: number, personId: number | null, home: Household): Promise<InterviewWorth[]> {
-  const [form, allowances] = await Promise.all([
-    buildTaxFormValues(userId, year, personId),
-    db.select().from(financeSaverAllowance),
-  ]);
+async function worthOf(year: number, form: TaxFormValuesResponse, home: Household): Promise<InterviewWorth[]> {
+  const allowances = await db.select().from(financeSaverAllowance);
   const allowance = allowanceFor(allowances, year);
   return worthHints({
     joint: form.joint,
@@ -233,7 +271,8 @@ export async function loadTaxInterview(userId: number, year: number, personId: n
     evidenceKindsOfYear(userId, year, personId),
     household(userId, year, personId),
   ]);
-  const worth = await worthOf(userId, year, personId, home);
+  const form = await buildTaxFormValues(userId, year, personId);
+  const worth = await worthOf(year, form, home);
   const answered = new Set(answers.map((a) => answerKey(a.question, a.scope)));
   // This year's numbers say more than last year's answer.
   const byKey = new Map(proposalsFor(year, lastYear, kinds, home).map((p) => [answerKey(p.question, p.scope), p]));
@@ -256,7 +295,12 @@ export async function loadTaxInterview(userId: number, year: number, personId: n
   const itemsByKey = new Map(answers.flatMap((a) => (a.items ? [[answerKey(a.question, a.scope), a.items] as const] : [])));
   const withItems = (s: WalkStep): InterviewStep => {
     const items = itemsByKey.get(answerKey(s.question, s.scope));
-    return items ? { ...s, items } : s;
+    const shows = findQuestion(s.question)?.question.shows;
+    return {
+      ...s,
+      ...(items ? { items } : {}),
+      ...(shows ? { documents: documentsOf(form, shows, s.scope) } : {}),
+    };
   };
   const next = nextStep(steps);
   return {

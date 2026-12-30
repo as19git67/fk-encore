@@ -7,7 +7,7 @@ import { defaultHandlers } from './handlers'
 /**
  * The guided tax return, one question per screen. The mocked server knows a
  * small part of the catalogue and keeps what is answered, so a round —
- * proposal "Stimmt", a gate, an amount, "Weiß ich noch nicht", the closing
+ * a proposal picked in advance, a gate, an amount, "Weiß ich noch nicht", the closing
  * list — can be played through in the story. Synthetic data only.
  */
 
@@ -31,6 +31,11 @@ const BLOCKS: InterviewBlock[] = [
     key: 'arbeit', number: 3, title: 'Arbeit (Anlage N)', scope: 'person', evidenceKinds: ['lohnsteuerbescheinigung'], anlagen: ['anlage-n'],
     gate: { key: 'arbeit.gate', label: 'Arbeitslohn bezogen?', kind: 'flag' },
     questions: [
+      {
+        key: 'n.alle_arbeitgeber', label: 'Sind das alle Arbeitgeber des Jahres?', kind: 'flag', shows: 'n.bruttoarbeitslohn',
+        help: 'Jedes Arbeitsverhältnis im Jahr hat eine eigene Lohnsteuerbescheinigung.',
+        onNo: 'Lade die fehlende Lohnsteuerbescheinigung unter Dokumente hoch.',
+      },
       { key: 'n.arbeitstage', label: 'Arbeitstage an der ersten Tätigkeitsstätte', kind: 'count' },
       { key: 'n.weitere_werbungskosten', label: 'Weitere Werbungskosten', help: 'Je Posten eine Zeile, mit Beleg oder Buchung, wo es eine gibt. Die Kontoführungspauschale von 16 € erkennt das Finanzamt ohne Nachweis an.', kind: 'items', formKey: 'werbungskosten.sonstige' },
     ],
@@ -64,7 +69,11 @@ function walkOf(answers: Answers, worth: InterviewWorth[] = []): TaxInterview {
   const steps: InterviewStep[] = [st('haushalt', 'haushalt.familienstand'), st('haushalt', 'haushalt.umzug')]
   const arbeit = st('arbeit', 'arbeit.gate', 'self', { gate: true })
   steps.push(arbeit)
-  if (arbeit.value === true) steps.push(st('arbeit', 'n.arbeitstage', 'self'), st('arbeit', 'n.weitere_werbungskosten', 'self'))
+  const employers = [
+    { document_id: 501, title: 'Lohnsteuerbescheinigung 2025 Beispiel GmbH', label: 'Bruttoarbeitslohn', cents: 4200000 },
+    { document_id: 502, title: 'Lohnsteuerbescheinigung 2025 Muster AG', label: 'Bruttoarbeitslohn', cents: 540000 },
+  ]
+  if (arbeit.value === true) steps.push(st('arbeit', 'n.alle_arbeitgeber', 'self', { documents: employers }), st('arbeit', 'n.arbeitstage', 'self'), st('arbeit', 'n.weitere_werbungskosten', 'self'))
   // A gate the app proposes from this year's values is asked in its place.
   const known = (d: InterviewStep) => d.value !== null || worth.some((w) => w.question === d.question && w.propose !== undefined)
   const deferred = ['kapital', 'vermietung'].map((b) => st(b, `${b}.gate`, 'return', { gate: true }))
@@ -123,6 +132,19 @@ type Story = StoryObj<typeof TaxInterviewWalk>
 /** The first question, with last year's answer as the proposal. */
 export const Start: Story = { parameters: { msw: { handlers: handlers() } } }
 
+/** Two employers' Lohnsteuerbescheinigungen, asked whether that is all. */
+export const Employers: Story = {
+  parameters: {
+    msw: {
+      handlers: handlers([
+        ['haushalt.familienstand|return', 'ledig'],
+        ['haushalt.umzug|return', false],
+        ['arbeit.gate|self', true],
+      ]),
+    },
+  },
+}
+
 /** A list of posts, the Kontoführungspauschale already in it, in the middle of the walk. */
 export const Amount: Story = {
   parameters: {
@@ -131,6 +153,7 @@ export const Amount: Story = {
         ['haushalt.familienstand|return', 'ledig'],
         ['haushalt.umzug|return', false],
         ['arbeit.gate|self', true],
+        ['n.alle_arbeitgeber|self', true],
         ['n.arbeitstage|self', 210],
       ]),
     },
