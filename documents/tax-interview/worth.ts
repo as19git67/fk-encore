@@ -116,11 +116,11 @@ function capitalIncome(input: WorthInput): InterviewWorth[] {
 
 /** Further insurances against the Höchstbetrag of § 10 Abs. 4 EStG, for each person (the cap is shared). */
 function furtherInsurance(input: WorthInput): InterviewWorth[] {
-  const { basis, cap } = vorsorgeCap(input.joint, input.values);
+  const { basis, cap, basisName } = vorsorgeCap(input.joint, input.values);
   if (basis <= 0) return [];
   const reason = basis >= cap
-    ? `Die Basis-Kranken- und Pflegeversicherung (${euro(basis)}) schöpft den Höchstbetrag von ${euro(cap)} schon aus; Haftpflicht, Unfall und Berufsunfähigkeit wirken sich nicht aus. Eintragen schadet nicht.`
-    : `Nach der Basis-Kranken- und Pflegeversicherung (${euro(basis)}) bleiben vom Höchstbetrag ${euro(cap)} noch ${euro(cap - basis)} für weitere Versicherungen.`;
+    ? `Die ${basisName} (${euro(basis)}, ohne Rentenversicherung) schöpft den Höchstbetrag von ${euro(cap)} schon aus; Haftpflicht, Unfall und Berufsunfähigkeit wirken sich nicht aus. Eintragen schadet nicht.`
+    : `Nach der ${basisName} (${euro(basis)}) bleiben vom Höchstbetrag ${euro(cap)} noch ${euro(cap - basis)} für weitere Versicherungen.`;
   return input.persons.map((scope) => ({ question: "vorsorge.weitere", scope, pays: basis < cap, reason }));
 }
 
