@@ -70,6 +70,10 @@ export const OUTBOUND_JOBS: Readonly<Record<string, readonly OutboundKind[]>> = 
   "trip-planner-spot-summaries": ["llm"],
   "documents-collection-summaries": ["llm"],
   "finance-depot-model-retry": ["llm"],
+  // The quote jobs reach Onvista/Yahoo/EODHD from the host's address; the dev
+  // copy has no need to, and `eodhd` is the kind that keeps them paused.
+  "finance-quotes-refresh": ["eodhd"],
+  "finance-quotes-closes": ["eodhd"],
 };
 
 export function isDev(): boolean {

@@ -160,10 +160,10 @@ export function schedule(job: ScheduledJob): void {
   entries.push(entry);
   if (started) {
     // Late registration (some other service already started the
-    // scheduler): arm immediately so we don't wait for an explicit
-    // re-start. New jobs added after start skip the load hook —
-    // they'll persist on first run via save.
-    armNext(entry, new Date());
+    // scheduler): load the job's saved state first — a pause set in the
+    // admin UI must survive a restart whichever service registers the job
+    // first — then arm it.
+    void hydrateLate(entry);
   }
 }
 
@@ -184,6 +184,43 @@ export async function startLocalCron(): Promise<void> {
   }
 }
 
+/** Load the saved state of one job registered after the scheduler started, then arm it. */
+async function hydrateLate(entry: Entry): Promise<void> {
+  try {
+    if (hooks.load) {
+      const [row] = await hooks.load([entry.job.name]);
+      if (row) applyPersisted(entry, row);
+    }
+  } catch (err) {
+    log.error("localCron: state hydration failed", {
+      name: entry.job.name,
+      err: (err as Error).message,
+    });
+  }
+  // Left the registry meanwhile (tests reset it): nothing to arm.
+  if (!entries.includes(entry)) return;
+  armNext(entry, entry.last_run_at ?? new Date());
+}
+
+function applyPersisted(entry: Entry, row: JobPersistedState): void {
+  entry.enabled = row.enabled;
+  entry.last_run_at = row.last_run_at;
+  entry.last_duration_ms = row.last_duration_ms;
+  entry.last_error = row.last_error;
+  entry.run_count = row.run_count;
+  entry.error_count = row.error_count;
+  // Last status from a prior process is informational only; the
+  // current scheduling state is "scheduled" (or "paused") since
+  // we haven't fired yet in this process.
+  holdIfOffInDev(entry);
+  if (!entry.enabled) {
+    entry.status = "paused";
+  } else if (row.last_status === "ok" || row.last_status === "error") {
+    // Show the prior outcome until the next run replaces it.
+    entry.status = row.last_status;
+  }
+}
+
 async function hydrateFromHooks(): Promise<void> {
   if (hydratedOnce || !hooks.load) {
     hydratedOnce = true;
@@ -196,22 +233,7 @@ async function hydrateFromHooks(): Promise<void> {
     for (const entry of entries) {
       const row = byName.get(entry.job.name);
       if (!row) continue;
-      entry.enabled = row.enabled;
-      entry.last_run_at = row.last_run_at;
-      entry.last_duration_ms = row.last_duration_ms;
-      entry.last_error = row.last_error;
-      entry.run_count = row.run_count;
-      entry.error_count = row.error_count;
-      // Last status from a prior process is informational only; the
-      // current scheduling state is "scheduled" (or "paused") since
-      // we haven't fired yet in this process.
-      holdIfOffInDev(entry);
-      if (!entry.enabled) {
-        entry.status = "paused";
-      } else if (row.last_status === "ok" || row.last_status === "error") {
-        // Show the prior outcome until the next run replaces it.
-        entry.status = row.last_status;
-      }
+      applyPersisted(entry, row);
     }
   } catch (err) {
     log.error("localCron: state hydration failed", {

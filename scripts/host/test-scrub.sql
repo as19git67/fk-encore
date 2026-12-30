@@ -79,7 +79,9 @@ SELECT pg_temp.scrub('scheduled_job_state', $q$
     'trip-planner-spot-descriptions',
     'trip-planner-spot-summaries',
     'documents-collection-summaries',
-    'finance-depot-model-retry'
+    'finance-depot-model-retry',
+    'finance-quotes-refresh',
+    'finance-quotes-closes'
   ]) AS name
   ON CONFLICT (name) DO UPDATE SET enabled = false, updated_at = now()
 $q$);
