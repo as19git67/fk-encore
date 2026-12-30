@@ -55,6 +55,7 @@ const serviceLabel: Record<string, string> = {
   receipt_ocr: 'Beleg-OCR',
   page_words: 'Wortpositionen',
   tax_values: 'Steuerwerte',
+  tax_check: 'Steuerprüfung',
 }
 
 async function load() {

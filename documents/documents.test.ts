@@ -303,6 +303,7 @@ describe("documents.scan-queue constants", () => {
       "receipt_ocr",
       "page_words",
       "tax_values",
+      "tax_check",
     ]);
   });
 });

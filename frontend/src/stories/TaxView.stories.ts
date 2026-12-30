@@ -46,6 +46,8 @@ const OPEN: TaxOpenResponse = {
 
 const taxHandlers = [
   http.get('/api/documents/tax/open', () => HttpResponse.json(OPEN)),
+  http.get('/api/documents/tax/check', () =>
+    HttpResponse.json({ year: 2024, requested_at: null, values: [], documents: [], accepted: 0, flagged: 0, pending: 0, missing: [] })),
   http.get('/api/documents/tax/years', () =>
     HttpResponse.json({ years: [{ year: 2024, count: 3 }, { year: 2023, count: 8 }] }),
   ),

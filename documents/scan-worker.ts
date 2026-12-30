@@ -43,6 +43,7 @@ import { AI_PRIORITY, withAiSlot, AiSlotTimeoutError, type AiModel } from "../ai
 import { notifyDocScanQueueChanged } from "./scan-queue-events";
 import { outbound } from "../lib/environment";
 import { runTaxValues } from "./tax-values";
+import { runTaxCheckVerdict } from "./tax-check/verdict";
 import { linkPremiumBookingsQuietly, PREMIUM_KINDS } from "../finance/premium-links";
 import { topUpPageWordsBackfill } from "./page-words-backfill";
 
@@ -70,13 +71,14 @@ const AI_MODEL_MAP: Partial<Record<DocumentScanService, AiModel>> = {
   classify: "llm",
   embed: "embedding",
   tax_values: "llm",
+  tax_check: "llm",
 };
 
 /**
  * Jobs whose failure leaves the document as it was: a missing embedding, a
  * backfill or the tax values are not worth hiding a finished document.
  */
-const KEEPS_DOCUMENT_STATUS: ReadonlySet<DocumentScanService> = new Set(["embed", "page_words", "tax_values"]);
+const KEEPS_DOCUMENT_STATUS: ReadonlySet<DocumentScanService> = new Set(["embed", "page_words", "tax_values", "tax_check"]);
 
 class DocumentScanWorker {
   private running = 0;
@@ -124,7 +126,7 @@ class DocumentScanWorker {
   private async processOne(): Promise<boolean> {
     // classify/embed talk to the LLM service — back off if it's down
     // so we don't burn retries on a cold-start window.
-    if (this.service === "classify" || this.service === "embed" || this.service === "tax_values") {
+    if (this.service === "classify" || this.service === "embed" || this.service === "tax_values" || this.service === "tax_check") {
       const healthy = await isLlmServiceHealthy().catch(() => false);
       if (!healthy) return false;
     }
@@ -225,6 +227,9 @@ class DocumentScanWorker {
         if (read?.kind && PREMIUM_KINDS.includes(read.kind)) void linkPremiumBookingsQuietly(job.document_id);
         return;
       }
+      case "tax_check":
+        await runTaxCheckVerdict(job.document_id);
+        return;
     }
   }
 
@@ -256,7 +261,10 @@ const pageWordsWorker = new DocumentScanWorker("page_words", 1);
 // One at a time: it shares the LLM with classify.
 const taxValuesWorker = new DocumentScanWorker("tax_values", 1);
 
-const ALL_WORKERS = [textExtractWorker, classifyWorker, embedWorker, receiptOcrWorker, pageWordsWorker, taxValuesWorker];
+// One at a time: the check after the guided tax return, also on the LLM.
+const taxCheckWorker = new DocumentScanWorker("tax_check", 1);
+
+const ALL_WORKERS = [textExtractWorker, classifyWorker, embedWorker, receiptOcrWorker, pageWordsWorker, taxValuesWorker, taxCheckWorker];
 
 /** Wake every worker. Non-blocking; call after enqueueing new jobs. */
 export function triggerWorkers(): void {

@@ -10,13 +10,13 @@
  * tool reads, without a chat. "Als PDF ablegen" stores it as a document
  * linked to the flagged documents, the same PDF the assistant proposes.
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
 import Tag from 'primevue/tag'
 import { getTaxWorksheet, storeTaxWorksheetPdf, type TaxWorksheet, type TaxWorksheetPdfResult } from '../../api/assistant'
-import { confirmTaxValue, correctTaxValue } from '../../api/documents'
+import { confirmTaxValue, correctTaxValue, getTaxCheck, runTaxCheck, type TaxCheckResponse } from '../../api/documents'
 import { downloadFieldPaymentProofPdf, getFieldPaymentProofs, type FieldProofSummary } from '../../api/finance'
 import { formatCurrency } from '../../utils/financeFormat'
 import DocumentPreviewDialog from './DocumentPreviewDialog.vue'
@@ -25,11 +25,13 @@ import TaxBelegDialog from './TaxBelegDialog.vue'
 import TaxFindBelegDialog, { type FindBelegTarget } from './TaxFindBelegDialog.vue'
 import TaxValueCheckDialog from './TaxValueCheckDialog.vue'
 import {
+  APP_CHECKED_LABEL,
+  contributionLabel,
+  contributionSeverity,
   groupFormValues,
   nextOpenItem,
   openCheckItems,
-  TAX_VALUE_STATUS_LABEL,
-  taxValueSeverity,
+  restsOnApp,
   type TaxValueCheckItem,
 } from '../../utils/taxFormValues'
 import type { TaxFormMissing, TaxFormSkipped, TaxFormUnit } from '../../api/assistant'
@@ -242,6 +244,68 @@ function notCash(flagId: number) {
   void change(flagId, () => correctTaxValue(flagId, 0))
 }
 
+/**
+ * The check after the guided tax return (steuer-durchgang, stage 5). Once
+ * asked for, values it accepts go through without a question; the rows
+ * that rest on one are marked. While Belege wait for the local model, the
+ * worksheet looks again every few seconds.
+ */
+const check = ref<TaxCheckResponse | null>(null)
+const checking_ = ref(false)
+const anyAppChecked = computed(() => (worksheet.value?.form?.values ?? []).some(restsOnApp))
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+const POLL_MS = 8000
+const MAX_POLLS = 45
+let polls = 0
+
+function stopPolling() {
+  if (pollTimer) clearTimeout(pollTimer)
+  pollTimer = null
+}
+
+function pollWhilePending() {
+  stopPolling()
+  if (!check.value?.pending || polls >= MAX_POLLS) return
+  pollTimer = setTimeout(async () => {
+    polls++
+    try {
+      const before = check.value?.pending ?? 0
+      check.value = await getTaxCheck(props.year, props.personId)
+      if (check.value.pending !== before) await reloadWorksheet()
+    } catch {
+      return
+    }
+    pollWhilePending()
+  }, POLL_MS)
+}
+
+async function loadCheck() {
+  try {
+    check.value = await getTaxCheck(props.year, props.personId)
+  } catch {
+    check.value = null
+  }
+  polls = 0
+  pollWhilePending()
+}
+
+async function startAppCheck() {
+  if (checking_.value) return
+  checking_.value = true
+  try {
+    check.value = await runTaxCheck(props.year, props.personId)
+    await reloadWorksheet()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'Die Prüfung konnte nicht gestartet werden'
+  } finally {
+    checking_.value = false
+  }
+  polls = 0
+  pollWhilePending()
+}
+
+onBeforeUnmount(stopPolling)
+
 async function load() {
   loading.value = true
   error.value = ''
@@ -249,6 +313,7 @@ async function load() {
   try {
     const [sheet] = await Promise.all([getTaxWorksheet(props.year, props.personId), loadProofs()])
     worksheet.value = sheet
+    void loadCheck()
   } catch (e) {
     worksheet.value = null
     error.value = e instanceof Error ? e.message : 'Die Ausfüllhilfe konnte nicht geladen werden'
@@ -305,6 +370,32 @@ watch(() => [props.year, props.personId] as const, () => void load(), { immediat
         <template v-else>Von den Belegen sind noch keine Werte ausgelesen: jede Zahl bitte direkt aus dem Dokument übernehmen.</template>
       </p>
 
+      <div v-if="worksheet.form?.values.length && (canEdit || check?.requested_at)" class="app-check" role="status">
+        <template v-if="check?.requested_at">
+          <span>
+            Geprüft von der App: {{ check.accepted }} {{ check.accepted === 1 ? 'Wert geht' : 'Werte gehen' }} ohne Rückfrage durch,
+            {{ check.flagged }} {{ check.flagged === 1 ? 'braucht' : 'brauchen' }} deinen Blick<template v-if="check.pending">;
+            {{ check.pending === 1 ? 'ein Beleg wartet' : `${check.pending} Belege warten` }} noch auf das KI-Modell</template>.
+          </span>
+          <span v-if="anyAppChecked" class="sub">
+            <span class="app-swatch" aria-hidden="true" /> Farbig markiert sind Werte, die auf „{{ APP_CHECKED_LABEL }}“ beruhen.
+          </span>
+        </template>
+        <span v-else>
+          Nach dem Durchgang prüft die App die gelesenen Werte: Regeln und das lokale KI-Modell.
+          Was sicher ist, geht ohne Rückfrage durch und wird hier farbig markiert.
+        </span>
+        <Button
+          v-if="canEdit"
+          :label="check?.requested_at ? 'Erneut prüfen' : 'Werte prüfen lassen'"
+          icon="pi pi-verified"
+          size="small"
+          outlined
+          :loading="checking_"
+          @click="startAppCheck"
+        />
+      </div>
+
       <section v-if="formGroups.length || worksheet.form?.previous?.missing.length" class="part">
         <h3>Werte nach Kennzahl</h3>
         <p v-if="worksheet.form && !worksheet.form.exact" class="hint">
@@ -321,7 +412,7 @@ watch(() => [props.year, props.personId] as const, () => void load(), { immediat
               </tr>
             </thead>
             <tbody>
-              <tr v-for="v in g.values" :key="`${v.key}|${v.owner}`">
+              <tr v-for="v in g.values" :key="`${v.key}|${v.owner}`" :class="{ 'app-checked': restsOnApp(v) }">
                 <td class="place" :class="{ unchecked: !v.checked }">{{ v.place }}</td>
                 <td class="label">
                   {{ v.label }}
@@ -339,9 +430,9 @@ watch(() => [props.year, props.personId] as const, () => void load(), { immediat
                           v-tooltip.top="'Am Beleg prüfen'"
                           @click="startCheck(c)"
                         >
-                          <Tag class="chip" :severity="taxValueSeverity(c.status)" :value="TAX_VALUE_STATUS_LABEL[c.status]" />
+                          <Tag class="chip" :severity="contributionSeverity(c)" :value="contributionLabel(c)" />
                         </button>
-                        <Tag v-else class="chip" :severity="taxValueSeverity(c.status)" :value="TAX_VALUE_STATUS_LABEL[c.status]" />
+                        <Tag v-else class="chip" :severity="contributionSeverity(c)" :value="contributionLabel(c)" />
                         <template v-if="canEdit">
                           <Button
                             v-if="c.status === 'read'"
@@ -370,6 +461,9 @@ watch(() => [props.year, props.personId] as const, () => void load(), { immediat
                         <template v-if="c.quote"> — „{{ c.quote }}“</template>
                       </span>
                       <span v-if="c.basis" class="sub">Jahreswert: {{ c.basis }}</span>
+                      <span v-if="c.status === 'read' && c.app_check && !c.app_check.accepted" class="sub finding">
+                        Prüfung: {{ c.app_check.findings.join(' ') }}
+                      </span>
                       <span v-if="c.note" class="sub">{{ c.note }}</span>
                     </li>
                     <li v-for="a in v.answers ?? []" :key="a.question">
@@ -398,7 +492,10 @@ watch(() => [props.year, props.personId] as const, () => void load(), { immediat
                   <span v-if="v.form_note" class="sub">Vordruck: {{ v.form_note }}</span>
                   <span v-for="n in v.notes" :key="n" class="sub">{{ n }}</span>
                 </td>
-                <td class="num">{{ formAmount(v.cents, v.unit) }}</td>
+                <td class="num">
+                  {{ formAmount(v.cents, v.unit) }}
+                  <span v-if="restsOnApp(v)" class="sr-only">, beruht auf von der App geprüften Werten</span>
+                </td>
                 <td v-if="worksheet.form?.previous" class="num prev" :data-year="worksheet.form.previous.year">{{ v.previous_cents === null ? '–' : formAmount(v.previous_cents, v.unit) }}</td>
               </tr>
             </tbody>
@@ -699,6 +796,55 @@ watch(() => [props.year, props.personId] as const, () => void load(), { immediat
 
 .plain.sub {
   margin-top: var(--space-1);
+}
+/* The check after the guided tax return: what it did, and the marking of
+   every form value that rests on a value only the app checked. */
+.app-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--p-content-border-color);
+  border-radius: 6px;
+}
+
+.app-check > span:first-child {
+  flex: 1 1 20rem;
+}
+
+.app-check .sub {
+  flex-basis: 100%;
+}
+
+.app-swatch,
+.form-sheet tr.app-checked > td {
+  background: color-mix(in srgb, var(--p-primary-color) 12%, transparent);
+}
+
+.app-swatch {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  border-radius: 2px;
+  vertical-align: -0.1em;
+}
+
+.finding {
+  color: var(--p-text-color);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 /* Below sm four columns don't fit 360px: the row becomes place, value and
    last year on one line, the label with its Belege underneath. */

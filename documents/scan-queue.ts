@@ -17,7 +17,7 @@ import { and, eq, sql, inArray } from "drizzle-orm";
 import db from "../db/database";
 import { documentScanQueue } from "../db/schema";
 
-export type DocumentScanService = "text_extract" | "classify" | "embed" | "receipt_ocr" | "page_words" | "tax_values";
+export type DocumentScanService = "text_extract" | "classify" | "embed" | "receipt_ocr" | "page_words" | "tax_values" | "tax_check";
 export type DocumentScanStatus = "pending" | "processing" | "failed" | "done";
 
 /** Services processed for every document, in dependency order. */
@@ -33,6 +33,7 @@ export const DOCUMENT_QUEUE_SERVICES: readonly DocumentScanService[] = [
   "receipt_ocr",
   "page_words",
   "tax_values",
+  "tax_check",
 ] as const;
 
 /**
@@ -116,6 +117,8 @@ const UPSTREAM_SERVICE: Partial<Record<DocumentScanService, DocumentScanService>
   embed: "text_extract",
   // Reads the values off a document classify settled as tax evidence.
   tax_values: "classify",
+  // Judges a Beleg for the kind tax_values read it as.
+  tax_check: "tax_values",
 };
 
 /**

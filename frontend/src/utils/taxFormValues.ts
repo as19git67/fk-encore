@@ -3,7 +3,7 @@
  * (documentation/plans/steuer-ausfuellhilfe.md, stage 3): Anlage → owner →
  * fields in the order of the form, and the words for a value's state.
  */
-import type { TaxFormValue, TaxValuePartOf, TaxValueStatus } from '../api/assistant'
+import type { TaxFormContribution, TaxFormValue, TaxValuePartOf, TaxValueStatus } from '../api/assistant'
 
 export interface TaxFormGroup {
   /** Anlage and owner, unique within the worksheet. */
@@ -31,6 +31,21 @@ export const TAX_VALUE_STATUS_LABEL: Record<TaxValueStatus, string> = {
   corrected: 'korrigiert',
   rejected: 'nicht belegt',
 }
+
+/** The label of a contribution: the check's acceptance where it holds, else its status. */
+export function contributionLabel(c: Pick<TaxFormContribution, 'status' | 'app_check'>): string {
+  return c.status === 'read' && c.app_check?.accepted ? APP_CHECKED_LABEL : TAX_VALUE_STATUS_LABEL[c.status]
+}
+
+export function contributionSeverity(c: Pick<TaxFormContribution, 'status' | 'app_check'>): 'warn' | 'success' | 'info' | 'danger' | 'secondary' {
+  return c.status === 'read' && c.app_check?.accepted ? 'secondary' : taxValueSeverity(c.status)
+}
+
+/** Separate from "bestätigt": the user's own word stays the user's. */
+export const APP_CHECKED_LABEL = 'von der App geprüft'
+
+/** The form value rests on at least one value only the app checked: the worksheet marks it. */
+export const restsOnApp = (v: Pick<TaxFormValue, 'app_checked'>): boolean => (v.app_checked ?? 0) > 0
 
 export function taxValueSeverity(status: TaxValueStatus): 'warn' | 'success' | 'info' | 'danger' {
   if (status === 'confirmed') return 'success'
@@ -86,7 +101,8 @@ export function openCheckItems(values: readonly TaxFormValue[]): TaxValueCheckIt
   const out: TaxValueCheckItem[] = []
   for (const g of groupFormValues(values)) {
     for (const v of g.values) {
-      for (const c of v.contributions) if (c.status === 'read') out.push(c)
+      // A value the check accepted goes through without a question.
+      for (const c of v.contributions) if (c.status === 'read' && !c.app_check?.accepted) out.push(c)
     }
   }
   return out

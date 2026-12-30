@@ -85,7 +85,7 @@ export function kennzahlSheet(form: WorksheetForm | null): KennzahlSheet {
             document: `${c.document_title} (Nr. ${c.document_id})`,
             part: c.field_label,
             amount: euroCents(c.cents) + (c.basis ? ` (${c.basis})` : c.cents !== c.value_cents ? ` (Hälfte von ${euroCents(c.value_cents)})` : ""),
-            state: STATE[c.status] ?? c.status,
+            state: c.status === "read" && c.app_check?.accepted ? "von der App geprüft" : STATE[c.status] ?? c.status,
           })).concat(answers.map((a) => ({
             document: "Angabe im Durchgang",
             part: a.label,
@@ -100,6 +100,8 @@ export function kennzahlSheet(form: WorksheetForm | null): KennzahlSheet {
       if (form.previous && v.previous_cents !== null) marks.push(`Vorjahr ${formAmount(v.previous_cents, v.unit)}`);
       if (!v.checked) marks.push("Kennzahl prüfen");
       if (v.open) marks.push(v.open === v.contributions.length ? "ungeprüft" : `${v.open} ungeprüft`);
+      // Rests on values only the app checked (steuer-durchgang, stage 5).
+      if (v.app_checked) marks.push("beruht auf von der App geprüften Werten");
       if (v.prefilled) marks.push("vorausgefüllt – nur prüfen");
       rows.push({
         place: v.place,
