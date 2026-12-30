@@ -351,6 +351,34 @@ describe("hooks", () => {
     expect(snap.last_duration_ms).toBe(42);
   });
 
+  it("restores a pause for a job registered after the scheduler started", async () => {
+    setLocalCronHooks({
+      load: async (names) =>
+        names.includes("late-job")
+          ? [
+              {
+                name: "late-job",
+                enabled: false,
+                last_run_at: null,
+                last_status: null,
+                last_duration_ms: null,
+                last_error: null,
+                run_count: 0,
+                error_count: 0,
+              },
+            ]
+          : [],
+    });
+    await startLocalCron();
+    const ran = vi.fn(async () => {});
+    schedule({ name: "late-job", nextFire: everyMs(1_000), run: ran });
+    await vi.waitFor(() => {
+      const snap = inspectJobs().find((j) => j.name === "late-job")!;
+      expect(snap.enabled).toBe(false);
+      expect(snap.status).toBe("paused");
+    });
+  });
+
   it("calls the save hook after every run with the current counters", async () => {
     vi.useFakeTimers();
     const saved: JobPersistedState[] = [];
