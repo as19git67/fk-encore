@@ -1371,6 +1371,40 @@ export interface TaxBeleg {
   read_at: string | null
   kinds: BelegKindOption[]
   fields: BelegField[]
+  /**
+   * For a kind of the Anlage V: the rented property its values belong to.
+   * `assigned` null with a single option means that one.
+   */
+  property: { assigned: number | null; options: { id: number; name: string }[] } | null
+}
+
+/** A rented property: one Anlage V each. */
+export interface TaxProperty {
+  id: number
+  name: string
+  /** Belege assigned to it by hand. */
+  documents: number
+}
+
+export function getTaxProperties(): Promise<{ properties: TaxProperty[] }> {
+  return apiFetch('/documents/tax/properties')
+}
+
+export function createTaxProperty(name: string): Promise<TaxProperty> {
+  return apiFetch('/documents/tax/properties', { method: 'POST', body: JSON.stringify({ name }) })
+}
+
+export function renameTaxProperty(id: number, name: string): Promise<{ properties: TaxProperty[] }> {
+  return apiFetch(`/documents/tax/properties/${id}`, { method: 'PATCH', body: JSON.stringify({ id, name }) })
+}
+
+export function deleteTaxProperty(id: number): Promise<{ properties: TaxProperty[] }> {
+  return apiFetch(`/documents/tax/properties/${id}`, { method: 'DELETE' })
+}
+
+/** Which rented property a Beleg is about; null removes the assignment. */
+export function assignTaxProperty(id: number, propertyId: number | null): Promise<{ property_id: number | null }> {
+  return apiFetch(`/documents/${id}/tax/property`, { method: 'POST', body: JSON.stringify({ id, property_id: propertyId }) })
 }
 
 export function getTaxBeleg(id: number): Promise<TaxBeleg> {

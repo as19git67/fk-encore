@@ -76,6 +76,10 @@ describe("ruleFindings", () => {
     ]);
   });
 
+  it("asks for the rented property of an Anlage V value", () => {
+    expect(ruleFindings(2025, value({ owner: "property:?" }), sound)).toEqual(["Objekt nicht zugeordnet."]);
+  });
+
   it("does not ask for an anchor where the form takes the bookings", () => {
     expect(ruleFindings(2025, value({ quote: null, page: null, basis: "Summe von 12 Abbuchungen 2025" }), sound)).toEqual([]);
   });

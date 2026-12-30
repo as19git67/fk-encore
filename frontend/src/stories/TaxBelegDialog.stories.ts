@@ -17,6 +17,7 @@ const KINDS: TaxBeleg['kinds'] = [
   { key: 'handwerkerrechnung', name: 'Handwerkerrechnung', payment: 'required', amount_from: null },
   { key: 'dienstleistungsrechnung', name: 'Rechnung haushaltsnahe Dienstleistung', payment: 'required', amount_from: null },
   { key: 'versicherungsbeitrag', name: 'Versicherungsbeitrag', payment: null, amount_from: 'bookings' },
+  { key: 'weg_jahresabrechnung', name: 'WEG-Jahresabrechnung (Hausgeld)', payment: null, amount_from: null },
 ]
 
 const value = (id: number, cents: number, status: NonNullable<BelegField['value']>['status'], printed: string | null): BelegField['value'] => ({
@@ -43,6 +44,26 @@ const LOHN_FIELDS: BelegField[] = [
   { key: 'lohnsteuer', label: 'Lohnsteuer', kind: 'amount', help: null, hint: null, form: 'Anlage N · Lohnsteuer · Zeile 7', part_of: null, value: null },
 ]
 
+const WEG_FIELDS: BelegField[] = [
+  { key: 'gesamtkosten', label: 'Gesamtkosten der Einheit laut Einzelabrechnung', kind: 'amount', help: null, hint: null, form: null, part_of: null, value: value(31, 290000, 'read', '2.900,00') },
+  {
+    key: 'umlagefaehig', label: 'Umlagefähige Kosten der Einheit', kind: 'amount',
+    help: 'Die Betriebskosten, die du auf den Mieter umlegen kannst. Die Vorauszahlungen des Mieters darauf sind Einnahmen (Umlagen).', hint: null,
+    form: 'Werbungskosten (Anlage V) · Umlagefähige Betriebskosten · Zeile 73', part_of: { key: 'gesamtkosten', label: 'Gesamtkosten der Einheit laut Einzelabrechnung', own_line: true },
+    value: value(32, 180000, 'read', '1.800,00'),
+  },
+  {
+    key: 'nicht_umlagefaehig', label: 'Nicht umlagefähige Kosten der Einheit', kind: 'amount', help: null, hint: null,
+    form: 'Werbungskosten (Anlage V) · Verwaltungs- und andere nicht umgelegte Kosten · Zeile 76', part_of: { key: 'gesamtkosten', label: 'Gesamtkosten der Einheit laut Einzelabrechnung', own_line: true },
+    value: value(33, 60000, 'read', '600,00'),
+  },
+  {
+    key: 'zufuehrung_ruecklage', label: 'Zuführung zur Erhaltungsrücklage (Instandhaltungsrücklage)', kind: 'amount',
+    help: 'Zählt nicht als Werbungskosten, solange das Geld in der Rücklage liegt. Abziehbar wird es erst, wenn die Gemeinschaft es für eine Erhaltung ausgibt.', hint: null,
+    form: null, part_of: null, value: value(34, 50000, 'read', '500,00'),
+  },
+]
+
 const base = (over: Partial<TaxBeleg>): TaxBeleg => ({
   document_id: 101,
   title: 'Rechnung Beispiel Sanitär',
@@ -59,6 +80,7 @@ const base = (over: Partial<TaxBeleg>): TaxBeleg => ({
   read_at: '2026-02-01T10:00:00Z',
   kinds: KINDS,
   fields: LOHN_FIELDS,
+  property: null,
   ...over,
 })
 
@@ -151,6 +173,24 @@ export const Handwerkerrechnung: Story = {
         subject_person_ids: [1],
         kind: { key: 'handwerkerrechnung', name: 'Handwerkerrechnung', chosen_by: 'model' },
         fields: HANDWERK_FIELDS,
+      })),
+    },
+  },
+}
+
+/** A WEG-Jahresabrechnung: two rented properties, the Beleg not yet assigned. */
+export const WegAbrechnung: Story = {
+  name: 'WEG-Abrechnung (Objekt wählen)',
+  parameters: {
+    msw: {
+      handlers: handlers(base({
+        title: 'Hausgeldabrechnung 2025',
+        sender: 'Beispiel Hausverwaltung GmbH',
+        sections: ['werbungskosten-v'],
+        confidence: 0.91,
+        kind: { key: 'weg_jahresabrechnung', name: 'WEG-Jahresabrechnung (Hausgeld)', chosen_by: 'model' },
+        fields: WEG_FIELDS,
+        property: { assigned: null, options: [{ id: 1, name: 'Wohnung Beispielstraße' }, { id: 2, name: 'Wohnung Musterstadt' }] },
       })),
     },
   },

@@ -208,6 +208,24 @@ export function paidBasis(year: number, paid: PaidInYear, share = 1): string {
   return [`${what}${half}`, ...paid.changes].join("; ");
 }
 
+/** Statutory KV and PV (employee contributions off the Lohnsteuerbescheinigung) and private Basis-KV/PV. */
+const STATUTORY_KEYS = new Set(["vorsorge.kv_arbeitnehmer", "vorsorge.pv_arbeitnehmer"]);
+const PRIVATE_BASIS_KEYS = new Set(["vorsorge.kv_basis_privat", "vorsorge.pv_privat"]);
+
+/**
+ * What the Basis is made of, in words: "gesetzliche Kranken- und
+ * Pflegeversicherung" when it is all statutory, so nobody reads the
+ * Rentenversicherung into it (it has a cap of its own).
+ */
+function basisNameOf(all: readonly { key: string; cents: number }[]): string {
+  const has = (keys: Set<string>) => all.some((x) => keys.has(x.key) && x.cents > 0);
+  const statutory = has(STATUTORY_KEYS);
+  const privat = has(PRIVATE_BASIS_KEYS);
+  if (statutory && !privat) return "gesetzliche Kranken- und Pflegeversicherung";
+  if (privat && !statutory) return "private Kranken- und Pflegeversicherung (Basisabsicherung)";
+  return "Kranken- und Pflegeversicherung (Basisabsicherung)";
+}
+
 /** The KV and PV contributions that come first against the Höchstbetrag of § 10 Abs. 4 EStG. */
 const BASIS_KEYS = ["vorsorge.kv_arbeitnehmer", "vorsorge.pv_arbeitnehmer", "vorsorge.kv_basis_privat", "vorsorge.pv_privat"];
 /** Values that say a person gets a tax-free subsidy to their health insurance (employee, pensioner): the lower cap. */
@@ -222,7 +240,7 @@ const CAPPED_KEYS = new Set(["vorsorge.kv_wahlleistungen", "vorsorge.berufsunfae
  * the Basis leaves is all the other Vorsorge gets — usually nothing. In
  * cents, from values by field key and owner.
  */
-export function vorsorgeCap(joint: boolean, all: readonly { key: string; owner: string; cents: number }[]): { basis: number; cap: number; subsidised: boolean[] } {
+export function vorsorgeCap(joint: boolean, all: readonly { key: string; owner: string; cents: number }[]): { basis: number; cap: number; subsidised: boolean[]; basisName: string } {
   const persons = joint ? ["self", "spouse"] : ["self"];
   const of = (keys: readonly string[], owner: string) => all.filter((x) => keys.includes(x.key) && x.owner === owner);
   const assigned = (keys: readonly string[]) => all.filter((x) => keys.includes(x.key) && !persons.includes(x.owner) && x.owner !== "return");
@@ -231,19 +249,19 @@ export function vorsorgeCap(joint: boolean, all: readonly { key: string; owner: 
     - all.filter((x) => x.key === "vorsorge.kv_erstattungen").reduce((t, x) => t + x.cents, 0);
   const subsidised = persons.map((p) => of(SUBSIDISED_KEYS, p).some((x) => x.cents > 0));
   const cap = subsidised.reduce((s, sub) => s + (sub ? 190000 : 280000), 0);
-  return { basis, cap, subsidised };
+  return { basis, cap, subsidised, basisName: basisNameOf(all) };
 }
 
 function vorsorgeCapNote(joint: boolean, all: readonly FormValue[]): string {
-  const { basis, cap, subsidised } = vorsorgeCap(joint, all.map((x) => ({ key: x.field.key, owner: x.owner, cents: x.cents })));
+  const { basis, cap, subsidised, basisName } = vorsorgeCap(joint, all.map((x) => ({ key: x.field.key, owner: x.owner, cents: x.cents })));
   const caps = subsidised.map((sub) => (sub ? "1.900 €" : "2.800 €")).join(" + ");
   if (basis <= 0) {
     return "§ 10 Abs. 4 EStG: wirkt sich nur aus, soweit die Beiträge zur Basis-Kranken- und Pflegeversicherung den Höchstbetrag (1.900 € mit steuerfreiem Zuschuss, sonst 2.800 € je Person) nicht schon ausschöpfen; die sind hier noch nicht erfasst.";
   }
   if (basis >= cap) {
-    return `§ 10 Abs. 4 EStG: die Basis-Kranken- und Pflegeversicherung (${euro(basis)}) schöpft den Höchstbetrag von ${euro(cap)} (${caps}) schon aus; dieser Wert wirkt sich voraussichtlich nicht aus. Eintragen schadet nicht.`;
+    return `§ 10 Abs. 4 EStG: die ${basisName} (${euro(basis)}, ohne Rentenversicherung) schöpft den Höchstbetrag von ${euro(cap)} (${caps}) schon aus; dieser Wert wirkt sich voraussichtlich nicht aus. Eintragen schadet nicht.`;
   }
-  return `§ 10 Abs. 4 EStG: Höchstbetrag ${euro(cap)} (${caps}) abzüglich ${euro(basis)} Basis-Kranken- und Pflegeversicherung: für alle weiteren Vorsorgeaufwendungen zusammen bleiben höchstens ${euro(cap - basis)}.`;
+  return `§ 10 Abs. 4 EStG: Höchstbetrag ${euro(cap)} (${caps}) abzüglich ${euro(basis)} ${basisName}: für alle weiteren Vorsorgeaufwendungen zusammen bleiben höchstens ${euro(cap - basis)}.`;
 }
 
 /** Notes the law adds to a summed value. */

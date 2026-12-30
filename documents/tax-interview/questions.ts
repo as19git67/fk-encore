@@ -272,7 +272,7 @@ export const INTERVIEW_BLOCKS: readonly InterviewBlock[] = [
     title: "Vermietung (Anlage V)",
     scope: "return",
     gate: flag("vermietung.gate", "Habt ihr eine Wohnung, ein Haus oder Räume vermietet?"),
-    evidenceKinds: [],
+    evidenceKinds: ["mietabrechnung", "weg_jahresabrechnung", "grundsteuerbescheid", "darlehen_zinsbescheinigung", "erhaltungsrechnung", "gebaeudeversicherung"],
     anlagen: ["anlage-v", "werbungskosten-v"],
     questions: [
       flag("v.ganzjaehrig", "War das ganze Jahr vermietet?"),
