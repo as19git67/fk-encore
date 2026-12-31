@@ -23,7 +23,8 @@ import { pendingPropertyDocuments, queueUnreadPropertyDocuments } from "./proper
 import {
   proposalsFor,
   readingsFor,
-  rentTag,
+  rentAmounts,
+  rentTags,
   type AddressChoice,
   type IncomingBooking,
   type Proposal,
@@ -100,45 +101,51 @@ async function loadReadings(userId: number): Promise<Reading[]> {
   })));
 }
 
-/** Incoming bookings of exactly the monthly rent within two years, on accounts the caller may read. */
-async function rentBookings(viewer: { userId: number; admin: boolean }, cents: number): Promise<IncomingBooking[]> {
+/** What came in within two years, on accounts the caller may read. */
+async function incomingBookings(viewer: { userId: number; admin: boolean }): Promise<IncomingBooking[]> {
   const access = viewer.admin
     ? sql`TRUE`
     : sql`EXISTS (SELECT 1 FROM finance_account_access aa WHERE aa.account_id = t.account_id AND aa.user_id = ${viewer.userId})`;
-  const res = await db.execute<{ id: string; month: string; tags: string[] }>(sql`
-    SELECT t.id, to_char(t.booking_date, 'YYYY-MM') AS month,
+  const res = await db.execute<{ id: string; month: string; cents: string; text: string; tags: string[] }>(sql`
+    SELECT t.id, to_char(t.booking_date, 'YYYY-MM') AS month, ROUND(t.amount * 100)::bigint AS cents,
+           concat_ws(' ', t.counterparty, t.originator_name, t.purpose) AS text,
            COALESCE(array_agg(g.name) FILTER (WHERE g.name IS NOT NULL), '{}') AS tags
       FROM finance_transaction t
       LEFT JOIN finance_tag_transaction tt ON tt.transaction_id = t.id
       LEFT JOIN finance_tag g ON g.id = tt.tag_id
-     WHERE ROUND(t.amount * 100)::bigint = ${cents}
+     WHERE t.amount > 0
        AND t.booking_date >= now() - interval '2 years'
        AND ${access}
-     GROUP BY t.id, t.booking_date`);
-  return res.rows.map((r) => ({ id: Number(r.id), month: r.month, tags: r.tags }));
+     GROUP BY t.id`);
+  return res.rows.map((r) => ({ id: Number(r.id), month: r.month, cents: Number(r.cents), text: r.text, tags: r.tags }));
 }
 
-const suggestedCents = (list: readonly Proposal[], field: ProposalField): number | null => {
-  const s = list.find((p) => p.field === field)?.suggested;
-  return s ? Number(s) : null;
-};
+const suggestedText = (list: readonly Proposal[], field: ProposalField): string | null =>
+  list.find((p) => p.field === field)?.suggested ?? null;
 
-async function addRentTag(viewer: Viewer, p: PropertyRecord, out: PropertyProposals, dismissed: ReadonlySet<string>): Promise<void> {
-  if (p.booking_tag || !viewer.finance) return;
-  const cold = p.rent_cold_cents ?? suggestedCents(out.proposals, "rent_cold_cents");
-  if (!cold) return;
-  const rent = cold + (p.rent_utilities_cents ?? suggestedCents(out.proposals, "rent_utilities_cents") ?? 0);
-  const found = rentTag(await rentBookings({ userId: viewer.userId, admin: viewer.finance.admin }, rent));
-  const amount = `${(rent / 100).toLocaleString("de-DE", { minimumFractionDigits: 2 })} €`;
-  if (found.tag) {
-    if (dismissed.has(`booking_tag:${found.tag}`)) return;
-    out.proposals.push({
-      field: "booking_tag",
-      options: [{ value: found.tag, sources: [], note: `Eingänge von ${amount} in ${found.months} Monaten tragen diesen Tag` }],
-      suggested: found.tag,
-    });
-  } else if (found.months && out.proposals.length) {
-    out.notes.push(`Eingänge von ${amount} in ${found.months} Monaten passen zur Miete, haben aber keinen eindeutigen gemeinsamen Tag. Gib ihnen in der Buchungsliste einen Tag und trag ihn beim Objekt ein.`);
+function addRentTag(
+  p: PropertyRecord,
+  all: readonly PropertyRecord[],
+  readings: readonly Reading[],
+  bookings: readonly IncomingBooking[],
+  out: PropertyProposals,
+  dismissed: ReadonlySet<string>,
+): void {
+  if (p.booking_tag) return;
+  // Another property's tag and what the user turned down are out of the race.
+  const taken = new Set(all.flatMap((o) => (o.id !== p.id && o.booking_tag ? [o.booking_tag.toLowerCase()] : [])));
+  const free = (tag: string) => !taken.has(tag.toLowerCase()) && !dismissed.has(`booking_tag:${tag}`);
+  const found = rentTags(bookings.map((b) => ({ ...b, tags: b.tags.filter(free) })), {
+    amounts: rentAmounts(p, readings),
+    tenants: readings.flatMap((r) => (r.facts.tenant ? [r.facts.tenant] : [])),
+    street: p.street ?? suggestedText(out.proposals, "street"),
+    name: p.name,
+    only: all.length === 1,
+  });
+  if (found.options.length) {
+    out.proposals.push({ field: "booking_tag", options: found.options, suggested: found.suggested });
+  } else if (found.months) {
+    out.notes.push(`Mieteingänge in ${found.months} Monaten gefunden, aber ohne gemeinsamen Tag. Gib ihnen in der Buchungsliste einen Tag, dann wird er hier vorgeschlagen.`);
   }
 }
 
@@ -147,12 +154,15 @@ export async function loadPropertyProposals(viewer: Viewer, choice: { propertyId
   const { userId } = viewer;
   const properties = await propertyRecords(userId);
   if (!properties.length) return { properties: [], pending: 0 };
-  const [readings, relatives, dismissals, pending] = await Promise.all([
+  const [readings, relatives, dismissals, pending, bookings] = await Promise.all([
     loadReadings(userId),
     db.select({ name: userSubjectPersons.full_name }).from(userSubjectPersons)
       .where(and(eq(userSubjectPersons.user_id, userId), ne(userSubjectPersons.relation_kind, "self"))),
     db.select().from(taxPropertyDismissal).where(inArray(taxPropertyDismissal.property_id, properties.map((p) => p.id))),
     pendingPropertyDocuments(userId),
+    viewer.finance && properties.some((p) => !p.booking_tag)
+      ? incomingBookings({ userId, admin: viewer.finance.admin })
+      : [],
   ]);
   const out: PropertyProposals[] = [];
   for (const p of properties) {
@@ -165,7 +175,7 @@ export async function loadPropertyProposals(viewer: Viewer, choice: { propertyId
       addresses: mine.choices,
       notes: [],
     };
-    await addRentTag(viewer, p, entry, dismissed);
+    addRentTag(p, properties, mine.readings, bookings, entry, dismissed);
     out.push(entry);
   }
   return { properties: out, pending };

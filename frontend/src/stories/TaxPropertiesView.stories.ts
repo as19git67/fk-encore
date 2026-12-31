@@ -32,6 +32,7 @@ const PROPOSALS: PropertyProposalsResponse = {
         { value: '1990', note: null, sources: [{ document_id: 1, title: 'Kaufvertrag Musterweg', tax_year: null }] },
         { value: '1991', note: null, sources: [{ document_id: 2, title: 'Gebäudeversicherung', tax_year: null }] },
       ] },
+      { field: 'booking_tag', suggested: 'Miete Musterweg', options: [{ value: 'Miete Musterweg', note: 'Mieteingänge in 12 Monaten tragen diesen Tag', sources: [] }] },
     ],
   }],
 }

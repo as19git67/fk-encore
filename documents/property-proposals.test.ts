@@ -11,10 +11,19 @@ vi.mock("./relocate", () => ({ relocateDocument: vi.fn(async () => "") }));
 
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
-import { documentCategories, documents } from "../db/schema";
+import {
+  documentCategories,
+  documents,
+  financeAccount,
+  financeAccountAccess,
+  financeAccountType,
+  financeTag,
+  financeTagTransaction,
+  financeTransaction,
+} from "../db/schema";
 import { checkFacts, parsePrintedDate, propertySourceKind, propertyWindows, type PropertyFacts } from "./property-facts";
 import { runPropertyFacts } from "./property-facts-job";
-import { addressKey, proposalsFor, readingsFor, relativeTenant, rentTag, type Reading } from "./property-proposals";
+import { addressKey, proposalsFor, readingsFor, relativeTenant, rentAmounts, rentTags, type Reading } from "./property-proposals";
 import { batchSetAttributes } from "./batch-ops";
 import { answerPropertyProposals, getPropertyProposals, readPropertyDocuments } from "./property-proposals-api";
 import { createTaxProperty, getTaxProperties } from "./tax-properties";
@@ -156,13 +165,40 @@ describe("proposalsFor", () => {
   });
 });
 
-describe("rentTag", () => {
-  const months = (n: number, tags: string[]) => Array.from({ length: n }, (_, i) => ({ id: i, month: `2025-0${i + 1}`, tags }));
-  it("needs three months and one common tag", () => {
-    expect(rentTag(months(2, ["Miete"]))).toEqual({ tag: null, months: 0 });
-    expect(rentTag(months(4, ["Miete"]))).toEqual({ tag: "Miete", months: 4 });
-    expect(rentTag(months(4, []))).toEqual({ tag: null, months: 4 });
-    expect(rentTag(months(4, ["Miete", "Einnahmen"]))).toEqual({ tag: null, months: 4 });
+describe("rentTags", () => {
+  const clues = { amounts: new Set([100_000]), tenants: ["Mia Beispiel"], street: "Beispielstraße 1", name: "Wohnung A", only: false };
+  const months = (n: number, tags: string[], b: { cents?: number; text?: string } = {}) =>
+    Array.from({ length: n }, (_, i) => ({ id: i, month: `2025-0${i + 1}`, cents: 100_000, text: "Dauerauftrag", tags, ...b }));
+
+  it("finds the rent by amount, tenant or street and needs three months", () => {
+    expect(rentTags(months(2, ["Einnahme A"]), clues)).toEqual({ options: [], suggested: null, months: 0 });
+    expect(rentTags(months(4, ["Einnahme A"]), clues)).toMatchObject({ suggested: "Einnahme A", months: 4 });
+    expect(rentTags(months(4, ["Einnahme A"], { cents: 1, text: "BEISPIEL, MIA Dauerauftrag" }), clues).suggested).toBe("Einnahme A");
+    expect(rentTags(months(4, ["Einnahme A"], { cents: 1, text: "Beispielstr. 1 Januar" }), clues).suggested).toBe("Einnahme A");
+    expect(rentTags(months(4, ["Einnahme A"], { cents: 1, text: "Gehalt" }), clues).options).toEqual([]);
+    expect(rentTags(months(4, []), clues)).toEqual({ options: [], suggested: null, months: 4 });
+  });
+
+  it("prefers the tag only the rent carries, and asks where two fit equally", () => {
+    const rent = months(4, ["Einnahmen", "Objekt A"]);
+    expect(rentTags(rent, clues)).toMatchObject({ suggested: null });
+    expect(rentTags(rent, clues).options).toHaveLength(2);
+    const salary = months(6, ["Einnahmen"], { cents: 1, text: "Gehalt" });
+    expect(rentTags([...rent, ...salary], clues).suggested).toBe("Objekt A");
+  });
+
+  it("takes a tag named after the property, and a plain rent tag only for the only property", () => {
+    const other = { ...clues, amounts: new Set<number>(), tenants: [] };
+    const by = (tag: string, c = other) => rentTags(months(4, [tag], { text: "Dauerauftrag" }), c).suggested;
+    expect(by("Miete Beispielstr.")).toBe("Miete Beispielstr.");
+    expect(by("Miete")).toBeNull();
+    expect(by("Miete", { ...other, only: true })).toBe("Miete");
+    expect(by("Urlaub", { ...other, only: true })).toBeNull();
+  });
+
+  it("knows every rent the leases name, with and without Nebenkosten", () => {
+    const list = [reading({ rent_cold_cents: 80_000, rent_utilities_cents: 20_000 }), reading({ rent_cold_cents: 90_000 })];
+    expect([...rentAmounts({ rent_cold_cents: null, rent_utilities_cents: null }, list)]).toEqual([80_000, 100_000, 90_000]);
   });
 });
 
@@ -183,6 +219,9 @@ async function insertDoc(id: number, user: number, year: number, text: string) {
 async function cleanup() {
   await db.delete(documents).where(inArray(documents.id, DOCS));
   await db.execute(sql`DELETE FROM tax_property WHERE user_id IN (${USER}, ${STRANGER})`);
+  await db.execute(sql`DELETE FROM finance_transaction WHERE account_id IN (SELECT id FROM finance_account WHERE label LIKE 'Testkonto Mietertag%')`);
+  await db.delete(financeAccount).where(sql`${financeAccount.label} LIKE 'Testkonto Mietertag%'`);
+  await db.delete(financeTag).where(inArray(financeTag.name, ["Mieteinnahme Eins", "Mieteinnahme Zwei"]));
 }
 
 describe("proposals end to end", () => {
@@ -264,6 +303,47 @@ describe("proposals end to end", () => {
     await readPropertyDocuments();
     expect(await queued()).toBe(0);
     expect(await streets()).toContain("street");
+  });
+
+  it("stores an accepted Baujahr, also one of several", async () => {
+    auth();
+    const p = await createTaxProperty({ name: "Wohnung" });
+    const contract = (completed_year: string) => ({ read: async () => ({ completed_year }) });
+    await batchSetAttributes(USER, DOCS.slice(0, 2), { category_slug: "kapitalanlage-immobilie-kaufvertrag" });
+    await db.execute(sql`UPDATE documents SET extracted_text = 'Baujahr 1990, erweitert 1995' WHERE id IN (${DOCS[0]!}, ${DOCS[1]!})`);
+    await runPropertyFacts(DOCS[0]!, contract("1990"));
+    await runPropertyFacts(DOCS[1]!, contract("1995"));
+    const [built] = (await getPropertyProposals({})).properties[0]!.proposals;
+    expect(built).toMatchObject({ field: "completed_year", suggested: null });
+    await answerPropertyProposals({ id: p.id, accept: [{ field: "completed_year", value: "1990" }], dismiss: [] });
+    expect((await getTaxProperties()).properties[0]!.completed_year).toBe(1990);
+  });
+
+  it("finds the tag of the rent in the bookings of readable accounts only", async () => {
+    auth();
+    vi.mocked(getAuthData).mockReturnValue({ userID: String(USER), permissions: ["module.documents", "documents.view", "documents.edit", "finance.view"] } as never);
+    await createTaxProperty({ name: "Wohnung Musterweg" });
+    await createTaxProperty({ name: "Wohnung Beispielstraße" });
+    const [type] = await db.select({ id: financeAccountType.id }).from(financeAccountType).limit(1);
+    for (const [reader, tag] of [[USER, "Mieteinnahme Eins"], [STRANGER, "Mieteinnahme Zwei"]] as const) {
+      const [account] = await db.insert(financeAccount)
+        .values({ type_id: type!.id, currency_code: "EUR", account_number: `AN-${tag}`, label: `Testkonto Mietertag ${tag}` })
+        .returning({ id: financeAccount.id });
+      await db.insert(financeAccountAccess).values({ account_id: account!.id, user_id: reader, level: "read" });
+      const [t] = await db.insert(financeTag).values({ name: tag }).returning({ id: financeTag.id });
+      for (let m = 1; m <= 4; m++) {
+        const [b] = await db.insert(financeTransaction).values({
+          account_id: account!.id, booking_date: sql`now() - make_interval(months => ${m})` as never, amount: "700.00", currency_code: "EUR",
+          counterparty: "Mia Beispiel", purpose: "Musterweg 2", dedupe_hash: `mietertag-${account!.id}-${m}`,
+        }).returning({ id: financeTransaction.id });
+        await db.insert(financeTagTransaction).values({ tag_id: t!.id, transaction_id: b!.id });
+      }
+    }
+    const tags = (await getPropertyProposals({})).properties.map((p) => [p.name, p.proposals.find((x) => x.field === "booking_tag")]);
+    expect(tags).toEqual([
+      ["Wohnung Beispielstraße", undefined],
+      ["Wohnung Musterweg", { field: "booking_tag", suggested: "Mieteinnahme Eins", options: [expect.objectContaining({ value: "Mieteinnahme Eins" })] }],
+    ]);
   });
 
   it("refuses another user's property and unknown fields", async () => {
