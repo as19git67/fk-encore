@@ -6455,6 +6455,18 @@ export const taxProperty = pgTable("tax_property", {
     .references(() => users.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
   created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+  // Details for the Vordruck and the AfA (migration 0347).
+  street: text("street"),
+  postal_city: text("postal_city"),
+  acquired_on: date("acquired_on", { mode: "string" }),
+  completed_year: integer("completed_year"),
+  building_cost_cents: bigint("building_cost_cents", { mode: "number" }),
+  afa_rate_bp: integer("afa_rate_bp"),
+  // Incoming rent on an account: the tag of those bookings and the monthly split.
+  booking_tag: text("booking_tag"),
+  rent_cold_cents: integer("rent_cold_cents"),
+  rent_utilities_cents: integer("rent_utilities_cents"),
+  relatives: boolean("relatives").notNull().default(false),
 });
 
 // Which rented property a Beleg is about (migration 0346).

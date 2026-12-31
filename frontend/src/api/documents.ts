@@ -1378,8 +1378,28 @@ export interface TaxBeleg {
   property: { assigned: number | null; options: { id: number; name: string }[] } | null
 }
 
+/** What the Anlage V needs of a rented property beyond the Belege. */
+export interface TaxPropertyDetails {
+  /** Zeilen 4 and 5. */
+  street: string | null
+  postal_city: string | null
+  /** Purchase or completion (YYYY-MM-DD): the AfA starts in this month. */
+  acquired_on: string | null
+  completed_year: number | null
+  /** The building's share of the cost, without the land. */
+  building_cost_cents: number | null
+  /** A rate of one's own in basis points; null takes § 7 Abs. 4 EStG by the year of completion. */
+  afa_rate_bp: number | null
+  /** The tag of the incoming rent bookings. */
+  booking_tag: string | null
+  rent_cold_cents: number | null
+  rent_utilities_cents: number | null
+  /** Let to relatives: Zeilen 19/22. */
+  relatives: boolean
+}
+
 /** A rented property: one Anlage V each. */
-export interface TaxProperty {
+export interface TaxProperty extends TaxPropertyDetails {
   id: number
   name: string
   /** Belege assigned to it by hand. */
@@ -1394,8 +1414,9 @@ export function createTaxProperty(name: string): Promise<TaxProperty> {
   return apiFetch('/documents/tax/properties', { method: 'POST', body: JSON.stringify({ name }) })
 }
 
-export function renameTaxProperty(id: number, name: string): Promise<{ properties: TaxProperty[] }> {
-  return apiFetch(`/documents/tax/properties/${id}`, { method: 'PATCH', body: JSON.stringify({ id, name }) })
+/** Only the fields given change; null clears one. */
+export function updateTaxProperty(id: number, changes: Partial<TaxPropertyDetails> & { name?: string }): Promise<{ properties: TaxProperty[] }> {
+  return apiFetch(`/documents/tax/properties/${id}`, { method: 'PATCH', body: JSON.stringify({ id, ...changes }) })
 }
 
 export function deleteTaxProperty(id: number): Promise<{ properties: TaxProperty[] }> {

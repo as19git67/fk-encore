@@ -9,7 +9,7 @@
  * zugeordnet" — never guessed.
  */
 
-import { and, count, eq, inArray } from "drizzle-orm";
+import { and, count, eq, inArray, sql } from "drizzle-orm";
 import { api, APIError } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
@@ -18,12 +18,48 @@ import { requirePermission } from "../user/auth-handler";
 import type { ValueOwner } from "./tax-form-mapping";
 import { loadVisibleDocument } from "./visibility";
 
-export interface TaxProperty {
+export interface TaxPropertyDetails {
+  /** Zeile 4 and 5 of the Anlage V. */
+  street: string | null;
+  postal_city: string | null;
+  /** Purchase (Eigentumsübergang) or completion: the AfA starts in this month. */
+  acquired_on: string | null;
+  completed_year: number | null;
+  /** The building's share of the cost, without the land: the AfA's basis. */
+  building_cost_cents: number | null;
+  /** A rate of the user's own; null takes the one of § 7 Abs. 4 EStG by `completed_year`. */
+  afa_rate_bp: number | null;
+  /** The tag of the incoming rent bookings. */
+  booking_tag: string | null;
+  /** The lease's monthly Kaltmiete and Nebenkosten-Vorauszahlung, to split the payments. */
+  rent_cold_cents: number | null;
+  rent_utilities_cents: number | null;
+  /** Let to relatives: the rent goes to Zeilen 19/22 instead of 13/20. */
+  relatives: boolean;
+}
+
+export interface TaxProperty extends TaxPropertyDetails {
   id: number;
   name: string;
   /** Belege assigned to it by hand. */
   documents: number;
 }
+
+const DETAILS = {
+  street: taxProperty.street,
+  postal_city: taxProperty.postal_city,
+  acquired_on: taxProperty.acquired_on,
+  completed_year: taxProperty.completed_year,
+  building_cost_cents: taxProperty.building_cost_cents,
+  afa_rate_bp: taxProperty.afa_rate_bp,
+  booking_tag: taxProperty.booking_tag,
+  rent_cold_cents: taxProperty.rent_cold_cents,
+  rent_utilities_cents: taxProperty.rent_utilities_cents,
+  relatives: taxProperty.relatives,
+};
+
+/** A property with its details, as the form values read it. */
+export type PropertyRecord = TaxPropertyDetails & { id: number; name: string };
 
 const MAX_NAME = 120;
 
@@ -61,11 +97,7 @@ export function propertyOwner(assigned: number | null | undefined, properties: r
 // -----------------------------------------------------------------------
 
 export async function listTaxProperties(userId: number): Promise<TaxProperty[]> {
-  const rows = await db
-    .select({ id: taxProperty.id, name: taxProperty.name })
-    .from(taxProperty)
-    .where(eq(taxProperty.user_id, userId))
-    .orderBy(taxProperty.name, taxProperty.id);
+  const rows = await propertyRecords(userId);
   if (!rows.length) return [];
   const counts = await db
     .select({ id: documentTaxProperty.property_id, n: count() })
@@ -73,7 +105,17 @@ export async function listTaxProperties(userId: number): Promise<TaxProperty[]> 
     .where(inArray(documentTaxProperty.property_id, rows.map((r) => r.id)))
     .groupBy(documentTaxProperty.property_id);
   const byId = new Map(counts.map((c) => [c.id, Number(c.n)]));
-  return rows.map((r) => ({ id: r.id, name: r.name, documents: byId.get(r.id) ?? 0 }));
+  return rows.map((r) => ({ ...r, documents: byId.get(r.id) ?? 0 }));
+}
+
+/** The user's properties with their details, by name. */
+export async function propertyRecords(userId: number): Promise<PropertyRecord[]> {
+  const rows = await db
+    .select({ id: taxProperty.id, name: taxProperty.name, ...DETAILS })
+    .from(taxProperty)
+    .where(eq(taxProperty.user_id, userId))
+    .orderBy(taxProperty.name, taxProperty.id);
+  return rows.map((r) => ({ ...r, building_cost_cents: r.building_cost_cents === null ? null : Number(r.building_cost_cents) }));
 }
 
 /** The owner of each document's property-scope values, for the documents given. */
@@ -96,10 +138,39 @@ export async function propertyOwners(userId: number, documentIds: readonly numbe
   return out;
 }
 
-/** `property:<id>` → name, for the labels of the worksheet. */
+/**
+ * The bookings of the year on accounts the viewer may read that carry the
+ * tag, in cents: the incoming rent of a property (stage 2).
+ */
+export async function taggedBookings(
+  viewer: { userId: number; financeAdmin: boolean },
+  tag: string,
+  year: number,
+): Promise<{ id: number; cents: number }[]> {
+  const access = viewer.financeAdmin
+    ? sql`TRUE`
+    : sql`EXISTS (SELECT 1 FROM finance_account_access aa WHERE aa.account_id = t.account_id AND aa.user_id = ${viewer.userId})`;
+  const res = await db.execute<{ id: string; cents: string }>(sql`
+    SELECT DISTINCT t.id, ROUND(t.amount * 100)::bigint AS cents
+      FROM finance_transaction t
+      JOIN finance_tag_transaction tt ON tt.transaction_id = t.id
+      JOIN finance_tag g ON g.id = tt.tag_id
+     WHERE lower(g.name) = lower(${tag})
+       AND t.booking_date >= ${`${year}-01-01`} AND t.booking_date < ${`${year + 1}-01-01`}
+       AND ${access}`);
+  return res.rows.map((r) => ({ id: Number(r.id), cents: Number(r.cents) }));
+}
+
+/** `property:<id>` → name with its address, for the labels of the worksheet. */
 export async function propertyNames(userId: number): Promise<Map<string, string>> {
-  const rows = await db.select({ id: taxProperty.id, name: taxProperty.name }).from(taxProperty).where(eq(taxProperty.user_id, userId));
-  return new Map(rows.map((r) => [`property:${r.id}`, r.name]));
+  const rows = await db
+    .select({ id: taxProperty.id, name: taxProperty.name, street: taxProperty.street, postal_city: taxProperty.postal_city })
+    .from(taxProperty)
+    .where(eq(taxProperty.user_id, userId));
+  return new Map(rows.map((r) => {
+    const address = [r.street, r.postal_city].filter(Boolean).join(", ");
+    return [`property:${r.id}`, address ? `${r.name} (${address})` : r.name];
+  }));
 }
 
 /** The property a document is assigned to by hand, or null. */
@@ -135,17 +206,53 @@ export const createTaxProperty = api(
   { expose: true, method: "POST", path: "/documents/tax/properties", auth: true },
   async ({ name }: { name: string }): Promise<TaxProperty> => {
     const { userId } = caller("documents.edit");
-    const [row] = await db.insert(taxProperty).values({ user_id: userId, name: cleanName(name) }).returning();
-    return { id: row!.id, name: row!.name, documents: 0 };
+    const [row] = await db.insert(taxProperty).values({ user_id: userId, name: cleanName(name) }).returning({ id: taxProperty.id });
+    return (await listTaxProperties(userId)).find((p) => p.id === row!.id)!;
   },
 );
 
-export const renameTaxProperty = api(
+export interface UpdateTaxPropertyRequest extends Partial<TaxPropertyDetails> {
+  id: number;
+  name?: string;
+}
+
+/** Only the fields given change; null clears one. */
+export function propertyChanges(req: Omit<UpdateTaxPropertyRequest, "id">): Partial<typeof taxProperty.$inferInsert> {
+  const out: Partial<typeof taxProperty.$inferInsert> = {};
+  const text = (v: string | null | undefined, field: string): string | null => {
+    const t = v?.trim().replace(/\s+/g, " ") ?? "";
+    if (t.length > MAX_NAME) throw APIError.invalidArgument(`${field} ist länger als ${MAX_NAME} Zeichen`);
+    return t || null;
+  };
+  const whole = (v: number | null, field: string, min: number, max: number): number | null => {
+    if (v === null) return null;
+    if (!Number.isInteger(v) || v < min || v > max) throw APIError.invalidArgument(`${field} ist ungültig`);
+    return v;
+  };
+  if (req.name !== undefined) out.name = cleanName(req.name);
+  if (req.street !== undefined) out.street = text(req.street, "Straße");
+  if (req.postal_city !== undefined) out.postal_city = text(req.postal_city, "Ort");
+  if (req.booking_tag !== undefined) out.booking_tag = text(req.booking_tag, "Tag");
+  if (req.acquired_on !== undefined) {
+    if (req.acquired_on !== null && !/^\d{4}-\d{2}-\d{2}$/.test(req.acquired_on)) throw APIError.invalidArgument("Anschaffungsdatum ist ungültig");
+    out.acquired_on = req.acquired_on;
+  }
+  if (req.completed_year !== undefined) out.completed_year = whole(req.completed_year, "Baujahr", 1000, 2100);
+  if (req.building_cost_cents !== undefined) out.building_cost_cents = whole(req.building_cost_cents, "Gebäudewert", 0, 10_000_000_000);
+  if (req.afa_rate_bp !== undefined) out.afa_rate_bp = whole(req.afa_rate_bp, "AfA-Satz", 1, 10_000);
+  if (req.rent_cold_cents !== undefined) out.rent_cold_cents = whole(req.rent_cold_cents, "Kaltmiete", 0, 100_000_000);
+  if (req.rent_utilities_cents !== undefined) out.rent_utilities_cents = whole(req.rent_utilities_cents, "Nebenkosten", 0, 100_000_000);
+  if (req.relatives !== undefined) out.relatives = !!req.relatives;
+  return out;
+}
+
+export const updateTaxProperty = api(
   { expose: true, method: "PATCH", path: "/documents/tax/properties/:id", auth: true },
-  async ({ id, name }: { id: number; name: string }): Promise<{ properties: TaxProperty[] }> => {
+  async ({ id, ...req }: UpdateTaxPropertyRequest): Promise<{ properties: TaxProperty[] }> => {
     const { userId } = caller("documents.edit");
     await ownProperty(userId, id);
-    await db.update(taxProperty).set({ name: cleanName(name) }).where(eq(taxProperty.id, id));
+    const set = propertyChanges(req);
+    if (Object.keys(set).length) await db.update(taxProperty).set(set).where(eq(taxProperty.id, id));
     return { properties: await listTaxProperties(userId) };
   },
 );

@@ -46,7 +46,8 @@ import { householdOwner, type LinkedPerson } from "./tax-values";
 import { TAX_SECTIONS } from "./tax-sections";
 import { formAnswers, type FormAnswer } from "./tax-interview/form-answers";
 import { householdNames, personLabel } from "./tax-person-names";
-import { propertyNames, propertyOwners } from "./tax-properties";
+import { propertyNames, propertyOwners, propertyRecords, taggedBookings, type PropertyRecord } from "./tax-properties";
+import { buildingAfa, rentFromBookings } from "./tax-property-income";
 import { loadUserGroupIds, visibleDocumentsWhere } from "./visibility";
 
 /** Corrections above this are typing errors, not tax values (10 Mio. €). */
@@ -108,6 +109,14 @@ export interface TaxFormAnswer {
   /** A post of a list answer: the Beleg or booking it names. */
   document_id?: number | null;
   transaction_id?: number | null;
+  /**
+   * Where it comes from when not from the guided walk: the AfA the property's
+   * details give (`property`), or the rent bookings with the property's tag
+   * (`bookings`, with `tag` and `count`).
+   */
+  origin?: "property" | "bookings";
+  tag?: string;
+  count?: number;
 }
 
 /**
@@ -591,6 +600,46 @@ export async function buildTaxFormValues(
     });
   }
 
+  // The rented properties' own sources (stages 2 and 3): the AfA from the
+  // property's details, the rent from its tagged bookings where no Beleg
+  // gives it, and Zeilen 19/22 for a property let to relatives.
+  if (personId === null) {
+    const valueFor = (key: string, owner: string): TaxFormValue | null => {
+      const found = values.find((v) => v.key === key && v.owner === owner);
+      if (found) return found;
+      const field = catalogue.fields.find((f) => f.key === key);
+      if (!field) return null;
+      const made: TaxFormValue = {
+        key,
+        anlage: field.anlage,
+        anlage_name: SECTION_NAMES.get(field.anlage) ?? field.anlage,
+        label: field.label,
+        owner,
+        owner_label: ownerLabel(owner, joint, names),
+        line: field.line,
+        kennzahl: kennzahlFor(field, owner),
+        place: placeLabel(field, owner),
+        checked: field.source !== null,
+        source: field.source,
+        form_note: field.formNote,
+        prefilled: field.prefilled,
+        unit: unitOf(field),
+        cents: 0,
+        contributions: [],
+        notes: [],
+        open: 0,
+        app_checked: 0,
+        previous_cents: previousCents(key, owner),
+        answers: [],
+      };
+      values.push(made);
+      return made;
+    };
+    for (const p of await propertyRecords(userId)) {
+      await addPropertySources(p, year, finance, userId, values, valueFor);
+    }
+  }
+
   const now = new Set(values.map((v) => `${v.key}|${v.owner}`));
   const lastById = new Map(last.rows.map((r) => [r.id, r]));
   const missing: TaxFormMissing[] = last.mapping.values
@@ -679,6 +728,73 @@ export async function buildTaxFormValues(
     documents_unread: counts.unread,
     previous: last.mapping.values.length || lastAnswers.length ? { year: year - 1, missing } : null,
   };
+}
+
+const RELATIVES: Record<string, string> = {
+  "v.mieteinnahmen": "v.mieteinnahmen_angehoerige",
+  "v.umlagen": "v.umlagen_angehoerige",
+};
+
+async function addPropertySources(
+  p: PropertyRecord,
+  year: number,
+  finance: FinanceReader | null,
+  userId: number,
+  values: TaxFormValue[],
+  valueFor: (key: string, owner: string) => TaxFormValue | null,
+): Promise<void> {
+  const owner = `property:${p.id}`;
+  const rentKey = (k: string) => (p.relatives ? RELATIVES[k] ?? k : k);
+
+  // A property let to relatives: what the Belege gave goes to Zeilen 19/22.
+  if (p.relatives) {
+    for (const v of values.filter((x) => x.owner === owner && RELATIVES[x.key])) {
+      const target = valueFor(RELATIVES[v.key]!, owner);
+      if (!target) continue;
+      target.cents += v.cents;
+      target.contributions.push(...v.contributions);
+      target.answers.push(...v.answers);
+      target.notes.push(...v.notes);
+      target.open += v.open;
+      target.app_checked += v.app_checked;
+      values.splice(values.indexOf(v), 1);
+    }
+  }
+
+  const afa = buildingAfa(p, year);
+  if ("label" in afa && afa.cents > 0) {
+    const v = valueFor("werbungskosten_v.afa", owner);
+    if (v) {
+      v.cents += afa.cents;
+      v.answers.push({ question: "property.afa", label: afa.label, cents: afa.cents, origin: "property" });
+    }
+  }
+
+  if (!p.booking_tag || !finance) return;
+  const bookings = await taggedBookings({ userId, financeAdmin: finance.financeAdmin }, p.booking_tag, year);
+  if (!bookings.length) return;
+  const rent = valueFor(rentKey("v.mieteinnahmen"), owner);
+  if (!rent) return;
+  // A statement of the Mietverwaltung gives the rent; the bookings would count it twice.
+  if (rent.contributions.length) {
+    rent.notes.push(`Buchungen mit dem Tag „${p.booking_tag}“ nicht gezählt: die Mietabrechnung gibt die Miete.`);
+    return;
+  }
+  const split = rentFromBookings(bookings, p);
+  const label = (n: number) => `${n === 1 ? "1 Buchung" : `${n} Buchungen`} mit dem Tag „${p.booking_tag}“`;
+  if (split.cold > 0) {
+    rent.cents += split.cold;
+    rent.answers.push({ question: "property.rent", label: label(split.count), cents: split.cold, origin: "bookings", tag: p.booking_tag, count: split.count });
+  }
+  rent.notes.push(...split.notes);
+  if (split.utilities > 0) {
+    const umlagen = valueFor(rentKey("v.umlagen"), owner);
+    if (umlagen && !umlagen.contributions.length) {
+      umlagen.cents += split.utilities;
+      umlagen.answers.push({ question: "property.utilities", label: `Anteil der Nebenkosten an ${label(split.count)}`, cents: split.utilities, origin: "bookings", tag: p.booking_tag, count: split.count });
+    }
+  }
+  if (!rent.cents && !rent.contributions.length && !rent.answers.length && !rent.notes.length) values.splice(values.indexOf(rent), 1);
 }
 
 /** Answers summed by form field and owner. */

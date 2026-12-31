@@ -269,7 +269,7 @@ export function formText(w: TaxWorksheet): string[] {
       for (const c of v.contributions) {
         out.push(`      from document ${c.document_id} (${c.document_title}, ${c.evidence_kind_name}): ${c.field_label} ${centsEur(c.cents)}${c.basis ? ` (year's value from the linked bookings: ${c.basis})` : c.cents !== c.value_cents ? ` (share of ${centsEur(c.value_cents)})` : ""}, ${c.status === "read" && c.app_check?.accepted ? "accepted by the app's check" : STATUS_TEXT[c.status] ?? c.status}${c.page ? `, page ${c.page}` : ""}`);
       }
-      for (const a of v.answers ?? []) out.push(`      from the guided walk (no Beleg): ${a.label} ${formAmount(a.cents, v.unit)}`);
+      for (const a of v.answers ?? []) out.push(`      ${a.origin === "bookings" ? "from the bookings (no Beleg)" : a.origin === "property" ? "from the property's details (no Beleg)" : "from the guided walk (no Beleg)"}: ${a.label} ${formAmount(a.cents, v.unit)}`);
       if (v.form_note) out.push(`      form: ${v.form_note}`);
       for (const n of v.notes) out.push(`      note: ${n}`);
     }

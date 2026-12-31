@@ -22,7 +22,7 @@ import {
   deleteTaxProperty,
   getTaxProperties,
   propertyOwner,
-  renameTaxProperty,
+  updateTaxProperty,
 } from "./tax-properties";
 
 const USER = 991690;
@@ -127,7 +127,7 @@ describe("rented properties on the form", () => {
 
     const list = await getTaxProperties();
     expect(list.properties.map((x) => [x.name, x.documents])).toEqual([["Wohnung A", 1], ["Wohnung B", 1]]);
-    await renameTaxProperty({ id: b.id, name: "Haus B" });
+    await updateTaxProperty({ id: b.id, name: "Haus B" });
     // Deleting a property frees its Beleg: the only property left takes it.
     const after = await deleteTaxProperty({ id: a.id });
     expect(after.properties.map((x) => x.name)).toEqual(["Haus B"]);
@@ -153,7 +153,7 @@ describe("rented properties on the form", () => {
     const foreign = await createTaxProperty({ name: "Fremdes Objekt" });
     auth();
     await expect(assignTaxProperty({ id: WEG, property_id: foreign.id })).rejects.toThrow("Objekt nicht gefunden");
-    await expect(renameTaxProperty({ id: foreign.id, name: "X" })).rejects.toThrow("Objekt nicht gefunden");
+    await expect(updateTaxProperty({ id: foreign.id, name: "X" })).rejects.toThrow("Objekt nicht gefunden");
     await expect(createTaxProperty({ name: "   " })).rejects.toThrow("Name fehlt");
   });
 });

@@ -492,6 +492,14 @@ export const modules: ModuleConfig[] = [
         meta: { permission: ['finance.view', 'documents.view'] },
       },
       {
+        // Rented properties for the Anlage V (steuer-vermietung): details,
+        // AfA and the rent bookings' tag; the Belege live in documents.
+        path: 'steuer/objekte',
+        name: 'finance-tax-properties',
+        component: () => import('../views/finance/TaxPropertiesView.vue'),
+        meta: { permission: ['finance.view', 'documents.view'] },
+      },
+      {
         path: 'freistellungsauftraege',
         name: 'finance-exemption-orders',
         component: () => import('../views/finance/ExemptionOrdersView.vue'),
@@ -555,6 +563,7 @@ export const modules: ModuleConfig[] = [
         children: [
           { label: 'Belege nach Anlage', icon: 'pi pi-receipt', routeName: 'finance-tax', permission: ['finance.view', 'documents.view'] },
           { label: 'Betriebe', icon: 'pi pi-warehouse', routeName: 'finance-businesses', permission: 'finance.view' },
+          { label: 'Vermietete Objekte', icon: 'pi pi-home', routeName: 'finance-tax-properties', permission: ['finance.view', 'documents.view'] },
           { label: 'Freistellungsaufträge', icon: 'pi pi-shield', routeName: 'finance-exemption-orders', permission: 'finance.view' },
         ],
       },
