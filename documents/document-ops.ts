@@ -118,6 +118,7 @@ import { checkForDuplicatesOf } from "./duplicates";
 import { extractReferenceNumbers, mergeReferenceNumbers, userEntered } from "./reference-numbers";
 import { applyDossierRulesQuietly } from "./dossiers";
 import { queueTaxValuesIfEvidence } from "./tax-values";
+import { queuePropertyFacts } from "./property-facts-job";
 console.log("[boot] documents/document-ops.ts: all imports resolved");
 
 type DocumentStatus = "pending" | "extracting" | "classifying" | "ready" | "failed" | "encrypted";
@@ -1236,6 +1237,9 @@ export async function runClassify(documentId: number): Promise<{ classification:
   // stage 2); the job waits until this classify is done.
   await queueTaxValuesIfEvidence(documentId).catch((err) =>
     console.error(`[documents] queueing tax_values for document=${documentId} failed:`, err));
+  // A tax return or contract about a rented property proposes its details.
+  await queuePropertyFacts(documentId).catch((err) =>
+    console.error(`[documents] queueing property_facts for document=${documentId} failed:`, err));
 
   // The classifier filled in category / doc_date / sender / title / tax
   // metadata — everything the speaking path depends on. Move the file

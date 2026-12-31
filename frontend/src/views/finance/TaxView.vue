@@ -12,6 +12,7 @@ import EmptyState from '../../components/layout/EmptyState.vue'
 import PageSkeleton from '../../components/layout/PageSkeleton.vue'
 import ErrorBanner from '../../components/layout/ErrorBanner.vue'
 import TaxBelegDialog from '../../components/documents/TaxBelegDialog.vue'
+import TaxPropertyProposalsDialog from '../../components/documents/TaxPropertyProposalsDialog.vue'
 import DocumentPreviewDialog from '../../components/documents/DocumentPreviewDialog.vue'
 import { taxDocumentOpen } from '../../utils/taxDocumentOpen'
 import TaxWorksheet from '../../components/documents/TaxWorksheet.vue'
@@ -19,8 +20,9 @@ import TaxInterviewWalk from '../../components/documents/TaxInterviewWalk.vue'
 import TaxBookingsWithoutBeleg from '../../components/finance/TaxBookingsWithoutBeleg.vue'
 import BelegPaymentLine from '../../components/finance/BelegPaymentLine.vue'
 import { getPaymentProofGaps, type PaymentProofGaps } from '../../api/finance'
-import { getTaxCheck, getTaxInterview, getTaxOpen, type TaxInterview, type TaxOpenResponse } from '../../api/documents'
+import { getPropertyProposals, getTaxCheck, getTaxInterview, getTaxOpen, type PropertyProposals, type TaxInterview, type TaxOpenResponse } from '../../api/documents'
 import { openParts, openWalk, REASON_LABEL } from '../../utils/taxOpen'
+import { openProperties, proposalsLabel, walkLabel } from '../../utils/propertyProposals'
 import { useListToolbar, useListView } from '../../composables/useListToolbar'
 import type { FilterChip } from '../../components/layout/listToolbar'
 import {
@@ -256,6 +258,36 @@ async function loadOpen() {
   }
 }
 /**
+ * Details of rented properties the old returns and contracts name: they wait
+ * in the bar too and come after the Belege. They belong to the user's own return.
+ */
+const properties = ref<PropertyProposals[]>([])
+async function loadProperties() {
+  if (selectedYear.value === null || taxReturnPersonId.value !== null) {
+    properties.value = []
+    return
+  }
+  try {
+    properties.value = openProperties((await getPropertyProposals()).properties)
+  } catch {
+    properties.value = []
+  }
+}
+/** The properties of the running walk; the first one is open once the Belege are through. */
+const propertyWalk = ref<number[]>([])
+const propertyOpen = ref<number | null>(null)
+function nextProperty() {
+  propertyOpen.value = propertyWalk.value.shift() ?? null
+}
+async function propertySaved() {
+  nextProperty()
+  await loadProperties()
+}
+function closeProperty() {
+  propertyWalk.value = []
+  propertyOpen.value = null
+}
+/**
  * Questions of the walk put off with "Weiß ich noch nicht", and those not yet
  * reached by a walk that has begun (paused): they wait in the bar.
  */
@@ -300,6 +332,7 @@ function pauseWalk() {
   view.value.value = 'belege'
 }
 const parts = computed(() => openParts(open.value, payments.value))
+const barText = computed(() => [...parts.value.map((p) => p.label), proposalsLabel(properties.value)].filter(Boolean).join(' · '))
 const walkBarText = computed(() => [
   pausedCount.value > 0 ? `pausiert, ${pausedCount.value === 1 ? '1 Frage' : `${pausedCount.value} Fragen`} noch offen` : null,
   laterCount.value > 0 ? (laterCount.value === 1 ? '1 Frage auf später' : `${laterCount.value} Fragen auf später`) : null,
@@ -317,6 +350,7 @@ async function loadData(quiet = false) {
   error.value = ''
   void loadPayments()
   void loadOpen()
+  void loadProperties()
   void loadLater()
   void loadMissing()
   try {
@@ -368,17 +402,26 @@ const belegRemaining = computed(() => {
 function nextBeleg() {
   const at = steps.value.indexOf(belegOpen.value ?? -1)
   belegOpen.value = steps.value[at + 1] ?? null
-  if (belegOpen.value === null) walkIds.value = null
+  if (belegOpen.value === null) {
+    walkIds.value = null
+    nextProperty()
+  }
 }
 function startWalk() {
   walkIds.value = walk.value.map((e) => e.documentId)
+  propertyWalk.value = properties.value.map((p) => p.property_id)
   belegOpen.value = walkIds.value[0] ?? null
+  if (belegOpen.value === null) {
+    walkIds.value = null
+    nextProperty()
+  }
 }
 /** Back on the list: the card of the last Beleg seen gets the focus. */
 async function closeBeleg() {
   const id = belegOpen.value
   belegOpen.value = null
   walkIds.value = null
+  propertyWalk.value = []
   if (id === null) return
   await nextTick()
   document.querySelector<HTMLElement>(`.document-card[data-doc-id="${id}"]`)?.focus()
@@ -402,6 +445,7 @@ function onCard(event: MouseEvent | KeyboardEvent, docId: number) {
     return
   }
   walkIds.value = null
+  propertyWalk.value = []
   belegOpen.value = docId
 }
 
@@ -504,15 +548,15 @@ onMounted(async () => {
       <div
         v-if="selectedYear !== null && open && data && data.total_documents > 0"
         class="open-bar"
-        :class="{ 'open-bar--done': parts.length === 0 }"
+        :class="{ 'open-bar--done': !barText }"
         role="status"
       >
-        <template v-if="parts.length > 0">
+        <template v-if="barText">
           <span class="open-bar__title">Noch offen in {{ selectedYear }}:</span>
-          <span class="open-bar__parts">{{ parts.map((p) => p.label).join(' · ') }}</span>
+          <span class="open-bar__parts">{{ barText }}</span>
           <Button
             v-if="auth.hasPermission('documents.edit')"
-            :label="walk.length === 1 ? 'Beleg ansehen' : `${walk.length} Belege durchgehen`"
+            :label="walkLabel(walk.length, properties.length)"
             icon="pi pi-play"
             size="small"
             class="open-bar__go"
@@ -707,10 +751,17 @@ onMounted(async () => {
     <DocumentPreviewDialog :document-id="previewId" @close="previewId = null" />
     <TaxBelegDialog
       :document-id="belegOpen"
-      :remaining="belegRemaining"
+      :remaining="belegRemaining + propertyWalk.length"
+      :objects="propertyWalk.length"
       @close="closeBeleg"
       @changed="loadData(true)"
       @next="nextBeleg"
+    />
+    <TaxPropertyProposalsDialog
+      :property-id="propertyOpen"
+      :remaining="propertyWalk.length"
+      @close="closeProperty"
+      @saved="propertySaved"
     />
   </PageLayout>
 </template>

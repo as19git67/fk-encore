@@ -15,6 +15,7 @@ import { getAuthData } from "~encore/auth";
 import db from "../db/database";
 import { documentTaxProperty, taxProperty } from "../db/schema";
 import { requirePermission } from "../user/auth-handler";
+import { queueUnreadPropertyDocuments } from "./property-facts-job";
 import type { ValueOwner } from "./tax-form-mapping";
 import { loadVisibleDocument } from "./visibility";
 
@@ -207,6 +208,8 @@ export const createTaxProperty = api(
   async ({ name }: { name: string }): Promise<TaxProperty> => {
     const { userId } = caller("documents.edit");
     const [row] = await db.insert(taxProperty).values({ user_id: userId, name: cleanName(name) }).returning({ id: taxProperty.id });
+    // Old tax returns and contracts are read next (the worker polls), so the proposals are there when the user looks.
+    await queueUnreadPropertyDocuments(userId);
     return (await listTaxProperties(userId)).find((p) => p.id === row!.id)!;
   },
 );

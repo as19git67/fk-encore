@@ -46,6 +46,13 @@ const OPEN: TaxOpenResponse = {
 
 const taxHandlers = [
   http.get('/api/documents/tax/open', () => HttpResponse.json(OPEN)),
+  http.get('/api/documents/tax/property-proposals', () => HttpResponse.json({
+    pending: 0,
+    properties: [{
+      property_id: 1, name: 'Wohnung Beispielstraße', addresses: [], notes: [],
+      proposals: [{ field: 'completed_year', suggested: '1990', options: [{ value: '1990', note: null, sources: [] }] }],
+    }],
+  })),
   http.get('/api/documents/tax/check', () =>
     HttpResponse.json({ year: 2024, requested_at: null, values: [], documents: [], accepted: 0, flagged: 0, pending: 0, missing: [] })),
   http.get('/api/documents/tax/years', () =>
@@ -88,6 +95,7 @@ export const AllesGeprueft: Story = {
   parameters: {
     msw: {
       handlers: [
+        http.get('/api/documents/tax/property-proposals', () => HttpResponse.json({ pending: 0, properties: [] })),
         http.get('/api/documents/tax/open', () =>
           HttpResponse.json({ year: 2024, documents: [], counts: { uncertain: 0, no_kind: 0, unchecked: 0, missing: 0 } }),
         ),

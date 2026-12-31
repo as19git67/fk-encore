@@ -2,6 +2,7 @@ import { pgTable, text, integer, primaryKey, serial, boolean, timestamp, real, d
 import type { DocumentReferenceNumber } from "../documents/reference-numbers";
 import type { CollectionKind, CollectionRule } from "../documents/dossiers";
 import type { CollectionSortKey } from "../documents/collection-sort";
+import type { PropertyFacts } from "../documents/property-facts";
 import { sql } from "drizzle-orm";
 
 /**
@@ -952,6 +953,8 @@ export const documentJobServiceEnum = pgEnum("document_job_service", [
   "tax_values",
   // The model's judgement of a Beleg after the guided tax return (steuer-durchgang, stage 5).
   "tax_check",
+  // Details of a rented property read off old tax returns and contracts (steuer-vermietung, stage 4).
+  "property_facts",
 ]);
 
 export const documentJobStatusEnum = pgEnum("document_job_status", [
@@ -6478,3 +6481,29 @@ export const documentTaxProperty = pgTable("document_tax_property", {
     .notNull()
     .references(() => taxProperty.id, { onDelete: "cascade" }),
 });
+
+// What a document says about rented properties, one entry per property (migration 0348).
+export const documentPropertyReading = pgTable("document_property_reading", {
+  document_id: integer("document_id")
+    .primaryKey()
+    .references(() => documents.id, { onDelete: "cascade" }),
+  // Null: the document turned out to be none of the kinds read.
+  source_kind: text("source_kind"),
+  tax_year: integer("tax_year"),
+  facts: jsonb("facts").$type<PropertyFacts[]>().notNull().default([]),
+  read_at: timestamp("read_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+});
+
+// Proposals for a property the user turned down (migration 0348).
+export const taxPropertyDismissal = pgTable(
+  "tax_property_dismissal",
+  {
+    property_id: integer("property_id")
+      .notNull()
+      .references(() => taxProperty.id, { onDelete: "cascade" }),
+    field: text("field").notNull(),
+    value: text("value").notNull(),
+    created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ name: "tax_property_dismissal_pk", columns: [table.property_id, table.field, table.value] })],
+);

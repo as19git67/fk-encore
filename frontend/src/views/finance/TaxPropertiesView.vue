@@ -19,6 +19,7 @@ import PageLayout from '../../components/layout/PageLayout.vue'
 import EmptyState from '../../components/layout/EmptyState.vue'
 import PageSkeleton from '../../components/layout/PageSkeleton.vue'
 import ErrorBanner from '../../components/layout/ErrorBanner.vue'
+import TaxPropertyProposalsDialog from '../../components/documents/TaxPropertyProposalsDialog.vue'
 import { useConfirmAsync } from '../../composables/useConfirmAsync'
 import { useAuthStore } from '../../stores/auth'
 import { formatCurrency } from '../../utils/financeFormat'
@@ -51,6 +52,13 @@ async function load() {
   }
 }
 onMounted(load)
+
+/** The property whose proposals from old returns and contracts are open. */
+const proposing = ref<number | null>(null)
+async function proposalsSaved() {
+  proposing.value = null
+  await load()
+}
 
 const money = (cents: number | null) => (cents === null ? '–' : formatCurrency(cents / 100))
 
@@ -228,8 +236,19 @@ async function remove(p: TaxProperty) {
         <span class="prop-sub">{{ rentText(p) }}</span>
         <span v-if="p.relatives" class="prop-sub">An Angehörige vermietet (Zeilen 19 und 22)</span>
         <span class="prop-sub">{{ p.documents === 1 ? '1 Beleg zugeordnet' : `${p.documents} Belege zugeordnet` }}</span>
+        <Button
+          v-if="canEdit"
+          label="Aus Belegen vorschlagen"
+          icon="pi pi-sparkles"
+          size="small"
+          outlined
+          class="prop-propose"
+          @click="proposing = p.id"
+        />
       </li>
     </ul>
+
+    <TaxPropertyProposalsDialog :property-id="proposing" read @close="proposing = null" @saved="proposalsSaved" />
 
     <Dialog
       v-model:visible="dialogVisible"
@@ -363,6 +382,10 @@ async function remove(p: TaxProperty) {
 .prop-name {
   font-size: var(--text-lg);
   font-weight: 600;
+}
+.prop-propose {
+  align-self: flex-start;
+  margin-top: var(--space-1);
 }
 .prop-sub,
 .hint {
