@@ -304,6 +304,7 @@ describe("documents.scan-queue constants", () => {
       "page_words",
       "tax_values",
       "tax_check",
+      "property_facts",
     ]);
   });
 });

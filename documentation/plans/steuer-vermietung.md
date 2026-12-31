@@ -95,6 +95,38 @@ such value would have stood on "Objekt nicht zugeordnet".
      the page;
    - page Finanzen › Steuer › Vermietete Objekte (`TaxPropertiesView.vue`,
      `PATCH /documents/tax/properties/:id` takes every detail).
+4. **Details from existing documents** (implemented, 31.12.2026): filed tax
+   returns, purchase contracts, leases and building insurances already name
+   most of stage 3; the user confirms instead of typing.
+   - `property_facts` job (`documents/property-facts-job.ts`): one reading per
+     document in `document_property_reading` (migration 0348), one entry per
+     property, since a return can hold several Anlagen V. A return is cut into
+     one window per form ("Angeschafft am" / "Fertig gestellt am"); the model
+     reads, `checkFacts` keeps only what the text prints
+     (`documents/property-facts.ts`). Queued when a property is created, after
+     classify for owners of a property, and by the button. A Bescheid is no
+     source;
+   - the building's cost is not on the Anlage V: it is AfA / rate, from full
+     years of linear AfA in euros only (not the first year, not before 2002).
+     The printed AfA is rounded to the euro, so years within that rounding
+     count as one value;
+   - proposals (`documents/property-proposals.ts`) only for empty fields, each
+     option with its documents. Where documents disagree nothing is
+     preselected unless one value has more than twice the documents of the
+     next; the rent follows the latest lease; a tenant with the name of a
+     Bezugsperson is a hint only;
+   - a reading belongs to the property with its address or the one the
+     document is assigned to; when several addresses are open the user picks;
+   - the rent's booking tag is proposed when incoming bookings of exactly the
+     monthly rent in at least three months share one tag. Untagged ones are
+     named in a note, never tagged by the app;
+   - "Aus Belegen vorschlagen" on the property, and part of "Noch offen" on
+     the tax page: the walk shows the properties after the Belege
+     (`TaxPropertyProposalsDialog.vue`). Nothing is stored before
+     "Übernehmen"; "Nicht übernehmen" is remembered
+     (`tax_property_dismissal`).
+   - Limits: checkboxes ("linear", "wie Vorjahr") depend on what OCR keeps of
+     them; handwritten returns are read as well as OCR reads them.
 
 Not done: the share of ownership (the 2025 Anlage V has no line for it; a
 co-owned property is entered with the user's share of the cost), Zeile 34

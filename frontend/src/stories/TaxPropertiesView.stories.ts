@@ -3,7 +3,7 @@ import { http, HttpResponse } from 'msw'
 import TaxPropertiesView from '../views/finance/TaxPropertiesView.vue'
 import { defaultHandlers } from './handlers'
 import { routeFromParameters } from './storyRoute'
-import type { TaxProperty } from '../api/documents'
+import type { PropertyProposalsResponse, TaxProperty } from '../api/documents'
 
 /** Finanzen › Steuer › Vermietete Objekte (steuer-vermietung, stages 2 and 3). Synthetic names and amounts. */
 
@@ -20,9 +20,27 @@ const BARE: TaxProperty = {
   booking_tag: null, rent_cold_cents: null, rent_utilities_cents: null, relatives: true,
 }
 
+const source = (year: number) => ({ document_id: year, title: `Steuererklärung ${year}`, tax_year: year })
+const PROPOSALS: PropertyProposalsResponse = {
+  pending: 1,
+  properties: [{
+    property_id: 2, name: 'Wohnung Musterweg', addresses: [], notes: [],
+    proposals: [
+      { field: 'street', suggested: 'Musterweg 2', options: [{ value: 'Musterweg 2', note: null, sources: [2023, 2022, 2021, 2020, 2019].map(source) }] },
+      { field: 'building_cost_cents', suggested: '15000000', options: [{ value: '15000000', note: 'gerechnet: AfA 3.000,00 € bei 2 %, auf den Euro gerundet', sources: [2023, 2022].map(source) }] },
+      { field: 'completed_year', suggested: null, options: [
+        { value: '1990', note: null, sources: [{ document_id: 1, title: 'Kaufvertrag Musterweg', tax_year: null }] },
+        { value: '1991', note: null, sources: [{ document_id: 2, title: 'Gebäudeversicherung', tax_year: null }] },
+      ] },
+    ],
+  }],
+}
+
 function handlers(properties: TaxProperty[]) {
   return [
     http.get('/api/documents/tax/properties', () => HttpResponse.json({ properties })),
+    http.get('/api/documents/tax/property-proposals', () => HttpResponse.json(PROPOSALS)),
+    http.post('/api/documents/tax/property-proposals', () => HttpResponse.json({ queued: 1 })),
     http.patch('/api/documents/tax/properties/:id', () => HttpResponse.json({ properties })),
     ...defaultHandlers,
   ]
@@ -48,4 +66,15 @@ export const Leer: Story = {
 export const Telefon: Story = {
   name: 'Telefon',
   parameters: { testViewport: { width: 360, height: 740 } },
+}
+
+export const AusBelegen: Story = {
+  name: 'Vorschläge aus Belegen',
+  play: async ({ canvasElement }) => {
+    for (let i = 0; i < 50; i++) {
+      const button = canvasElement.querySelectorAll<HTMLButtonElement>('.prop-propose')[1]
+      if (button) return button.click()
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  },
 }

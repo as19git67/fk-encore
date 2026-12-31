@@ -1423,6 +1423,58 @@ export function deleteTaxProperty(id: number): Promise<{ properties: TaxProperty
   return apiFetch(`/documents/tax/properties/${id}`, { method: 'DELETE' })
 }
 
+/** Details of a property the user's old tax returns and contracts name (steuer-vermietung, stage 4). */
+export type PropertyProposalField =
+  | 'street' | 'postal_city' | 'acquired_on' | 'completed_year' | 'building_cost_cents'
+  | 'afa_rate_bp' | 'rent_cold_cents' | 'rent_utilities_cents' | 'booking_tag' | 'relatives'
+
+export interface PropertyProposalOption {
+  value: string
+  sources: { document_id: number; title: string; tax_year: number | null }[]
+  note: string | null
+}
+
+export interface PropertyProposal {
+  field: PropertyProposalField
+  options: PropertyProposalOption[]
+  /** Null: the documents disagree, the user chooses. */
+  suggested: string | null
+}
+
+export interface PropertyProposals {
+  property_id: number
+  name: string
+  proposals: PropertyProposal[]
+  /** To choose from first, when it is open which address this property has. */
+  addresses: { key: string; street: string; postal_city: string | null; documents: number }[]
+  notes: string[]
+}
+
+export interface PropertyProposalsResponse {
+  properties: PropertyProposals[]
+  /** Documents still being read. */
+  pending: number
+}
+
+export interface ProposalChoice {
+  field: PropertyProposalField
+  value: string
+}
+
+export function getPropertyProposals(choice?: { propertyId: number; address: string }): Promise<PropertyProposalsResponse> {
+  const query = choice ? `?${new URLSearchParams({ property_id: String(choice.propertyId), address: choice.address })}` : ''
+  return apiFetch(`/documents/tax/property-proposals${query}`)
+}
+
+/** Queues the documents not read yet. */
+export function readPropertyDocuments(): Promise<{ queued: number }> {
+  return apiFetch('/documents/tax/property-proposals', { method: 'POST', body: JSON.stringify({}) })
+}
+
+export function answerPropertyProposals(id: number, accept: ProposalChoice[], dismiss: ProposalChoice[]): Promise<PropertyProposalsResponse> {
+  return apiFetch(`/documents/tax/property-proposals/${id}`, { method: 'POST', body: JSON.stringify({ id, accept, dismiss }) })
+}
+
 /** Which rented property a Beleg is about; null removes the assignment. */
 export function assignTaxProperty(id: number, propertyId: number | null): Promise<{ property_id: number | null }> {
   return apiFetch(`/documents/${id}/tax/property`, { method: 'POST', body: JSON.stringify({ id, property_id: propertyId }) })

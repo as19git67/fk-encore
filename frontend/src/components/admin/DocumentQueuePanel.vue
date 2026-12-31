@@ -34,6 +34,7 @@ const docQueueServiceLabels: Record<string, string> = {
   page_words: 'Wortpositionen (nachtragen)',
   tax_values: 'Steuerwerte aus Belegen',
   tax_check: 'Prüfung nach dem Steuer-Durchgang',
+  property_facts: 'Angaben zu vermieteten Objekten',
 }
 
 const docTotalPending = computed(() =>

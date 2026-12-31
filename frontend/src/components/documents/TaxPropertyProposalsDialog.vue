@@ -1,0 +1,271 @@
+<script setup lang="ts">
+/**
+ * What old tax returns and contracts say about a rented property, field by
+ * field with the documents behind it (steuer-vermietung, stage 4). Nothing
+ * is stored before "Übernehmen". Opened on Finanzen › Steuer › Vermietete
+ * Objekte and at the end of "Noch offen" on the tax page.
+ */
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import Button from 'primevue/button'
+import Dialog from 'primevue/dialog'
+import Message from 'primevue/message'
+import RadioButton from 'primevue/radiobutton'
+import DocumentPreviewDialog from './DocumentPreviewDialog.vue'
+import {
+  answerPropertyProposals, getPropertyProposals, readPropertyDocuments,
+  type PropertyProposal, type PropertyProposals,
+} from '../../api/documents'
+import { choicesOf, firstAnswer, PROPOSAL_LABEL, proposalValue, type Answer } from '../../utils/propertyProposals'
+
+const props = defineProps<{
+  propertyId: number | null
+  /** Look for documents not read yet when opening. */
+  read?: boolean
+  /** Properties still to come in a walk. */
+  remaining?: number
+}>()
+const emit = defineEmits<{ close: []; saved: [] }>()
+
+const entry = ref<PropertyProposals | null>(null)
+const pending = ref(0)
+const loading = ref(false)
+const saving = ref(false)
+const error = ref<string | null>(null)
+const answers = ref<Record<string, Answer>>({})
+const address = ref<string | null>(null)
+const previewId = ref<number | null>(null)
+
+const POLL_MS = 5000
+let timer: ReturnType<typeof setTimeout> | undefined
+function stopPolling() {
+  clearTimeout(timer)
+  timer = undefined
+}
+onBeforeUnmount(stopPolling)
+
+const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
+
+async function load(first = false) {
+  const id = props.propertyId
+  if (id === null) return
+  if (first) loading.value = true
+  try {
+    if (first && props.read) await readPropertyDocuments()
+    const res = await getPropertyProposals(address.value ? { propertyId: id, address: address.value } : undefined)
+    if (id !== props.propertyId) return
+    error.value = null
+    entry.value = res.properties.find((p) => p.property_id === id) ?? null
+    pending.value = res.pending
+    // A field the user already answered keeps the answer while more documents arrive.
+    const next: Record<string, Answer> = {}
+    for (const p of entry.value?.proposals ?? []) {
+      const before = touched.value.has(p.field) ? answers.value[p.field] : undefined
+      const still = before && (before.kind !== 'take' || p.options.some((o) => o.value === before.value))
+      next[p.field] = still ? before : firstAnswer(p)
+    }
+    answers.value = next
+  } catch (e: unknown) {
+    error.value = message(e, 'Vorschläge konnten nicht geladen werden')
+  } finally {
+    if (id === props.propertyId) {
+      loading.value = false
+      stopPolling()
+      if (pending.value > 0 && !error.value) timer = setTimeout(() => void load(), POLL_MS)
+    }
+  }
+}
+
+const touched = ref(new Set<string>())
+watch(() => props.propertyId, (id) => {
+  stopPolling()
+  entry.value = null
+  pending.value = 0
+  error.value = null
+  answers.value = {}
+  touched.value = new Set()
+  address.value = null
+  if (id !== null) void load(true)
+}, { immediate: true })
+
+function chooseAddress(key: string) {
+  address.value = key
+  void load()
+}
+
+/** Radio values are strings: `take:<value>` or `none`. */
+const radio = (p: PropertyProposal): string => {
+  const a = answers.value[p.field]
+  return a?.kind === 'take' ? `take:${a.value}` : a?.kind ?? 'open'
+}
+function setRadio(p: PropertyProposal, v: string) {
+  touched.value.add(p.field)
+  answers.value[p.field] = v === 'none' ? { kind: 'none' } : { kind: 'take', value: v.slice('take:'.length) }
+}
+
+const choices = computed(() => choicesOf(entry.value?.proposals ?? [], answers.value))
+const canSave = computed(() => choices.value.accept.length + choices.value.dismiss.length > 0)
+const nothing = computed(() => !!entry.value && !entry.value.proposals.length && !entry.value.addresses.length)
+
+async function save() {
+  if (props.propertyId === null) return
+  saving.value = true
+  error.value = null
+  try {
+    await answerPropertyProposals(props.propertyId, choices.value.accept, choices.value.dismiss)
+    emit('saved')
+  } catch (e: unknown) {
+    error.value = message(e, 'Speichern fehlgeschlagen')
+  } finally {
+    saving.value = false
+  }
+}
+
+const sourceText = (s: { title: string; tax_year: number | null }) =>
+  s.tax_year !== null && !s.title.includes(String(s.tax_year)) ? `${s.title} (${s.tax_year})` : s.title
+</script>
+
+<template>
+  <Dialog
+    :visible="propertyId !== null"
+    modal
+    class="dialog-md"
+    :header="entry ? `Aus Belegen: ${entry.name}` : 'Aus Belegen'"
+    @update:visible="(v: boolean) => { if (!v) emit('close') }"
+  >
+    <div class="proposals">
+      <Message v-if="error" severity="error" size="small" :closable="false">{{ error }}</Message>
+      <p v-if="loading" class="hint" role="status">Suche in Steuererklärungen und Verträgen …</p>
+      <p v-else-if="pending > 0" class="hint" role="status">
+        <i class="pi pi-spin pi-spinner" aria-hidden="true" />
+        {{ pending === 1 ? 'Ein Dokument wird noch gelesen.' : `${pending} Dokumente werden noch gelesen.` }}
+        Neue Vorschläge erscheinen von selbst; du kannst das Fenster auch schließen.
+      </p>
+      <p v-if="!loading && nothing && pending === 0" class="hint">
+        Keine Vorschläge. Gelesen werden frühere Steuererklärungen mit Anlage V sowie Kaufverträge, Mietverträge und
+        Gebäudeversicherungen aus „Kapitalanlage Immobilie“. Bereits ausgefüllte Felder bleiben, wie sie sind.
+      </p>
+
+      <template v-if="entry">
+        <fieldset v-if="entry.addresses.length" class="field-group">
+          <legend>Welche Adresse hat dieses Objekt?</legend>
+          <div v-for="a in entry.addresses" :key="a.key" class="option">
+            <RadioButton :input-id="`addr-${a.key}`" name="address" :value="a.key" :model-value="address" @update:model-value="chooseAddress(a.key)" />
+            <label :for="`addr-${a.key}`">
+              {{ [a.street, a.postal_city].filter(Boolean).join(', ') }}
+              <span class="hint">{{ a.documents === 1 ? '1 Dokument' : `${a.documents} Dokumente` }}</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset v-for="p in entry.proposals" :key="p.field" class="field-group">
+          <legend>{{ PROPOSAL_LABEL[p.field] }}</legend>
+          <p v-if="p.suggested === null && p.options.length > 1" class="hint">Die Dokumente nennen Verschiedenes. Bitte wähle.</p>
+          <div v-for="(o, i) in p.options" :key="o.value" class="option">
+            <RadioButton
+              :input-id="`${p.field}-${i}`"
+              :name="p.field"
+              :value="`take:${o.value}`"
+              :model-value="radio(p)"
+              @update:model-value="(v: string) => setRadio(p, v)"
+            />
+            <div class="option-body">
+              <label :for="`${p.field}-${i}`" class="value">{{ proposalValue(p.field, o.value) }}</label>
+              <span v-if="o.note" class="hint">{{ o.note }}</span>
+              <span v-if="o.sources.length" class="sources">
+                <button v-for="s in o.sources.slice(0, 4)" :key="s.document_id" type="button" class="source" @click="previewId = s.document_id">
+                  <i class="pi pi-file" aria-hidden="true" /> {{ sourceText(s) }}
+                </button>
+                <span v-if="o.sources.length > 4" class="hint">und {{ o.sources.length - 4 }} weitere</span>
+              </span>
+            </div>
+          </div>
+          <div class="option">
+            <RadioButton :input-id="`${p.field}-none`" :name="p.field" value="none" :model-value="radio(p)" @update:model-value="setRadio(p, 'none')" />
+            <label :for="`${p.field}-none`" class="hint">Nicht übernehmen</label>
+          </div>
+          <p v-if="p.field === 'building_cost_cents'" class="hint">
+            Hat das Finanzamt die AfA geändert, steht das nur im Steuerbescheid. Vergleiche im Zweifel dort.
+          </p>
+        </fieldset>
+
+        <Message v-for="n in entry.notes" :key="n" severity="info" size="small" :closable="false">{{ n }}</Message>
+      </template>
+    </div>
+
+    <template #footer>
+      <Button :label="canSave ? 'Abbrechen' : 'Schließen'" text @click="emit('close')" />
+      <Button
+        v-if="entry?.proposals.length"
+        :label="remaining ? 'Übernehmen und weiter' : 'Übernehmen'"
+        :loading="saving"
+        :disabled="!canSave"
+        @click="save"
+      />
+    </template>
+  </Dialog>
+  <DocumentPreviewDialog :document-id="previewId" @close="previewId = null" />
+</template>
+
+<style scoped>
+.proposals {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.proposals p {
+  margin: 0;
+}
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--p-content-border-color);
+  border-radius: 0.5rem;
+}
+.field-group legend {
+  padding: 0 var(--space-1);
+  font-weight: 600;
+}
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.option-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.value {
+  overflow-wrap: anywhere;
+}
+.hint {
+  font-size: var(--text-sm);
+  color: var(--p-text-muted-color);
+}
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+.source {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--p-primary-color);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.source:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+</style>

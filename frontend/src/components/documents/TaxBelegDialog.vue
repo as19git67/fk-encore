@@ -56,7 +56,10 @@ const props = defineProps<{
   focusField?: string | null
   /** Belege the host has after this one: offers "Nächster Beleg". */
   remaining?: number
+  /** How many of `remaining` are rented properties after the last Beleg. */
+  objects?: number
 }>()
+const belegeLeft = computed(() => (props.remaining ?? 0) - (props.objects ?? 0))
 const emit = defineEmits<{
   close: []
   /** Something about the Beleg changed: the host reloads what it shows. */
@@ -711,11 +714,11 @@ function saveLabel(f: BelegField): string {
         <Button label="Schließen" severity="secondary" text @click="emit('close')" />
         <Button
           v-if="(remaining ?? 0) > 0"
-          label="Nächster Beleg"
+          :label="belegeLeft > 0 ? 'Nächster Beleg' : 'Weiter zum Objekt'"
           icon="pi pi-arrow-right"
           icon-pos="right"
           :disabled="busy !== null"
-          v-tooltip.top="remaining === 1 ? 'Noch 1 Beleg offen' : `Noch ${remaining} Belege offen`"
+          v-tooltip.top="belegeLeft < 1 ? 'Angaben aus Belegen für das vermietete Objekt' : belegeLeft === 1 ? 'Noch 1 Beleg offen' : `Noch ${belegeLeft} Belege offen`"
           @click="emit('next')"
         />
       </div>
