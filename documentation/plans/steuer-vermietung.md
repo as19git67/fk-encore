@@ -67,8 +67,9 @@ such value would have stood on "Objekt nicht zugeordnet".
    - field "Objekt" in the Beleg dialog, with "Neues Objekt …".
 2. **Rent from the bookings** (implemented, 30.12.2026: "Mit den
    offenen Punkten weitermachen"):
-   - a property names the tag of its incoming rent (`booking_tag`); the
-     incoming bookings of the year with that tag, on accounts the caller may
+   - a property names the tags of its incoming rent (`booking_tags`, migration
+     0349); the incoming bookings of the year that carry all of them ("Miete"
+     and the property, 31.12.2026), on accounts the caller may
      read, are the rent (`taggedBookings` in `documents/tax-properties.ts`);
    - the lease's monthly Kaltmiete and Nebenkosten-Vorauszahlung split every
      payment into Zeile 13 and Zeile 20 (`rentFromBookings` in
@@ -122,7 +123,8 @@ such value would have stood on "Objekt nicht zugeordnet".
    - the rent's booking tag (`rentTags`) is found in two years of incoming
      bookings: those with a sum a lease names, the tenant's name or the
      property's street, in at least three months; of their tags the one other
-     income does not carry is suggested. A tag named after the property counts
+     income does not carry is suggested, or two together where each alone lets
+     in other income or both fit equally. A tag named after the property counts
      by itself, "Miete" only for the only property. Where two fit equally the
      user picks; untagged rent is named in a note, never tagged by the app;
    - a field without an answer is named above the buttons, since it stays empty

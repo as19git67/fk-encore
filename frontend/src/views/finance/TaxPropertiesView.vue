@@ -3,7 +3,7 @@
  * Finanzen › Steuer › Vermietete Objekte (documentation/plans/steuer-vermietung.md,
  * stages 2 and 3): one Anlage V per property. What the Belege cannot give is
  * entered here: the address (Zeilen 4/5), the building's cost with purchase
- * date and year of completion for the AfA (Zeile 33), the tag of the incoming
+ * date and year of completion for the AfA (Zeile 33), the tags of the incoming
  * rent bookings with the lease's monthly split (Zeilen 13/20), and whether it
  * is let to relatives (Zeilen 19/22).
  */
@@ -20,8 +20,11 @@ import EmptyState from '../../components/layout/EmptyState.vue'
 import PageSkeleton from '../../components/layout/PageSkeleton.vue'
 import ErrorBanner from '../../components/layout/ErrorBanner.vue'
 import TaxPropertyProposalsDialog from '../../components/documents/TaxPropertyProposalsDialog.vue'
+import TagAutoComplete from '../../components/finance/TagAutoComplete.vue'
 import { useConfirmAsync } from '../../composables/useConfirmAsync'
 import { useAuthStore } from '../../stores/auth'
+import { useTagsStore } from '../../stores/finance/tags'
+import { tagText } from '../../utils/propertyProposals'
 import { formatCurrency } from '../../utils/financeFormat'
 import { parseLocalDate, toLocalIsoDate } from '../../utils/dateFormat'
 import {
@@ -52,6 +55,11 @@ async function load() {
   }
 }
 onMounted(load)
+// Suggestions for the tag field; without them a tag can still be typed.
+const tagsStore = useTagsStore()
+onMounted(() => {
+  if (authStore.hasPermission('finance.view') && !tagsStore.items.length) tagsStore.refresh('all').catch(() => {})
+})
 
 /** The property whose proposals from old returns and contracts are open. */
 const proposing = ref<number | null>(null)
@@ -87,11 +95,11 @@ function afaText(p: TaxProperty): string {
 }
 
 function rentText(p: TaxProperty): string {
-  if (!p.booking_tag) return 'Miete nur aus Belegen (kein Tag für Buchungen)'
+  if (!p.booking_tags.length) return 'Miete nur aus Belegen (kein Tag für Buchungen)'
   const split = p.rent_cold_cents && p.rent_utilities_cents
     ? `, aufgeteilt ${money(p.rent_cold_cents)} Kaltmiete + ${money(p.rent_utilities_cents)} Nebenkosten`
     : ', ohne Aufteilung in Kaltmiete und Nebenkosten'
-  return `Miete aus Buchungen mit dem Tag „${p.booking_tag}“${split}`
+  return `Miete aus Buchungen mit ${p.booking_tags.length === 1 ? 'dem Tag' : 'allen Tags'} ${tagText(p.booking_tags)}${split}`
 }
 
 // ── Dialog ───────────────────────────────────────────────────────────────
@@ -104,7 +112,7 @@ interface PropertyForm {
   completed_year: number | null
   building_cost: number | null
   own_rate: number | null
-  booking_tag: string
+  booking_tags: string[]
   rent_cold: number | null
   rent_utilities: number | null
   relatives: boolean
@@ -119,7 +127,7 @@ const form = ref<PropertyForm>(emptyForm())
 function emptyForm(): PropertyForm {
   return {
     name: '', street: '', postal_city: '', acquired_on: null, completed_year: null, building_cost: null,
-    own_rate: null, booking_tag: '', rent_cold: null, rent_utilities: null, relatives: false,
+    own_rate: null, booking_tags: [], rent_cold: null, rent_utilities: null, relatives: false,
   }
 }
 
@@ -143,7 +151,7 @@ function openEdit(p: TaxProperty) {
     completed_year: p.completed_year,
     building_cost: euros(p.building_cost_cents),
     own_rate: p.afa_rate_bp === null ? null : p.afa_rate_bp / 100,
-    booking_tag: p.booking_tag ?? '',
+    booking_tags: [...p.booking_tags],
     rent_cold: euros(p.rent_cold_cents),
     rent_utilities: euros(p.rent_utilities_cents),
     relatives: p.relatives,
@@ -168,7 +176,7 @@ async function save() {
       completed_year: f.completed_year,
       building_cost_cents: cents(f.building_cost),
       afa_rate_bp: f.own_rate === null ? null : Math.round(f.own_rate * 100),
-      booking_tag: f.booking_tag.trim() || null,
+      booking_tags: f.booking_tags,
       rent_cold_cents: cents(f.rent_cold),
       rent_utilities_cents: cents(f.rent_utilities),
       relatives: f.relatives,
@@ -321,9 +329,9 @@ async function remove(p: TaxProperty) {
         <fieldset class="group">
           <legend>Miete aus den Buchungen (Zeilen 13 und 20)</legend>
           <div class="field">
-            <label for="prop-tag">Tag der Mieteingänge</label>
-            <InputText id="prop-tag" v-model="form.booking_tag" placeholder="z. B. Miete Beispielstraße" />
-            <small class="hint">Eingänge mit diesem Tag zählen als Miete, solange keine Abrechnung der Mietverwaltung für das Jahr vorliegt.</small>
+            <label for="prop-tags">Tags der Mieteingänge</label>
+            <TagAutoComplete v-model="form.booking_tags" input-id="prop-tags" placeholder="z. B. Miete" />
+            <small class="hint">Gezählt werden nur Eingänge, die alle diese Tags tragen, solange keine Abrechnung der Mietverwaltung für das Jahr vorliegt.</small>
           </div>
           <div class="row">
             <div class="field">

@@ -11,13 +11,13 @@ const FULL: TaxProperty = {
   id: 1, name: 'Wohnung Beispielstraße', documents: 4,
   street: 'Beispielstraße 1', postal_city: '12345 Musterstadt',
   acquired_on: '2020-04-15', completed_year: 1995, building_cost_cents: 24_000_000, afa_rate_bp: null,
-  booking_tag: 'Miete Beispielstraße', rent_cold_cents: 80_000, rent_utilities_cents: 20_000, relatives: false,
+  booking_tags: ['Miete', 'Beispielstraße'], rent_cold_cents: 80_000, rent_utilities_cents: 20_000, relatives: false,
 }
 
 const BARE: TaxProperty = {
   id: 2, name: 'Wohnung Musterweg', documents: 0,
   street: null, postal_city: null, acquired_on: null, completed_year: null, building_cost_cents: null, afa_rate_bp: null,
-  booking_tag: null, rent_cold_cents: null, rent_utilities_cents: null, relatives: true,
+  booking_tags: [], rent_cold_cents: null, rent_utilities_cents: null, relatives: true,
 }
 
 const source = (year: number) => ({ document_id: year, title: `Steuererklärung ${year}`, tax_year: year })
@@ -32,7 +32,10 @@ const PROPOSALS: PropertyProposalsResponse = {
         { value: '1990', note: null, sources: [{ document_id: 1, title: 'Kaufvertrag Musterweg', tax_year: null }] },
         { value: '1991', note: null, sources: [{ document_id: 2, title: 'Gebäudeversicherung', tax_year: null }] },
       ] },
-      { field: 'booking_tag', suggested: 'Miete Musterweg', options: [{ value: 'Miete Musterweg', note: 'Mieteingänge in 12 Monaten tragen diesen Tag', sources: [] }] },
+      { field: 'booking_tags', suggested: '["Miete","Musterweg"]', options: [
+        { value: '["Miete","Musterweg"]', note: 'Mieteingänge in 12 Monaten tragen beide Tags', sources: [] },
+        { value: '["Musterweg"]', note: 'Mieteingänge in 12 Monaten tragen diesen Tag', sources: [] },
+      ] },
     ],
   }],
 }
@@ -74,6 +77,17 @@ export const AusBelegen: Story = {
   play: async ({ canvasElement }) => {
     for (let i = 0; i < 50; i++) {
       const button = canvasElement.querySelectorAll<HTMLButtonElement>('.prop-propose')[1]
+      if (button) return button.click()
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  },
+}
+
+export const Bearbeiten: Story = {
+  name: 'Objekt bearbeiten',
+  play: async ({ canvasElement }) => {
+    for (let i = 0; i < 50; i++) {
+      const button = canvasElement.querySelector<HTMLButtonElement>('.prop-head button')
       if (button) return button.click()
       await new Promise((r) => setTimeout(r, 100))
     }

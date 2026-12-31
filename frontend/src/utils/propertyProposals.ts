@@ -13,9 +13,12 @@ export const PROPOSAL_LABEL: Record<PropertyProposalField, string> = {
   afa_rate_bp: 'AfA-Satz',
   rent_cold_cents: 'Kaltmiete im Monat',
   rent_utilities_cents: 'Nebenkosten-Vorauszahlung im Monat',
-  booking_tag: 'Tag der Mieteingänge',
+  booking_tags: 'Tags der Mieteingänge',
   relatives: 'An Angehörige vermietet',
 }
+
+/** "A", or "A + B" where a booking needs both. */
+export const tagText = (tags: readonly string[]): string => tags.join(' + ')
 
 export function proposalValue(field: PropertyProposalField, value: string): string {
   switch (field) {
@@ -27,6 +30,8 @@ export function proposalValue(field: PropertyProposalField, value: string): stri
       return formatCurrency(Number(value) / 100)
     case 'afa_rate_bp':
       return `${(Number(value) / 100).toLocaleString('de-DE', { maximumFractionDigits: 2 })} %`
+    case 'booking_tags':
+      return tagText(JSON.parse(value) as string[])
     case 'relatives':
       return 'Ja'
     default:

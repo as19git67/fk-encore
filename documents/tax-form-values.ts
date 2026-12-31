@@ -46,7 +46,7 @@ import { householdOwner, type LinkedPerson } from "./tax-values";
 import { TAX_SECTIONS } from "./tax-sections";
 import { formAnswers, type FormAnswer } from "./tax-interview/form-answers";
 import { householdNames, personLabel } from "./tax-person-names";
-import { propertyNames, propertyOwners, propertyRecords, taggedBookings, type PropertyRecord } from "./tax-properties";
+import { propertyNames, propertyOwners, propertyRecords, taggedBookings, withTags, type PropertyRecord } from "./tax-properties";
 import { buildingAfa, rentFromBookings } from "./tax-property-income";
 import { loadUserGroupIds, visibleDocumentsWhere } from "./visibility";
 
@@ -111,11 +111,11 @@ export interface TaxFormAnswer {
   transaction_id?: number | null;
   /**
    * Where it comes from when not from the guided walk: the AfA the property's
-   * details give (`property`), or the rent bookings with the property's tag
-   * (`bookings`, with `tag` and `count`).
+   * details give (`property`), or the rent bookings with the property's tags
+   * (`bookings`, with `tags` and `count`).
    */
   origin?: "property" | "bookings";
-  tag?: string;
+  tags?: string[];
   count?: number;
 }
 
@@ -770,28 +770,28 @@ async function addPropertySources(
     }
   }
 
-  if (!p.booking_tag || !finance) return;
-  const bookings = await taggedBookings({ userId, financeAdmin: finance.financeAdmin }, p.booking_tag, year);
+  if (!p.booking_tags.length || !finance) return;
+  const bookings = await taggedBookings({ userId, financeAdmin: finance.financeAdmin }, p.booking_tags, year);
   if (!bookings.length) return;
   const rent = valueFor(rentKey("v.mieteinnahmen"), owner);
   if (!rent) return;
   // A statement of the Mietverwaltung gives the rent; the bookings would count it twice.
   if (rent.contributions.length) {
-    rent.notes.push(`Buchungen mit dem Tag „${p.booking_tag}“ nicht gezählt: die Mietabrechnung gibt die Miete.`);
+    rent.notes.push(`Buchungen mit ${withTags(p.booking_tags)} nicht gezählt: die Mietabrechnung gibt die Miete.`);
     return;
   }
   const split = rentFromBookings(bookings, p);
-  const label = (n: number) => `${n === 1 ? "1 Buchung" : `${n} Buchungen`} mit dem Tag „${p.booking_tag}“`;
+  const label = (n: number) => `${n === 1 ? "1 Buchung" : `${n} Buchungen`} mit ${withTags(p.booking_tags)}`;
   if (split.cold > 0) {
     rent.cents += split.cold;
-    rent.answers.push({ question: "property.rent", label: label(split.count), cents: split.cold, origin: "bookings", tag: p.booking_tag, count: split.count });
+    rent.answers.push({ question: "property.rent", label: label(split.count), cents: split.cold, origin: "bookings", tags: p.booking_tags, count: split.count });
   }
   rent.notes.push(...split.notes);
   if (split.utilities > 0) {
     const umlagen = valueFor(rentKey("v.umlagen"), owner);
     if (umlagen && !umlagen.contributions.length) {
       umlagen.cents += split.utilities;
-      umlagen.answers.push({ question: "property.utilities", label: `Anteil der Nebenkosten an ${label(split.count)}`, cents: split.utilities, origin: "bookings", tag: p.booking_tag, count: split.count });
+      umlagen.answers.push({ question: "property.utilities", label: `Anteil der Nebenkosten an ${label(split.count)}`, cents: split.utilities, origin: "bookings", tags: p.booking_tags, count: split.count });
     }
   }
   if (!rent.cents && !rent.contributions.length && !rent.answers.length && !rent.notes.length) values.splice(values.indexOf(rent), 1);

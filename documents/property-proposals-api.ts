@@ -25,6 +25,7 @@ import {
   readingsFor,
   rentAmounts,
   rentTags,
+  tagsValue,
   type AddressChoice,
   type IncomingBooking,
   type Proposal,
@@ -123,7 +124,7 @@ async function incomingBookings(viewer: { userId: number; admin: boolean }): Pro
 const suggestedText = (list: readonly Proposal[], field: ProposalField): string | null =>
   list.find((p) => p.field === field)?.suggested ?? null;
 
-function addRentTag(
+function addRentTags(
   p: PropertyRecord,
   all: readonly PropertyRecord[],
   readings: readonly Reading[],
@@ -131,11 +132,12 @@ function addRentTag(
   out: PropertyProposals,
   dismissed: ReadonlySet<string>,
 ): void {
-  if (p.booking_tag) return;
-  // Another property's tag and what the user turned down are out of the race.
-  const taken = new Set(all.flatMap((o) => (o.id !== p.id && o.booking_tag ? [o.booking_tag.toLowerCase()] : [])));
-  const free = (tag: string) => !taken.has(tag.toLowerCase()) && !dismissed.has(`booking_tag:${tag}`);
-  const found = rentTags(bookings.map((b) => ({ ...b, tags: b.tags.filter(free) })), {
+  if (p.booking_tags.length) return;
+  const lower = (tags: readonly string[]) => tags.map((t) => t.toLowerCase());
+  // "Miete" may stand at several properties; a set that would take in another property's rent may not.
+  const others = all.filter((o) => o.id !== p.id && o.booking_tags.length).map((o) => new Set(lower(o.booking_tags)));
+  const found = rentTags(bookings, {
+    free: (tags) => !dismissed.has(`booking_tags:${tagsValue(tags)}`) && !others.some((o) => lower(tags).every((t) => o.has(t))),
     amounts: rentAmounts(p, readings),
     tenants: readings.flatMap((r) => (r.facts.tenant ? [r.facts.tenant] : [])),
     street: p.street ?? suggestedText(out.proposals, "street"),
@@ -143,9 +145,9 @@ function addRentTag(
     only: all.length === 1,
   });
   if (found.options.length) {
-    out.proposals.push({ field: "booking_tag", options: found.options, suggested: found.suggested });
+    out.proposals.push({ field: "booking_tags", options: found.options, suggested: found.suggested });
   } else if (found.months) {
-    out.notes.push(`Mieteingänge in ${found.months} Monaten gefunden, aber ohne gemeinsamen Tag. Gib ihnen in der Buchungsliste einen Tag, dann wird er hier vorgeschlagen.`);
+    out.notes.push(`Mieteingänge in ${found.months} Monaten gefunden, aber ohne gemeinsamen Tag. Gib ihnen in der Buchungsliste einen oder mehrere Tags, dann werden sie hier vorgeschlagen.`);
   }
 }
 
@@ -160,7 +162,7 @@ export async function loadPropertyProposals(viewer: Viewer, choice: { propertyId
       .where(and(eq(userSubjectPersons.user_id, userId), ne(userSubjectPersons.relation_kind, "self"))),
     db.select().from(taxPropertyDismissal).where(inArray(taxPropertyDismissal.property_id, properties.map((p) => p.id))),
     pendingPropertyDocuments(userId),
-    viewer.finance && properties.some((p) => !p.booking_tag)
+    viewer.finance && properties.some((p) => !p.booking_tags.length)
       ? incomingBookings({ userId, admin: viewer.finance.admin })
       : [],
   ]);
@@ -175,7 +177,7 @@ export async function loadPropertyProposals(viewer: Viewer, choice: { propertyId
       addresses: mine.choices,
       notes: [],
     };
-    addRentTag(p, properties, mine.readings, bookings, entry, dismissed);
+    addRentTags(p, properties, mine.readings, bookings, entry, dismissed);
     out.push(entry);
   }
   return { properties: out, pending };
@@ -220,15 +222,27 @@ export interface AnswerPropertyProposalsRequest {
   dismiss: ProposalChoice[];
 }
 
-const TEXT_FIELDS = ["street", "postal_city", "acquired_on", "booking_tag"];
+const TEXT_FIELDS = ["street", "postal_city", "acquired_on"];
 const NUMBER_FIELDS = ["completed_year", "building_cost_cents", "afa_rate_bp", "rent_cold_cents", "rent_utilities_cents"];
+
+function tagList(value: string): string[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(value);
+  } catch {
+    raw = null;
+  }
+  if (!Array.isArray(raw) || !raw.every((t) => typeof t === "string")) throw APIError.invalidArgument("Tags sind ungültig");
+  return raw;
+}
 
 /** The accepted values as a change of the property; checked like one typed by hand. */
 export function acceptedChanges(accept: readonly ProposalChoice[]): Omit<UpdateTaxPropertyRequest, "id"> {
-  const out: Record<string, string | number | boolean> = {};
+  const out: Record<string, string | number | boolean | string[]> = {};
   for (const { field, value } of accept) {
     if (TEXT_FIELDS.includes(field)) out[field] = value;
     else if (NUMBER_FIELDS.includes(field)) out[field] = Number(value);
+    else if (field === "booking_tags") out[field] = tagList(value);
     else if (field === "relatives") out[field] = value === "true";
     else throw APIError.invalidArgument(`Unbekanntes Feld: ${field}`);
   }
