@@ -11,10 +11,11 @@ vi.mock("./relocate", () => ({ relocateDocument: vi.fn(async () => "") }));
 
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
-import { documents } from "../db/schema";
+import { documentCategories, documents } from "../db/schema";
 import { checkFacts, parsePrintedDate, propertySourceKind, propertyWindows, type PropertyFacts } from "./property-facts";
 import { runPropertyFacts } from "./property-facts-job";
 import { addressKey, proposalsFor, readingsFor, relativeTenant, rentTag, type Reading } from "./property-proposals";
+import { batchSetAttributes } from "./batch-ops";
 import { answerPropertyProposals, getPropertyProposals, readPropertyDocuments } from "./property-proposals-api";
 import { createTaxProperty, getTaxProperties } from "./tax-properties";
 
@@ -190,6 +191,9 @@ describe("proposals end to end", () => {
       await db.execute(sql`INSERT INTO users (id, email, name, password_hash)
         VALUES (${id}, ${`u${id}@test.local`}, ${`User${id}`}, 'x') ON CONFLICT (id) DO NOTHING`);
     }
+    await db.insert(documentCategories)
+      .values(["kaufvertrag", "mietvertrag"].map((k) => ({ slug: `kapitalanlage-immobilie-${k}`, name: k })))
+      .onConflictDoNothing();
     await cleanup();
     await insertDoc(DOCS[0]!, USER, 2018, FORM("Beispielstraße 1", "3.000"));
     await insertDoc(DOCS[1]!, USER, 2019, FORM("Beispielstraße 1", "3.000"));
@@ -226,6 +230,40 @@ describe("proposals end to end", () => {
     });
     expect(after.properties[0]!.proposals.map((x) => x.field)).toEqual(["acquired_on", "afa_rate_bp"]);
     expect((await getTaxProperties()).properties[0]).toMatchObject({ street: "Beispielstraße 1", building_cost_cents: 15_000_000, postal_city: null });
+  });
+
+  it("reads a document again once its category makes it another kind", async () => {
+    auth();
+    await createTaxProperty({ name: "Wohnung" });
+    const id = DOCS[0]!;
+    const queued = async () =>
+      Number((await db.execute<{ n: string }>(sql`SELECT count(*) AS n FROM document_scan_queue
+        WHERE document_id = ${id} AND service = 'property_facts' AND status = 'pending'`)).rows[0]!.n);
+    const clearQueue = () => db.execute(sql`DELETE FROM document_scan_queue WHERE document_id = ${id}`);
+    const streets = async () => (await getPropertyProposals({})).properties[0]!.proposals.map((p) => p.field);
+
+    await batchSetAttributes(USER, [id], { category_slug: "kapitalanlage-immobilie-kaufvertrag" });
+    await runPropertyFacts(id, answer("Beispielstraße 1", "3.000"));
+    await clearQueue();
+    expect(await streets()).toContain("street");
+
+    // The same category again changes nothing.
+    await batchSetAttributes(USER, [id], { category_slug: "kapitalanlage-immobilie-kaufvertrag" });
+    expect(await queued()).toBe(0);
+
+    await batchSetAttributes(USER, [id], { category_slug: "kapitalanlage-immobilie-mietvertrag" });
+    expect(await queued()).toBe(1);
+    expect(await streets()).toEqual([]);
+
+    // A correction made before this existed is caught up by the button.
+    await clearQueue();
+    await readPropertyDocuments();
+    expect(await queued()).toBe(1);
+    await runPropertyFacts(id, answer("Beispielstraße 1", "3.000"));
+    await clearQueue();
+    await readPropertyDocuments();
+    expect(await queued()).toBe(0);
+    expect(await streets()).toContain("street");
   });
 
   it("refuses another user's property and unknown fields", async () => {

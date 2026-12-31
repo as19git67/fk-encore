@@ -5,7 +5,7 @@
  * it: documents are queued when a property exists or is created.
  */
 
-import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, exists, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import db from "../db/database";
 import { documentCategories, documentPropertyReading, documentScanQueue, documents, taxProperty } from "../db/schema";
 import { jsonPrompt } from "./llm-client";
@@ -107,16 +107,47 @@ async function candidatesWhere(userId: number): Promise<SQL> {
   )!;
 }
 
-/** Queues every such document not read yet; returns how many. */
-export async function queueUnreadPropertyDocuments(userId: number): Promise<number> {
+/** Whether a document needs (another) reading: never read, or read as another kind than it is now. */
+function outdated(row: { read: number | null; storedKind: string | null; category: string | null; text: string | null }): boolean {
+  const kind = propertySourceKind(row.category, row.text ?? "");
+  return row.read === null ? kind !== null : row.storedKind !== kind;
+}
+
+/** Queues the documents `where` finds that need a reading; returns how many. */
+async function queueOutdated(where: SQL): Promise<number> {
   const rows = await db
-    .select({ id: documents.id })
+    .select({
+      id: documents.id,
+      text: documents.extracted_text,
+      category: documentCategories.slug,
+      read: documentPropertyReading.document_id,
+      storedKind: documentPropertyReading.source_kind,
+    })
     .from(documents)
     .leftJoin(documentCategories, eq(documentCategories.id, documents.category_id))
     .leftJoin(documentPropertyReading, eq(documentPropertyReading.document_id, documents.id))
-    .where(and(await candidatesWhere(userId), isNull(documentPropertyReading.document_id)));
-  for (const r of rows) await requeueDocument(r.id, ["property_facts"], PROPERTY_FACTS_PRIORITY);
-  return rows.length;
+    .where(where);
+  const due = rows.filter(outdated);
+  for (const r of due) await requeueDocument(r.id, ["property_facts"], PROPERTY_FACTS_PRIORITY);
+  return due.length;
+}
+
+/** Queues every such document not read yet, or read before its category was corrected. */
+export async function queueUnreadPropertyDocuments(userId: number): Promise<number> {
+  return queueOutdated(await candidatesWhere(userId));
+}
+
+/** After a user changed the category: reads the documents again that are another kind now. */
+export async function rereadAfterCategoryChange(documentIds: readonly number[]): Promise<number> {
+  if (!documentIds.length) return 0;
+  return queueOutdated(and(
+    inArray(documents.id, [...documentIds]),
+    isNull(documents.tax_return_person_id),
+    or(
+      isNotNull(documentPropertyReading.document_id),
+      exists(db.select({ id: taxProperty.id }).from(taxProperty).where(eq(taxProperty.user_id, documents.user_id))),
+    ),
+  )!);
 }
 
 /** Documents the user may see that still wait for their reading. */

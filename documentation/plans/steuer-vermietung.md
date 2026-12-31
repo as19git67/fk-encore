@@ -105,7 +105,9 @@ such value would have stood on "Objekt nicht zugeordnet".
      reads, `checkFacts` keeps only what the text prints
      (`documents/property-facts.ts`). Queued when a property is created, after
      classify for owners of a property, and by the button. A Bescheid is no
-     source;
+     source. A changed category that makes a document another kind has it read
+     again (`rereadAfterCategoryChange`, also caught up by the button), and
+     until then its old reading proposes nothing;
    - the building's cost is not on the Anlage V: it is AfA / rate, from full
      years of linear AfA in euros only (not the first year, not before 2002).
      The printed AfA is rounded to the euro, so years within that rounding

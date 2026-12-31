@@ -9,6 +9,7 @@ import { api, APIError, Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
 import {
+  documentCategories,
   documentPropertyReading,
   documentTaxProperty,
   documents,
@@ -17,7 +18,7 @@ import {
   userSubjectPersons,
 } from "../db/schema";
 import { requirePermission } from "../user/auth-handler";
-import type { PropertySourceKind } from "./property-facts";
+import { readingFitsCategory, type PropertySourceKind } from "./property-facts";
 import { pendingPropertyDocuments, queueUnreadPropertyDocuments } from "./property-facts-job";
 import {
   proposalsFor,
@@ -76,16 +77,19 @@ async function loadReadings(userId: number): Promise<Reading[]> {
       tax_year: documentPropertyReading.tax_year,
       facts: documentPropertyReading.facts,
       assigned: documentTaxProperty.property_id,
+      category: documentCategories.slug,
     })
     .from(documentPropertyReading)
     .innerJoin(documents, eq(documents.id, documentPropertyReading.document_id))
+    .leftJoin(documentCategories, eq(documentCategories.id, documents.category_id))
     .leftJoin(documentTaxProperty, eq(documentTaxProperty.document_id, documents.id))
     .where(and(
       visibleDocumentsWhere(userId, await loadUserGroupIds(userId)),
       isNull(documents.tax_return_person_id),
       sql`${documentPropertyReading.source_kind} IS NOT NULL`,
     ));
-  return rows.flatMap((r) => r.facts.map((facts): Reading => ({
+  // A reading from before the category was corrected proposes nothing while the new one is due.
+  return rows.filter((r) => readingFitsCategory(r.kind!, r.category)).flatMap((r) => r.facts.map((facts): Reading => ({
     document_id: r.id,
     title: r.title || r.filename,
     kind: r.kind as PropertySourceKind,
@@ -183,7 +187,7 @@ export const getPropertyProposals = api(
     loadPropertyProposals(caller("documents.view"), property_id && address ? { propertyId: property_id, key: address } : null),
 );
 
-/** Queues the documents not read yet; the proposals follow as they are read. */
+/** Queues the documents not read yet or read as another kind; the proposals follow as they are read. */
 export const readPropertyDocuments = api(
   { expose: true, method: "POST", path: "/documents/tax/property-proposals", auth: true },
   async (): Promise<{ queued: number }> => {
