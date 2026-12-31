@@ -105,7 +105,9 @@ such value would have stood on "Objekt nicht zugeordnet".
      reads, `checkFacts` keeps only what the text prints
      (`documents/property-facts.ts`). Queued when a property is created, after
      classify for owners of a property, and by the button. A Bescheid is no
-     source;
+     source. A changed category that makes a document another kind has it read
+     again (`rereadAfterCategoryChange`, also caught up by the button), and
+     until then its old reading proposes nothing;
    - the building's cost is not on the Anlage V: it is AfA / rate, from full
      years of linear AfA in euros only (not the first year, not before 2002).
      The printed AfA is rounded to the euro, so years within that rounding
@@ -117,9 +119,14 @@ such value would have stood on "Objekt nicht zugeordnet".
      Bezugsperson is a hint only;
    - a reading belongs to the property with its address or the one the
      document is assigned to; when several addresses are open the user picks;
-   - the rent's booking tag is proposed when incoming bookings of exactly the
-     monthly rent in at least three months share one tag. Untagged ones are
-     named in a note, never tagged by the app;
+   - the rent's booking tag (`rentTags`) is found in two years of incoming
+     bookings: those with a sum a lease names, the tenant's name or the
+     property's street, in at least three months; of their tags the one other
+     income does not carry is suggested. A tag named after the property counts
+     by itself, "Miete" only for the only property. Where two fit equally the
+     user picks; untagged rent is named in a note, never tagged by the app;
+   - a field without an answer is named above the buttons, since it stays empty
+     when the rest is accepted;
    - "Aus Belegen vorschlagen" on the property, and part of "Noch offen" on
      the tax page: the walk shows the properties after the Belege
      (`TaxPropertyProposalsDialog.vue`). Nothing is stored before

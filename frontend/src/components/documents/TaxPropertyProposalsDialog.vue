@@ -104,10 +104,17 @@ function setRadio(p: PropertyProposal, v: string) {
 
 const choices = computed(() => choicesOf(entry.value?.proposals ?? [], answers.value))
 const canSave = computed(() => choices.value.accept.length + choices.value.dismiss.length > 0)
-const nothing = computed(() => !!entry.value && !entry.value.proposals.length && !entry.value.addresses.length)
+const saveLabel = computed(() => (!props.remaining ? 'Übernehmen' : canSave.value ? 'Übernehmen und weiter' : 'Weiter'))
+/** Fields without an answer: they stay empty, which must not happen unnoticed. */
+const unanswered = computed(() =>
+  (entry.value?.proposals ?? []).filter((p) => (answers.value[p.field]?.kind ?? 'open') === 'open').map((p) => PROPOSAL_LABEL[p.field]))
+const nothing = computed(() =>
+  !!entry.value && !entry.value.proposals.length && !entry.value.addresses.length && !entry.value.notes.length)
 
 async function save() {
   if (props.propertyId === null) return
+  // Nothing chosen in a walk: on to the next property.
+  if (!canSave.value) return emit('saved')
   saving.value = true
   error.value = null
   try {
@@ -138,7 +145,9 @@ const sourceText = (s: { title: string; tax_year: number | null }) =>
       <p v-else-if="pending > 0" class="hint" role="status">
         <i class="pi pi-spin pi-spinner" aria-hidden="true" />
         {{ pending === 1 ? 'Ein Dokument wird noch gelesen.' : `${pending} Dokumente werden noch gelesen.` }}
-        Neue Vorschläge erscheinen von selbst; du kannst das Fenster auch schließen.
+        Das läuft im Hintergrund weiter, neue Vorschläge erscheinen hier von selbst.
+        Du musst nicht warten: Mit „Schließen“ kannst du später weitermachen.
+        <template v-if="canSave">Deine Auswahl wird nur mit „{{ saveLabel }}“ gespeichert.</template>
       </p>
       <p v-if="!loading && nothing && pending === 0" class="hint">
         Keine Vorschläge. Gelesen werden frühere Steuererklärungen mit Anlage V sowie Kaufverträge, Mietverträge und
@@ -157,9 +166,9 @@ const sourceText = (s: { title: string; tax_year: number | null }) =>
           </div>
         </fieldset>
 
-        <fieldset v-for="p in entry.proposals" :key="p.field" class="field-group">
+        <fieldset v-for="p in entry.proposals" :key="p.field" class="field-group" :class="{ open: radio(p) === 'open' }">
           <legend>{{ PROPOSAL_LABEL[p.field] }}</legend>
-          <p v-if="p.suggested === null && p.options.length > 1" class="hint">Die Dokumente nennen Verschiedenes. Bitte wähle.</p>
+          <p v-if="p.suggested === null && p.options.length > 1" class="hint">{{ p.field === 'booking_tag' ? 'Mehrere Tags passen.' : 'Die Dokumente nennen Verschiedenes.' }} Bitte wähle.</p>
           <div v-for="(o, i) in p.options" :key="o.value" class="option">
             <RadioButton
               :input-id="`${p.field}-${i}`"
@@ -193,20 +202,51 @@ const sourceText = (s: { title: string; tax_year: number | null }) =>
     </div>
 
     <template #footer>
-      <Button :label="canSave ? 'Abbrechen' : 'Schließen'" text @click="emit('close')" />
-      <Button
-        v-if="entry?.proposals.length"
-        :label="remaining ? 'Übernehmen und weiter' : 'Übernehmen'"
-        :loading="saving"
-        :disabled="!canSave"
-        @click="save"
-      />
+      <div class="foot">
+        <p v-if="!loading && unanswered.length" class="unanswered" role="status">
+          <i class="pi pi-exclamation-triangle" aria-hidden="true" />
+          Noch nicht gewählt: {{ unanswered.join(', ') }}. Ohne Auswahl bleibt das leer.
+        </p>
+        <div class="foot-buttons">
+          <Button label="Schließen" text @click="emit('close')" />
+          <Button
+            v-if="entry?.proposals.length || remaining"
+            :label="saveLabel"
+            :loading="saving"
+            :disabled="!canSave && !remaining"
+            @click="save"
+          />
+        </div>
+      </div>
     </template>
   </Dialog>
   <DocumentPreviewDialog :document-id="previewId" @close="previewId = null" />
 </template>
 
 <style scoped>
+.foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+}
+.foot-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.unanswered {
+  padding-top: var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--p-text-color);
+}
+.unanswered .pi {
+  color: var(--p-message-warn-color, var(--p-primary-color));
+}
+.field-group.open {
+  border-color: var(--p-message-warn-border-color, var(--p-primary-color));
+}
 .proposals {
   display: flex;
   flex-direction: column;

@@ -70,6 +70,11 @@ function lawRate(year: number | null): number | null {
   return 2
 }
 
+function builtText(p: TaxProperty): string {
+  const built = p.completed_year === null ? 'Baujahr fehlt' : `Baujahr ${p.completed_year}`
+  return p.acquired_on ? `${built} · angeschafft am ${parseLocalDate(p.acquired_on).toLocaleDateString('de-DE')}` : built
+}
+
 function afaText(p: TaxProperty): string {
   const rate = p.afa_rate_bp !== null ? p.afa_rate_bp / 100 : lawRate(p.completed_year)
   const missing: string[] = []
@@ -232,6 +237,7 @@ async function remove(p: TaxProperty) {
           />
         </div>
         <span class="prop-sub">{{ [p.street, p.postal_city].filter(Boolean).join(', ') || 'Adresse fehlt' }}</span>
+        <span class="prop-sub">{{ builtText(p) }}</span>
         <span class="prop-sub">{{ afaText(p) }}</span>
         <span class="prop-sub">{{ rentText(p) }}</span>
         <span v-if="p.relatives" class="prop-sub">An Angehörige vermietet (Zeilen 19 und 22)</span>

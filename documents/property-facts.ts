@@ -74,6 +74,11 @@ const CATEGORY_KIND: Record<string, PropertySourceKind> = {
   "kapitalanlage-immobilie-gebaeudeversicherung": "versicherung",
 };
 
+/** False once a document moved to a category it is not read as: its reading is out of date. */
+export function readingFitsCategory(kind: string, categorySlug: string | null): boolean {
+  return kind === ((categorySlug && CATEGORY_KIND[categorySlug]) || "anlage_v");
+}
+
 /** The SQL prefilter for a filed Anlage V, the same words `anchors` looks for. */
 export const ANLAGE_V_TITLE = "vermietung\\s+und\\s+verpachtung";
 export const ANLAGE_V_FIELD = "angeschafft\\s+am|fertig\\s?gestellt\\s+am";

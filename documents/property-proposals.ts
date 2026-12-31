@@ -274,23 +274,104 @@ export function proposalsFor(
 export interface IncomingBooking {
   id: number;
   month: string;
+  cents: number;
+  /** Payer and purpose. */
+  text: string;
   tags: string[];
 }
 
-/** From how many months of the same rent a tag is proposed. */
+/** What tells the rent of one property from other money coming in. */
+export interface RentClues {
+  /** Monthly sums any lease names, with and without Nebenkosten. */
+  amounts: ReadonlySet<number>;
+  tenants: readonly string[];
+  street: string | null;
+  name: string;
+  /** The user's only property: "Miete" in a booking or a tag can mean no other. */
+  only: boolean;
+}
+
+export interface RentTags {
+  options: ProposalOption[];
+  suggested: string | null;
+  /** Months with a booking that is this property's rent, tagged or not. */
+  months: number;
+}
+
+/** From how many months of rent a tag is proposed. */
 export const MIN_RENT_MONTHS = 3;
+const COVERED = 0.8;
+const GENERIC = /^(?:wohnung|haus|objekt|immobilie|vermietet\w*|vermietung|eigentumswohnung|apartment|etage|miete|mietwohnung)$/;
+const RENT_WORD = /miete(?!r)|mietzahlung|mietzins|vermietung/i;
+
+/** Letters only, "Straße" as "str": "Miete Beispielstr." names "Beispielstraße 1". */
+const squash = (v: string) =>
+  v.toLowerCase().replace(/ß/g, "ss").replace(/str(?:asse|\.)?(?![a-zäöü])/g, "str").replace(/[^a-zäöü]/g, "");
+
+/** The words that name a property: its street, and what its name adds to "Wohnung". */
+function propertyWords(clues: RentClues): string[] {
+  const street = clues.street ? squash(clues.street.split(/[\d,;(]/)[0]!) : "";
+  const name = clues.name.toLowerCase().split(/[^a-zäöüß]+/).filter((w) => w.length > 3 && !GENERIC.test(w)).map(squash);
+  return [...new Set([street, ...name])].filter((w) => w.length > 4);
+}
+
+const monthsOf = (list: readonly IncomingBooking[]) => new Set(list.map((b) => b.month)).size;
+const inMonths = (n: number) => `in ${n} Monaten`;
 
 /**
- * The tag most bookings of the rent's amount carry; `untagged` counts the
- * months found when they have none in common, for the hint to tag them.
+ * The tag of a property's rent, found by what the bookings say: the amount
+ * of a lease, the tenant's name, the property's street — or a tag that names
+ * the property itself. A tag that nearly all of the rent and little else
+ * carries is suggested; where two fit equally the user chooses.
  */
-export function rentTag(bookings: readonly IncomingBooking[]): { tag: string | null; months: number } {
-  const months = new Set(bookings.map((b) => b.month)).size;
-  if (months < MIN_RENT_MONTHS) return { tag: null, months: 0 };
-  const byTag = new Map<string, number>();
-  for (const b of bookings) for (const t of new Set(b.tags)) byTag.set(t, (byTag.get(t) ?? 0) + 1);
-  const best = [...byTag.entries()].sort((a, b) => b[1] - a[1])[0];
-  const shared = [...byTag.values()].filter((n) => n === best?.[1]).length;
-  // Two tags on every booking ("Einnahmen", "Miete Musterweg"): which one names the property is not ours to say.
-  return { tag: best && shared === 1 && best[1] >= bookings.length * 0.8 ? best[0] : null, months };
+export function rentTags(bookings: readonly IncomingBooking[], clues: RentClues): RentTags {
+  const words = propertyWords(clues);
+  const names = clues.tenants.map((t) => [...personKey(t)]).filter((n) => n.length >= 2);
+  const namesProperty = (v: string) => words.some((w) => squash(v).includes(w));
+  const isRent = (b: IncomingBooking): boolean => {
+    if (clues.amounts.has(b.cents) || namesProperty(b.text)) return true;
+    const said = personKey(b.text);
+    return names.some((n) => n.every((w) => said.has(w))) || (clues.only && RENT_WORD.test(b.text));
+  };
+  const found = bookings.filter(isRent);
+  const rent = monthsOf(found) >= MIN_RENT_MONTHS ? found : [];
+  const byTag = new Map<string, IncomingBooking[]>();
+  for (const b of bookings) for (const t of new Set(b.tags)) byTag.set(t, [...(byTag.get(t) ?? []), b]);
+
+  const rows = [...byTag.entries()].flatMap(([tag, all]) => {
+    if (monthsOf(all) < MIN_RENT_MONTHS) return [];
+    const mine = all.filter((b) => rent.includes(b));
+    const covered = rent.length ? mine.length / rent.length : 0;
+    // A tag named after the property is its own proof; "Miete" only where there is one property.
+    const named = namesProperty(tag) || (clues.only && RENT_WORD.test(tag));
+    if (!named && (covered < 0.5 || monthsOf(mine) < MIN_RENT_MONTHS)) return [];
+    const purity = mine.length / all.length;
+    return [{
+      tag,
+      sure: named || (covered >= COVERED && purity >= 0.5),
+      // Of two tags on the same rent, the one other income carries too is the wider one.
+      rank: (named ? 1 : 0) + purity,
+      note: mine.length
+        ? `Mieteingänge ${inMonths(monthsOf(mine))} tragen diesen Tag`
+        : `Eingänge ${inMonths(monthsOf(all))} tragen diesen Tag`,
+    }];
+  }).sort((a, b) => b.rank - a.rank || a.tag.localeCompare(b.tag, "de"));
+
+  const [first, second] = rows;
+  return {
+    options: rows.slice(0, 4).map((r) => ({ value: r.tag, sources: [], note: r.note })),
+    suggested: first?.sure && (!second || first.rank - second.rank > 0.05) ? first.tag : null,
+    months: monthsOf(rent),
+  };
+}
+
+/** The monthly sums the leases and the property itself name. */
+export function rentAmounts(property: Pick<TaxPropertyDetails, "rent_cold_cents" | "rent_utilities_cents">, readings: readonly Reading[]): Set<number> {
+  const out = new Set<number>();
+  for (const r of [property, ...readings.map((x) => x.facts)]) {
+    if (!r.rent_cold_cents) continue;
+    out.add(r.rent_cold_cents);
+    out.add(r.rent_cold_cents + (r.rent_utilities_cents ?? 0));
+  }
+  return out;
 }
