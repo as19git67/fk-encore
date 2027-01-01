@@ -118,8 +118,22 @@ such value would have stood on "Objekt nicht zugeordnet".
      preselected unless one value has more than twice the documents of the
      next; the rent follows the latest lease; a tenant with the name of a
      Bezugsperson is a hint only;
+   - a fifth kind, `unterlage`: any other paper with a clue like "Baujahr"
+     or "Kaufpreisaufteilung" that lies in a category of rented property or
+     names the street of one (`namesStreet`) — Grundsteuererklärung,
+     Energieausweis, Exposé, valuation. Of a long contract the beginning is
+     read and the passages around the clues, not the beginning alone;
    - a reading belongs to the property with its address or the one the
-     document is assigned to; when several addresses are open the user picks;
+     document is assigned to. A street without its house number takes the only
+     house on that street; otherwise the user picks among the addresses, once:
+     the pick is stored at once (`document_street`, migration 0350, "" for
+     none of them) and can be changed in the dialog. A street without its
+     number is proposed in full, never replaced by another street;
+   - readings without an address that are not counted are listed with "Gehört
+     dazu", which assigns the document;
+   - what the AfA needs and has no proposal is named with its reason
+     (`gapsFor`): nothing read, no legible year, an AfA without its rate (the
+     year of completion gives it), turned down before;
    - the rent's booking tag (`rentTags`) is found in two years of incoming
      bookings: those with a sum a lease names, the tenant's name or the
      property's street, in at least three months; of their tags the one other
@@ -131,7 +145,7 @@ such value would have stood on "Objekt nicht zugeordnet".
      when the rest is accepted;
    - "Aus Belegen vorschlagen" on the property, and part of "Noch offen" on
      the tax page: the walk shows the properties after the Belege
-     (`TaxPropertyProposalsDialog.vue`). Nothing is stored before
+     (`TaxPropertyProposalsDialog.vue`). No detail is stored before
      "Übernehmen"; "Nicht übernehmen" is remembered
      (`tax_property_dismissal`).
    - Limits: checkboxes ("linear", "wie Vorjahr") depend on what OCR keeps of

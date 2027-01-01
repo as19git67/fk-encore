@@ -4,12 +4,14 @@
  * which documents are worth reading, which part of the text, the prompt,
  * and what of the answer is kept.
  *
- * Four kinds of documents name them:
+ * Five kinds of documents name them:
  *   - a filed Anlage V (scanned tax returns): address, purchase date, the
  *     AfA amount and its rate — the building's cost follows from both;
  *   - the purchase contract: address, transfer date, year of completion;
  *   - the lease: address, tenant, monthly rent and Nebenkosten;
- *   - the building insurance: address and year of completion.
+ *   - the building insurance: address and year of completion;
+ *   - any other paper about the property that has words like "Baujahr": a
+ *     Grundsteuererklärung, an Energieausweis, an Exposé, a valuation.
  *
  * The model only reads. A value is kept only when the text prints it.
  */
@@ -17,7 +19,7 @@
 import { amountAnchored, centsColumnAfter, parseGermanAmountCents } from "./tax-amounts";
 import { isIncomeTaxAssessment } from "./tax-rules";
 
-export type PropertySourceKind = "anlage_v" | "kaufvertrag" | "mietvertrag" | "versicherung";
+export type PropertySourceKind = "anlage_v" | "kaufvertrag" | "mietvertrag" | "versicherung" | "unterlage";
 
 /** What one document says about one property; every field may be missing. */
 export interface PropertyFacts {
@@ -46,7 +48,7 @@ const FIELD_HINT: Record<FactKey, string> = {
   postal_city: "Postleitzahl und Ort der vermieteten Immobilie",
   acquired_on: "Tag der Anschaffung („Angeschafft am“; im Kaufvertrag der Übergang von Besitz, Nutzen und Lasten, nur wenn ein festes Datum genannt ist, nie das Datum der Beurkundung)",
   completed_on: "Tag der Fertigstellung („Fertig gestellt am“)",
-  completed_year: "Baujahr des Gebäudes",
+  completed_year: "Baujahr oder Jahr der Bezugsfertigkeit des Gebäudes als vierstellige Jahreszahl, nicht das Baujahr der Heizung oder einer anderen Anlage und nicht das Jahr eines Umbaus",
   afa: "Absetzung für Abnutzung für Gebäude: der Betrag des Jahres in Euro, nicht die AfA für bewegliche Wirtschaftsgüter und keine Sonderabschreibung",
   afa_rate: "Prozentsatz dieser Gebäude-AfA, z. B. „2 %“",
   afa_method: "„linear“ oder „degressiv“, wenn der Text es sagt oder das Feld angekreuzt ist",
@@ -66,6 +68,7 @@ const SOURCES: Record<PropertySourceKind, SourceSpec> = {
   kaufvertrag: { name: "Kaufvertrag oder Unterlage zum Kauf einer Immobilie", fields: ["street", "postal_city", "acquired_on", "completed_year", "building_price"] },
   mietvertrag: { name: "Mietvertrag oder Mietanpassung", fields: ["street", "postal_city", "rent_cold", "rent_utilities", "tenant"] },
   versicherung: { name: "Gebäudeversicherung", fields: ["street", "postal_city", "completed_year"] },
+  unterlage: { name: "Unterlage zu einer Immobilie, z. B. Grundsteuererklärung, Energieausweis, Exposé, Gutachten oder Kaufpreisaufteilung", fields: ["street", "postal_city", "completed_year", "building_price"] },
 };
 
 const CATEGORY_KIND: Record<string, PropertySourceKind> = {
@@ -76,23 +79,52 @@ const CATEGORY_KIND: Record<string, PropertySourceKind> = {
 
 /** False once a document moved to a category it is not read as: its reading is out of date. */
 export function readingFitsCategory(kind: string, categorySlug: string | null): boolean {
-  return kind === ((categorySlug && CATEGORY_KIND[categorySlug]) || "anlage_v");
+  const byCategory = categorySlug ? CATEGORY_KIND[categorySlug] : undefined;
+  return byCategory ? kind === byCategory : kind === "anlage_v" || kind === "unterlage";
 }
 
 /** The SQL prefilter for a filed Anlage V, the same words `anchors` looks for. */
 export const ANLAGE_V_TITLE = "vermietung\\s+und\\s+verpachtung";
 export const ANLAGE_V_FIELD = "angeschafft\\s+am|fertig\\s?gestellt\\s+am";
 
+/** Words next to which a paper names the building's year or value; also the SQL prefilter. */
+export const BUILDING_CLUE = "baujahr|bezugsfertig|fertig\\s?gestellt|geb(ä|ae)ude(wert|anteil)|kaufpreisaufteilung";
+/** The categories of rented property: a paper there needs no street to be about one. */
+export const PROPERTY_CATEGORY = "kapitalanlage-immobilie";
+
+/** "Beispielstr." and "Beispielstraße 1" as the words before the number: ["Beispiel", with "str"]; null for too little. */
+function streetStem(street: string): { base: string; isStreet: boolean } | null {
+  const name = street.split(/[\d,;(]/)[0]!.trim();
+  const base = name.replace(/[\s-]*str(?:a(?:ß|ss)e|\.)?$/i, "").trim();
+  if (base.replace(/[^a-zäöüß]/gi, "").length < 3) return null;
+  return { base, isStreet: base !== name };
+}
+
+/** The part of a street a text search can look for with ILIKE, or null. */
+export const streetNeedle = (street: string): string | null => streetStem(street)?.base.split(/[\s-]+/).sort((a, b) => b.length - a.length)[0] ?? null;
+
+/** Whether the text names the street, however "Straße" is written; "Beispielstrand" is not "Beispielstr.". */
+export function namesStreet(text: string, street: string): boolean {
+  const stem = streetStem(street);
+  if (!stem) return false;
+  const words = stem.base.split(/[\s-]+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s-]+");
+  const tail = stem.isStreet ? "[\\s-]*str(?:a(?:ß|ss)e|\\.)?" : "";
+  return new RegExp(`(?<![a-zäöüß])${words}${tail}(?![a-zäöüß])`, "i").test(text);
+}
+
 /**
  * What to read a document as, or null. An Einkommensteuerbescheid is no
- * source: it states the sum of the income, not the property.
+ * source: it states the sum of the income, not the property. `streets` are
+ * those of the owner's rented properties.
  */
-export function propertySourceKind(categorySlug: string | null, text: string): PropertySourceKind | null {
+export function propertySourceKind(categorySlug: string | null, text: string, streets: readonly string[] = []): PropertySourceKind | null {
   if (!text.trim()) return null;
   const byCategory = categorySlug ? CATEGORY_KIND[categorySlug] : undefined;
   if (byCategory) return byCategory;
-  if (!new RegExp(ANLAGE_V_TITLE, "i").test(text) || !new RegExp(ANLAGE_V_FIELD, "i").test(text)) return null;
-  return isIncomeTaxAssessment(text) ? null : "anlage_v";
+  if (isIncomeTaxAssessment(text)) return null;
+  if (new RegExp(ANLAGE_V_TITLE, "i").test(text) && new RegExp(ANLAGE_V_FIELD, "i").test(text)) return "anlage_v";
+  if (!new RegExp(BUILDING_CLUE, "i").test(text)) return null;
+  return categorySlug?.startsWith(PROPERTY_CATEGORY) || streets.some((s) => namesStreet(text, s)) ? "unterlage" : null;
 }
 
 // -----------------------------------------------------------------------
@@ -106,12 +138,34 @@ const WINDOW = 11000;
 const SAME_FORM = 1500;
 export const MAX_PROPERTIES = 5;
 
+/** Of a long document its beginning is read, and this much around each clue after it. */
+const HEAD = 7000;
+const AROUND = 500;
+
+/** The beginning, and the passages further on that name the building's year or value. */
+function excerpts(text: string): string {
+  if (text.length <= WINDOW + BEFORE) return text;
+  let out = text.slice(0, HEAD);
+  let end = HEAD;
+  for (const m of text.matchAll(new RegExp(BUILDING_CLUE, "gi"))) {
+    const to = Math.min(text.length, m.index + AROUND);
+    if (to <= end) continue;
+    const from = Math.max(end, m.index - AROUND);
+    const piece = (from > end ? "\n…\n" : "") + text.slice(from, to);
+    if (out.length + piece.length > WINDOW + BEFORE) break;
+    out += piece;
+    end = to;
+  }
+  // No clue to follow: as much of the beginning as fits.
+  return end === HEAD ? text.slice(0, WINDOW + BEFORE) : out;
+}
+
 /**
  * The texts to read: one per Anlage V of a tax return, which can be fifty
- * pages with several of them; the beginning of any other document.
+ * pages with several of them; of any other document one.
  */
 export function propertyWindows(kind: PropertySourceKind, text: string): string[] {
-  if (kind !== "anlage_v") return [text.slice(0, WINDOW + BEFORE)];
+  if (kind !== "anlage_v") return [excerpts(text)];
   const starts: number[] = [];
   let last = -Infinity;
   for (const m of text.matchAll(new RegExp(ANLAGE_V_FIELD, "gi"))) {

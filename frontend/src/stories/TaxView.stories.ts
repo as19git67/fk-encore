@@ -49,7 +49,7 @@ const taxHandlers = [
   http.get('/api/documents/tax/property-proposals', () => HttpResponse.json({
     pending: 0,
     properties: [{
-      property_id: 1, name: 'Wohnung Beispielstraße', addresses: [], notes: [],
+      property_id: 1, name: 'Wohnung Beispielstraße', addresses: [], picked_address: null, read: null, gaps: [], unassigned: [], notes: [],
       proposals: [{ field: 'completed_year', suggested: '1990', options: [{ value: '1990', note: null, sources: [] }] }],
     }],
   })),

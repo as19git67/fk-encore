@@ -60,7 +60,12 @@ const DETAILS = {
 };
 
 /** A property with its details, as the form values read it. */
-export type PropertyRecord = TaxPropertyDetails & { id: number; name: string };
+export type PropertyRecord = TaxPropertyDetails & {
+  id: number;
+  name: string;
+  /** The address picked among those the documents name; "" for none of them, null not asked yet. */
+  document_street: string | null;
+};
 
 const MAX_NAME = 120;
 
@@ -106,13 +111,13 @@ export async function listTaxProperties(userId: number): Promise<TaxProperty[]> 
     .where(inArray(documentTaxProperty.property_id, rows.map((r) => r.id)))
     .groupBy(documentTaxProperty.property_id);
   const byId = new Map(counts.map((c) => [c.id, Number(c.n)]));
-  return rows.map((r) => ({ ...r, documents: byId.get(r.id) ?? 0 }));
+  return rows.map(({ document_street: _picked, ...r }) => ({ ...r, documents: byId.get(r.id) ?? 0 }));
 }
 
 /** The user's properties with their details, by name. */
 export async function propertyRecords(userId: number): Promise<PropertyRecord[]> {
   const rows = await db
-    .select({ id: taxProperty.id, name: taxProperty.name, ...DETAILS })
+    .select({ id: taxProperty.id, name: taxProperty.name, document_street: taxProperty.document_street, ...DETAILS })
     .from(taxProperty)
     .where(eq(taxProperty.user_id, userId))
     .orderBy(taxProperty.name, taxProperty.id);

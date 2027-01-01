@@ -1446,8 +1446,16 @@ export interface PropertyProposals {
   name: string
   proposals: PropertyProposal[]
   /** To choose from first, when it is open which address this property has. */
-  addresses: { key: string; street: string; postal_city: string | null; documents: number }[]
+  addresses: { street: string; postal_city: string | null; documents: number }[]
+  /** The address picked before, "" for none of them; null when none was picked or needed. */
+  picked_address: string | null
   notes: string[]
+  /** What was read about this property, in words; null for nothing. */
+  read: string | null
+  /** Why a detail the AfA needs has no proposal. */
+  gaps: { field: PropertyProposalField; reason: string }[]
+  /** Documents without a readable address, which may be about this property. */
+  unassigned: { document_id: number; title: string; tax_year: number | null }[]
 }
 
 export interface PropertyProposalsResponse {
@@ -1461,9 +1469,13 @@ export interface ProposalChoice {
   value: string
 }
 
-export function getPropertyProposals(choice?: { propertyId: number; address: string }): Promise<PropertyProposalsResponse> {
-  const query = choice ? `?${new URLSearchParams({ property_id: String(choice.propertyId), address: choice.address })}` : ''
-  return apiFetch(`/documents/tax/property-proposals${query}`)
+export function getPropertyProposals(): Promise<PropertyProposalsResponse> {
+  return apiFetch('/documents/tax/property-proposals')
+}
+
+/** Remembers the property's address among those the documents name; "" for none of them, null to be asked again. */
+export function pickPropertyAddress(id: number, address: string | null): Promise<PropertyProposalsResponse> {
+  return apiFetch(`/documents/tax/property-proposals/${id}/address`, { method: 'POST', body: JSON.stringify({ id, address }) })
 }
 
 /** Queues the documents not read yet. */
