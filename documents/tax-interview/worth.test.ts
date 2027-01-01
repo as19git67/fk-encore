@@ -117,9 +117,19 @@ describe("Tarifermäßigung § 32c EStG", () => {
     expect(of(input([]), "b.tarifermaessigung_32c", "return")).toBeUndefined();
   });
 
-  it("leaves the decision to the user when a year is a loss", () => {
+  it("proposes the application for a loss beside a profit, and names the condition", () => {
     const h = hint([100000, -50000, 200000])!;
-    expect(h.propose).toBeUndefined();
-    expect(h.reason).toContain("zurückgetragen");
+    expect(h.propose).toBe(true);
+    expect(h.reason).toContain("Mit dem Verlust aus 2024 kann sich der Antrag besonders lohnen");
+    expect(h.reason).toContain("nicht in den vorigen Dreijahreszeitraum zurückgetragen");
+  });
+
+  it("proposes nothing without a year in profit", () => {
+    const all = hint([-100000, -50000, 0])!;
+    expect(all.propose).toBeUndefined();
+    expect(all.reason).toContain("nichts zu erstatten");
+    const gap = hint([null, -50000, null])!;
+    expect(gap.propose).toBeUndefined();
+    expect(gap.reason).toContain("nur, wenn in einem der drei Jahre ein Gewinn");
   });
 });

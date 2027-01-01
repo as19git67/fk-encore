@@ -112,9 +112,10 @@ the return of the period's last year: 2025, then 2028).
   (`farmOnly`, a business or a Beleg of one).
 - **Hint** (`averaging` in `worth.ts`): the farm's income of the three years as
   the app has it, over both spouses, and which years have no booking. The app
-  proposes "ja", as the application never raises the tax. With a loss in one of
-  the years it proposes nothing: the application rules out carrying farm losses
-  back into the period before.
+  proposes "ja", as the application never raises the tax. A loss beside a
+  year in profit makes a refund more likely, as it lowers the average; the hint
+  says so and names the condition that the loss is not carried back into the
+  period before. Without a known year in profit it proposes nothing.
 - **Papers**: the step lists the user's visible documents whose text mentions
   § 32c or the Anlage 32c (earlier applications, computations, Bescheide).
 - **Form**: a "ja" becomes the field `l.tarifermaessigung_32c` with the value 1
