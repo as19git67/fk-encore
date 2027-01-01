@@ -2,7 +2,8 @@
  * The farms' profit on the Anlage L (documentation/plans/
  * steuer-landwirtschaft.md): of each Wirtschaftsjahr that touches the
  * calendar year, the part that falls on it — the year begun before in one
- * line, the year begun in it in the next.
+ * line, the year begun in it in the next. A farm on the calendar year goes
+ * into the first line, as the form prints it.
  *
  * Never added to a Beleg: the profit comes from the bookings and the asset
  * register, the Belege are only compared with them on the business page.
@@ -34,13 +35,14 @@ type Farm = Pick<BusinessRow, "id" | "name" | "fiscal_year_start" | "operator">;
 /** What one farm adds to the Anlage L of `year`; `before` and `current` are its EÜR of the two Wirtschaftsjahre. */
 export function businessShares(farm: Farm, before: EuerReport | null, current: EuerReport, joint: boolean): BusinessShare[] {
   const out: BusinessShare[] = [];
-  const add = (formKey: BusinessShare["formKey"], r: EuerReport, share: number, months: number) => {
+  const add = (line: BusinessShare["formKey"], r: EuerReport, share: number, months: number) => {
     // Nothing booked and nothing written off: no figure, rather than a zero.
     if (months === 0 || (r.booking_count === 0 && r.afa.sum === 0)) return;
+    // The form's first line takes the calendar year too: "Gewinn 2025 / 2026 (2026)".
+    const formKey = months === 12 ? "l.gewinn_wj_vorjahr" : line;
     const notes: string[] = [];
     if (r.provisional) notes.push(`${farm.name}: Das Wirtschaftsjahr ${r.label} läuft noch, der Gewinn ist vorläufig.`);
     if (r.booking_count === 0) notes.push(`${farm.name}: Für ${r.label} ist nichts gebucht, der Betrag ist nur die AfA.`);
-    if (months === 12) notes.push(`${farm.name}: Das Wirtschaftsjahr ist das Kalenderjahr; prüfe im Vordruck, ob Zeile 7 oder 8 dafür gilt.`);
     if (farm.operator !== "self" && !joint) notes.push(`${farm.name} ist beim Betreiber auf ${farm.operator === "spouse" ? "den Ehegatten" : "beide Ehegatten"} eingestellt, die Erklärung ist aber eine Einzelveranlagung.`);
     const base = `${farm.name}: ${months === 12 ? "" : `${months}/12 von `}${eur.format(Math.abs(r.result) / 100)} ${r.result < 0 ? "Verlust" : "Gewinn"} ${r.label}`;
     const part = (owner: "self" | "spouse", cents: number, half: boolean) =>

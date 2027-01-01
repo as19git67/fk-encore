@@ -267,7 +267,7 @@ describe("values by form field", () => {
     await db.execute(sql`UPDATE documents SET tax_year = ${later} WHERE id = ${LOHN_A}`);
     await db.execute(sql`UPDATE document_tax_value SET tax_year = ${later} WHERE document_id = ${LOHN_A}`);
     const r = await buildTaxFormValues(USER, later);
-    expect(r).toMatchObject({ exact: false, catalogue_year: 2025 });
+    expect(r).toMatchObject({ exact: false, catalogue_year: 2026 });
     expect(r.values.every((v) => v.place === "Kennzahl prüfen" && !v.checked)).toBe(true);
   });
 

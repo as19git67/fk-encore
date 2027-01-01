@@ -74,9 +74,11 @@ nachlesen" (Dokumente › Einstellungen › Verarbeitung) reads them.
 
 - Lines and Kennzahlen: Anlage EÜR 2025 and 2026 (BMF, 1.9.2026: a new
   Zeile 27 moves every later line down by one, the Kennzahlen stayed) and
-  Anlage L 2025. The Anlage L 2026 waits for a copy that can be checked.
-- The columns of the Anlage L (Kz 10/12 for the taxpayer, 11/13 for the
-  spouse) follow the usual order of the forms.
+  Anlage L 2025 and 2026 (2026 from a reproduction of the print
+  2026AnlL071, not the FMS edition).
+- The 2026 print shows the columns of the Anlage L: Kz 10/12 for the
+  taxpayer, 11/13 for the spouse.
+- A farm on the calendar year goes into Zeile 7 ("Gewinn 2025 / 2026 (2026)").
 - Profits from selling or giving up the farm (§ 14 EStG) are not split by
   months; the app does not separate them, the user has to.
 - Not covered: § 13a EStG (Durchschnittssätze), Tarifermäßigung § 32c, the

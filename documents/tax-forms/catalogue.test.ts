@@ -52,6 +52,21 @@ describe("form catalogue", () => {
   });
 });
 
+describe("catalogue 2026", () => {
+  it("has the Anlage L checked and borrows nothing from 2025 for the rest", () => {
+    const { year, exact, fields } = formCatalogue(2026);
+    expect({ year, exact }).toEqual({ year: 2026, exact: false });
+    expect(fields.map((f) => f.key)).toEqual(formCatalogue(2025).fields.map((f) => f.key));
+    expect(fields.filter((f) => f.source).map((f) => [f.key, f.line, f.kennzahl, f.kennzahlSpouse])).toEqual([
+      ["l.gewinn_wj_vorjahr", 7, "10", "11"],
+      ["l.gewinn_wj_laufend", 8, "12", "13"],
+    ]);
+    for (const f of fields.filter((x) => !x.source)) expect(f, f.key).toMatchObject({ line: null, kennzahl: null, kennzahlSpouse: null, formNote: null });
+    expect(placeLabel(findFormField(2026, "l.gewinn_wj_vorjahr")!, "spouse")).toBe("Zeile 7 · Kz 11");
+    expect(placeLabel(findFormField(2026, "n.bruttoarbeitslohn")!, "self")).toBe("Kennzahl prüfen");
+  });
+});
+
 describe("catalogue 2025", () => {
   const fields = formCatalogue(2025).fields;
   const kz = (key: string) => findFormField(2025, key)!;
