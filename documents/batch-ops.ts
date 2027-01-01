@@ -29,7 +29,7 @@ import {
 } from "../db/schema";
 import { requirePermission } from "../user/auth-handler";
 import { replaceUserTaxSections } from "./document-ops";
-import { rereadAfterCategoryChange } from "./property-facts-job";
+import { rereadFactsAfterCategoryChange } from "./reread-facts";
 import { queueTaxValuesIfEvidence } from "./tax-values";
 import { triggerWorkers } from "./scan-worker";
 import { relocateDocument } from "./relocate";
@@ -168,7 +168,7 @@ export async function batchSetAttributes(
   if (patch.category_slug !== undefined || patch.doc_date !== undefined) {
     await relocateAll(docIds);
   }
-  if (patch.category_slug !== undefined && await rereadAfterCategoryChange(docIds)) triggerWorkers();
+  if (patch.category_slug !== undefined && await rereadFactsAfterCategoryChange(docIds)) triggerWorkers();
   return docIds.length;
 }
 

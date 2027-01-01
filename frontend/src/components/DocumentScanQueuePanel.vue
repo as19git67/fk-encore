@@ -57,6 +57,7 @@ const serviceLabel: Record<string, string> = {
   tax_values: 'Steuerwerte',
   tax_check: 'Steuerprüfung',
   property_facts: 'Objektangaben',
+  business_facts: 'Betriebsangaben',
 }
 
 async function load() {

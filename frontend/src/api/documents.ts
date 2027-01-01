@@ -8,6 +8,7 @@
 
 import { API_BASE_URL, apiFetch } from './client'
 import type { TaxFormMissing, TaxValueStatus } from './assistant'
+import type { BusinessAssetKind, ParcelUsage } from './finance'
 
 export type DocumentStatus = 'pending' | 'extracting' | 'classifying' | 'ready' | 'failed' | 'encrypted'
 export type SearchMode = 'fts' | 'semantic' | 'hybrid'
@@ -1485,6 +1486,84 @@ export function readPropertyDocuments(): Promise<{ queued: number }> {
 
 export function answerPropertyProposals(id: number, accept: ProposalChoice[], dismiss: ProposalChoice[]): Promise<PropertyProposalsResponse> {
   return apiFetch(`/documents/tax/property-proposals/${id}`, { method: 'POST', body: JSON.stringify({ id, accept, dismiss }) })
+}
+
+// ─── A farm, its assets and parcels proposed from documents ─────────────
+
+export interface BusinessProposalSource {
+  document_id: number
+  title: string
+}
+
+export interface BusinessAssetProposal {
+  key: string
+  name: string
+  kind: BusinessAssetKind
+  /** Null: no document prints it, the user adds it. */
+  acquisition_date: string | null
+  cost_cents: number | null
+  /** Null: not printed, the usual rate of the kind is entered. */
+  rate_bp: number | null
+  disposal_date: string | null
+  /** Chosen from the start. */
+  sure: boolean
+  notes: string[]
+  sources: BusinessProposalSource[]
+}
+
+export interface BusinessParcelProposal {
+  key: string
+  /** The entered parcel whose empty fields this fills; null for a new one. */
+  parcel_id: number | null
+  gemarkung: string | null
+  flur: string | null
+  flurstueck: string
+  area_m2: number | null
+  usage: ParcelUsage | null
+  lessee: string | null
+  lease_from: string | null
+  lease_to: string | null
+  annual_rent_cents: number | null
+  sure: boolean
+  notes: string[]
+  sources: BusinessProposalSource[]
+}
+
+export interface BusinessProposalsResponse {
+  /** Proposed while there is no farm and documents speak for one. */
+  farm: { name: string; fiscal_year_start: number; year_source: BusinessProposalSource | null; sources: BusinessProposalSource[]; document_count: number } | null
+  assets: BusinessAssetProposal[]
+  parcels: BusinessParcelProposal[]
+  notes: string[]
+  /** Documents still being read. */
+  pending: number
+}
+
+export interface TakeBusinessProposals {
+  /** Null creates the proposed farm. */
+  business_id: number | null
+  name?: string
+  fiscal_year_start?: number
+  assets: { key: string; acquisition_date?: string; cost_cents?: number }[]
+  parcels: { key: string; gemarkung?: string }[]
+}
+
+export function getBusinessProposals(businessId: number | null): Promise<BusinessProposalsResponse> {
+  return apiFetch(`/documents/tax/business-proposals${businessId === null ? '' : `?business=${businessId}`}`)
+}
+
+/** Queues the documents not read yet. */
+export function readBusinessDocuments(): Promise<{ queued: number }> {
+  return apiFetch('/documents/tax/business-proposals', { method: 'POST', body: JSON.stringify({}) })
+}
+
+export function takeBusinessProposals(req: TakeBusinessProposals): Promise<{ business_id: number; assets: number; parcels: number }> {
+  return apiFetch('/documents/tax/business-proposals/take', { method: 'POST', body: JSON.stringify(req) })
+}
+
+/** Turned down: not proposed again. */
+export function dismissBusinessProposal(kind: 'asset' | 'parcel', key: string): Promise<{ ok: boolean }> {
+  return apiFetch('/documents/tax/business-proposals/dismiss', { method: 'POST', body: JSON.stringify({ kind, key }) })
 }
 
 /** Which rented property a Beleg is about; null removes the assignment. */

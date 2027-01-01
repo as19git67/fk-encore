@@ -7,6 +7,11 @@
  * 0 and is never written off. Everything in cents, so the sums are exact.
  */
 
+import type { BusinessAssetKind } from "../db/schema";
+
+/** The rate a kind is usually written off at, in percent; land never. */
+export const DEFAULT_RATE: Record<BusinessAssetKind, string> = { gebaeude: "2", flaeche: "0", maschine: "10", pv_anlage: "5", sonstiges: "10" };
+
 export interface DepreciableAsset {
   acquisition_date: string;
   acquisition_cost: string | number;

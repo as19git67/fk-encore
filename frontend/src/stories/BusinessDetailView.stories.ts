@@ -2,7 +2,11 @@ import type { Meta, StoryObj } from '@storybook/vue3'
 import { http, HttpResponse } from 'msw'
 import BusinessDetailView from '../views/finance/BusinessDetailView.vue'
 import type { Business, BusinessBelege, BusinessDetail, EuerPosition, EuerReport } from '../api/finance'
+import { BUSINESS_PROPOSALS } from './businessProposalsFixture'
 import { defaultHandlers } from './handlers'
+import { MOCK_USER } from './mock-data'
+import { pressButton } from './pressButton'
+import { withPermissions } from './storyPermissions'
 import { routeFromParameters } from './storyRoute'
 
 /** Finanzen › Betriebe › a farm with its Wirtschaftsjahr (steuer-landwirtschaft). Synthetic names and amounts. */
@@ -66,10 +70,12 @@ const POSITIONS: EuerPosition[] = [
 const meta: Meta<typeof BusinessDetailView> = {
   title: 'Views/BusinessDetailView',
   component: BusinessDetailView,
-  decorators: [routeFromParameters('/finanzen/betriebe/1')],
+  decorators: [routeFromParameters('/finanzen/betriebe/1'), withPermissions([...MOCK_USER.permissions, 'module.documents'])],
   parameters: {
     msw: {
       handlers: [
+        http.get('/api/documents/tax/business-proposals', () => HttpResponse.json(BUSINESS_PROPOSALS)),
+        http.post('/api/documents/tax/business-proposals', () => HttpResponse.json({ queued: 1 })),
         http.get('/api/finance/businesses/:id/documents', () => HttpResponse.json({ items: [] })),
         http.get('/api/finance/businesses/:id/euer', () => HttpResponse.json(EUER)),
         http.get('/api/finance/businesses/:id/belege', () => HttpResponse.json(BELEGE)),
@@ -88,17 +94,10 @@ export const Hof: Story = { name: 'Hof mit Wirtschaftsjahr' }
 
 export const Telefon: Story = { name: 'Telefon', parameters: { testViewport: { width: 360, height: 740 } } }
 
-/** Opens what the button with this text opens. */
-function press(label: string): Story['play'] {
-  return async ({ canvasElement }) => {
-    for (let i = 0; i < 50; i++) {
-      const button = [...canvasElement.ownerDocument.querySelectorAll<HTMLButtonElement>('button')].find((b) => (b.textContent ?? '').trim() === label || b.getAttribute('aria-label') === label)
-      if (button) return button.click()
-      await new Promise((r) => setTimeout(r, 100))
-    }
-  }
-}
+export const Zeilen: Story = { name: 'Zeilen bearbeiten', play: pressButton('Zeilen') }
 
-export const Zeilen: Story = { name: 'Zeilen bearbeiten', play: press('Zeilen') }
+export const Bearbeiten: Story = { name: 'Betrieb bearbeiten', play: pressButton('Betrieb bearbeiten') }
 
-export const Bearbeiten: Story = { name: 'Betrieb bearbeiten', play: press('Betrieb bearbeiten') }
+export const AusDokumenten: Story = { name: 'Aus Dokumenten', play: pressButton('Aus Dokumenten') }
+
+export const AusDokumentenTelefon: Story = { name: 'Aus Dokumenten, Telefon', play: pressButton('Aus Dokumenten'), parameters: { testViewport: { width: 360, height: 740 } } }

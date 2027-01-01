@@ -1,0 +1,380 @@
+/**
+ * What documents say about a farm, its fixed assets and its parcels
+ * (documentation/plans/steuer-landwirtschaft.md, "Proposals from documents"),
+ * as pure functions: which documents are worth reading, which part of the
+ * text, the prompt, and what of the answer is kept.
+ *
+ * Four kinds of documents name them:
+ *   - a register of fixed assets (Anlagenverzeichnis, Anlage AVEÜR): each
+ *     asset with its date, cost and rate;
+ *   - a lease of farm land: the parcels, the lessee, the term, the rent;
+ *   - a paper about the land (Grundbuchauszug, Grundsteuer, list of areas):
+ *     the parcels with area and use;
+ *   - an invoice or contract for a machine or building bought for the farm.
+ *
+ * The model only reads. A value is kept only when the text prints it.
+ */
+
+import type { BusinessAssetKind, ParcelUsage } from "../db/schema";
+import { FARM_YEAR_STARTS } from "../finance/fiscal-year";
+import { parsePrintedDate } from "./property-facts";
+import { amountAnchored, centsColumnAfter, parseGermanAmountCents } from "./tax-amounts";
+import { isIncomeTaxAssessment } from "./tax-rules";
+
+export type BusinessSourceKind = "anlagenverzeichnis" | "pachtvertrag" | "grundbesitz" | "kauf";
+
+export interface AssetFact {
+  name: string;
+  kind: BusinessAssetKind;
+  acquired_on: string | null;
+  cost_cents: number | null;
+  /** An invoice's price without VAT, where it prints both. */
+  net_cents: number | null;
+  rate_bp: number | null;
+  disposed_on: string | null;
+}
+
+export interface ParcelFact {
+  gemarkung: string | null;
+  flur: string | null;
+  flurstueck: string;
+  area_m2: number | null;
+  usage: ParcelUsage | null;
+}
+
+export interface LeaseFact {
+  lessor: string | null;
+  lessee: string | null;
+  from: string | null;
+  to: string | null;
+  /** The rent of a year for everything the lease covers. */
+  rent_cents: number | null;
+}
+
+/** What one document says; stored per document. */
+export interface BusinessFacts {
+  assets: AssetFact[];
+  parcels: ParcelFact[];
+  lease: LeaseFact | null;
+  /** First month of the Wirtschaftsjahr, when the text prints its dates. */
+  fiscal_year_start: number | null;
+  /** The document is longer than what was read. */
+  cut: boolean;
+}
+
+// -----------------------------------------------------------------------
+// Which documents
+// -----------------------------------------------------------------------
+
+export const FARM_CATEGORY = "landwirtschaft";
+
+/** The clues below double as the SQL prefilter of the job, so they are plain POSIX patterns. */
+export const REGISTER_CLUE = "anlagenverzeichnis|anlagenspiegel|ave(ü|ue)r|abschreibungs(verzeichnis|plan|liste)|verzeichnis der anlageg(ü|ue)ter";
+export const PARCEL_CLUE = "flurst(ü|ue)ck|flst\\.?|fl\\.?-?st\\.";
+/** The form of the Grundsteuererklärung prints "Land- und Forstwirtschaft" for a house too: only the land's use counts. */
+export const FARM_LAND = "ackerland|ackerfl(ä|ae)che|gr(ü|ue)nland|landwirtschaftsfl(ä|ae)che|waldfl(ä|ae)che|landwirtschaftlich genutzt";
+export const FARM_WORD = "forstwirtschaft|landwirtschaft";
+const LEASE_CLUE = "pachtvertrag|verp(ä|ae)chter|pachtverh(ä|ae)ltnis";
+const PURCHASE_CLUE = "kaufvertrag|kaufpreis|rechnung|lieferschein";
+const MACHINE = "traktor|schlepper|m(ä|ae)hdrescher|anh(ä|ae)nger|kipper|pflug|egge|frontlader|ballenpresse|m(ä|ae)hwerk|g(ü|ue)llefass|spritze|holzspalter|seilwinde|motors(ä|ae)ge|teleskoplader|hoflader|s(ä|ae)maschine|heuwender|schwader|miststreuer";
+
+const has = (clue: string, text: string) => new RegExp(clue, "i").test(text);
+
+/** True for a category of the farm. */
+export const isFarmCategory = (slug: string | null): boolean => slug === FARM_CATEGORY || !!slug?.startsWith(`${FARM_CATEGORY}-`);
+
+/** What to read a document as, or null. */
+export function businessSourceKind(categorySlug: string | null, text: string): BusinessSourceKind | null {
+  if (!text.trim() || isIncomeTaxAssessment(text)) return null;
+  const farm = isFarmCategory(categorySlug);
+  if (has(REGISTER_CLUE, text) && (farm || has(FARM_WORD, text))) return "anlagenverzeichnis";
+  const parcels = has(PARCEL_CLUE, text);
+  if (has(LEASE_CLUE, text) && (categorySlug === "landwirtschaft-pacht" || (parcels && (farm || has(FARM_LAND, text))))) return "pachtvertrag";
+  if (parcels && (farm || has(FARM_LAND, text))) return "grundbesitz";
+  if (farm && has(PURCHASE_CLUE, text) && has(MACHINE, text)) return "kauf";
+  return null;
+}
+
+// -----------------------------------------------------------------------
+// The part of the text that matters
+// -----------------------------------------------------------------------
+
+/** The answer lists every row: a part must stay short enough to be answered in full. */
+const PART = 5000;
+const MAX_PARTS = 5;
+/** What stands around a clue: the rows of a table, the sentence of a contract. */
+const AROUND = 700;
+
+const PART_CLUE: Record<BusinessSourceKind, string> = {
+  anlagenverzeichnis: `${REGISTER_CLUE}|anschaffung|nutzungsdauer`,
+  pachtvertrag: `${PARCEL_CLUE}|pachtzins|pachtpreis|pachtdauer|pachtzeit`,
+  grundbesitz: PARCEL_CLUE,
+  kauf: `${MACHINE}|gesamtbetrag|rechnungsbetrag|kaufpreis`,
+};
+
+/** The passages to read, each answered on its own; a lease also starts with its beginning, where the parties stand. */
+export function businessParts(kind: BusinessSourceKind, text: string): { parts: string[]; cut: boolean } {
+  if (text.length <= PART) return { parts: [text], cut: false };
+  const spans: [number, number][] = kind === "grundbesitz" ? [] : [[0, 2000]];
+  for (const m of text.matchAll(new RegExp(PART_CLUE[kind], "gi"))) {
+    const from = Math.max(0, m.index - AROUND);
+    const to = Math.min(text.length, m.index + AROUND);
+    const last = spans.at(-1);
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else spans.push([from, to]);
+  }
+  const pieces = spans.flatMap(([from, to]) => {
+    const out: string[] = [];
+    for (let at = from; at < to;) {
+      let end = Math.min(to, at + PART);
+      // Between two rows, not inside one.
+      const nl = end < to ? text.lastIndexOf("\n", end) : -1;
+      if (nl > at + PART / 2) end = nl;
+      out.push(text.slice(at, end));
+      at = end;
+    }
+    return out;
+  });
+  const parts: string[] = [];
+  for (const p of pieces) {
+    const last = parts.at(-1);
+    if (last !== undefined && last.length + p.length + 3 <= PART) parts[parts.length - 1] = `${last}\n…\n${p}`;
+    else parts.push(p);
+  }
+  return { parts: parts.slice(0, MAX_PARTS), cut: parts.length > MAX_PARTS };
+}
+
+// -----------------------------------------------------------------------
+// Prompt and answer
+// -----------------------------------------------------------------------
+
+const ASSET_FIELDS = {
+  name: "Bezeichnung des Wirtschaftsguts wie gedruckt, z. B. „Traktor Muster 500“ oder „Maschinenhalle“",
+  acquired_on: "Tag der Anschaffung oder Herstellung",
+  cost: "Anschaffungs- oder Herstellungskosten, nicht der Buchwert, nicht die AfA",
+  rate: "AfA-Satz in Prozent, z. B. „10 %“",
+  useful_life: "Nutzungsdauer in Jahren, nur die Zahl",
+  disposed_on: "Tag des Abgangs oder Verkaufs",
+};
+const PURCHASE_FIELDS = {
+  name: "Bezeichnung der gekauften Maschine, des Geräts oder Gebäudes, mit Hersteller und Typ",
+  acquired_on: "Lieferdatum; wenn keines dasteht, das Rechnungs- oder Vertragsdatum",
+  cost: "Gesamtpreis dieses Gegenstands mit Umsatzsteuer",
+  net: "sein Preis ohne Umsatzsteuer, nur wenn gedruckt",
+};
+const PARCEL_FIELDS = {
+  gemarkung: "Gemarkung",
+  flur: "Nummer der Flur, nur wenn gedruckt",
+  flurstueck: "Nummer des Flurstücks, z. B. „123/4“",
+  area: "Fläche mit Einheit wie gedruckt, z. B. „1,2345 ha“, „12.345 m²“ oder „1 ha 23 a 45 m²“",
+  usage: "Nutzung wie gedruckt, z. B. „Ackerland“, „Grünland“, „Wald“, „Gebäude- und Freifläche“",
+};
+const LEASE_FIELDS = {
+  lessor: "Name des Verpächters",
+  lessee: "Name des Pächters",
+  from: "Beginn der Pacht als Datum",
+  to: "Ende der Pacht als Datum, nur wenn ein festes Datum dasteht",
+  rent: "Pacht für ein Jahr für alle Flächen zusammen, nie der Preis je Hektar",
+};
+
+interface Spec {
+  name: string;
+  list: { key: "assets" | "parcels"; of: string; fields: Record<string, string> };
+  head?: Record<string, string>;
+}
+
+const SPECS: Record<BusinessSourceKind, Spec> = {
+  anlagenverzeichnis: { name: "Anlagenverzeichnis eines land- und forstwirtschaftlichen Betriebs", list: { key: "assets", of: "je Wirtschaftsgut einen Eintrag, keine Summen, Zwischensummen oder Überschriften von Gruppen", fields: ASSET_FIELDS } },
+  pachtvertrag: { name: "Pachtvertrag über land- oder forstwirtschaftliche Flächen", list: { key: "parcels", of: "je verpachtetem Flurstück einen Eintrag", fields: PARCEL_FIELDS }, head: LEASE_FIELDS },
+  grundbesitz: { name: "Unterlage zu Grundstücken, z. B. Grundbuchauszug, Grundsteuerbescheid oder Flächenverzeichnis", list: { key: "parcels", of: "je Flurstück einen Eintrag", fields: PARCEL_FIELDS } },
+  kauf: { name: "Rechnung oder Kaufvertrag eines landwirtschaftlichen Betriebs", list: { key: "assets", of: "nur gekaufte Maschinen, Geräte, Fahrzeuge oder Gebäude. Reparaturen, Wartung, Ersatzteile, Öl, Miete und Arbeitslohn sind keine: dann ist die Liste leer", fields: PURCHASE_FIELDS } },
+};
+
+const MAX_ROWS = 30;
+export const FACTS_TOKENS = 3000;
+
+export const BUSINESS_SYSTEM =
+  "Du liest Angaben zu einem land- und forstwirtschaftlichen Betrieb aus deutschen Dokumenten. Du antwortest nur mit JSON. " +
+  "Du erfindest nichts: steht eine Angabe nicht im Text, ist sie null. Du gibst alles genau so an, wie es im Text steht, und rechnest nichts.";
+
+const lines = (fields: Record<string, string>) => Object.entries(fields).map(([k, hint]) => `- "${k}": ${hint}`).join("\n");
+
+export function buildBusinessPrompt(kind: BusinessSourceKind, text: string): string {
+  const s = SPECS[kind];
+  return (
+    `Das Dokument ist: ${s.name}.\n` +
+    `Lies die Liste "${s.list.key}": ${s.list.of}. Jeder Eintrag hat:\n${lines(s.list.fields)}\n` +
+    (s.head ? `Lies außerdem:\n${lines(s.head)}\n` : "") +
+    "\nAntworte als JSON-Objekt, jeder Wert wie gedruckt oder null. Ist nichts davon im Text, ist die Liste leer.\n\n" +
+    `Dokument:\n"""\n${text}\n"""`
+  );
+}
+
+const nullable = (fields: Record<string, string>) =>
+  Object.fromEntries(Object.keys(fields).map((f) => [f, { type: ["string", "null"], maxLength: 120 }]));
+
+export function businessSchema(kind: BusinessSourceKind): Record<string, unknown> {
+  const s = SPECS[kind];
+  return {
+    type: "object",
+    properties: {
+      [s.list.key]: {
+        type: "array",
+        maxItems: MAX_ROWS,
+        items: { type: "object", properties: nullable(s.list.fields), required: Object.keys(s.list.fields), additionalProperties: false },
+      },
+      ...nullable(s.head ?? {}),
+    },
+    required: [s.list.key, ...Object.keys(s.head ?? {})],
+    additionalProperties: false,
+  };
+}
+
+const bare = (s: string) => s.replace(/\s+/g, "").toLowerCase();
+
+/** "1,2345 ha", "12.345 m²", "1 ha 23 a 45 m²" in square metres; null for a number without a unit. */
+export function parseArea(printed: string): number | null {
+  const s = printed.replace(/\u00a0/g, " ").trim();
+  const unit = { ha: 10_000, a: 100, ar: 100, "m²": 1, m2: 1, qm: 1 } as Record<string, number>;
+  let sum = 0;
+  let rest = s;
+  for (const m of s.matchAll(/(\d[\d.]*(?:,\d+)?)\s*(ha|ar|a|m²|m2|qm)(?![a-z0-9])/gi)) {
+    const raw = m[1]!;
+    // A dot groups thousands in front of m², and in "1.2345 ha" it is the decimal point.
+    const grouped = /^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(raw) && !/^ha$/i.test(m[2]!);
+    const n = Number(grouped || raw.includes(",") ? raw.replace(/\./g, "").replace(",", ".") : raw);
+    if (!Number.isFinite(n)) return null;
+    sum += n * unit[m[2]!.toLowerCase()]!;
+    rest = rest.replace(m[0], "");
+  }
+  if (sum <= 0 || /\d/.test(rest)) return null;
+  const m2 = Math.round(sum);
+  return m2 <= 100_000_000 ? m2 : null;
+}
+
+export function usageOf(printed: string | null): ParcelUsage | null {
+  if (!printed) return null;
+  if (/acker/i.test(printed)) return "acker";
+  if (/gr(ü|ue)nland|wiese|weide/i.test(printed)) return "gruenland";
+  if (/wald|forst|holzung/i.test(printed)) return "wald";
+  if (/geb(ä|ae)ude|hof/i.test(printed)) return "hof";
+  return null;
+}
+
+/** The asset's kind by its name: a Maschinenhalle is a building, a field is land. */
+export function assetKindOf(name: string): BusinessAssetKind {
+  if (/photovoltaik|solar|\bpv\b/i.test(name)) return "pv_anlage";
+  if (/halle|stall(?!besen)|scheune|schuppen|geb(ä|ae)ude|remise|wohnhaus/i.test(name)) return "gebaeude";
+  if (/grund und boden|acker(?!schlepper)|wiese|wald(?!schlepper)|gr(ü|ue)nland|flurst|grundst(ü|ue)ck/i.test(name)) return "flaeche";
+  if (has(`${MACHINE}|maschine|ger(ä|ae)t|lader|presse`, name)) return "maschine";
+  return "sonstiges";
+}
+
+type Row = Record<string, unknown>;
+
+/** Reads the values of one object, each only as the text prints it. */
+function reader(row: Row, text: string, haystack: string) {
+  const read = (k: string): string | null => {
+    const v = row[k];
+    const s = typeof v === "string" ? v.trim().replace(/\s+/g, " ") : "";
+    return s && !/^(?:null|none|k\.?\s*a\.?|[-–—]+)$/i.test(s) ? s : null;
+  };
+  const printed = (k: string): string | null => {
+    const s = read(k);
+    return s && haystack.includes(bare(s)) ? s : null;
+  };
+  return {
+    printed,
+    date: (k: string): string | null => {
+      const s = printed(k);
+      return s === null ? null : parsePrintedDate(s);
+    },
+    amount: (k: string): number | null => {
+      const s = read(k);
+      const cents = s === null ? null : parseGermanAmountCents(s);
+      if (s === null || cents === null || cents <= 0) return null;
+      const whole = cents + (s.includes(",") ? 0 : centsColumnAfter(text, cents) ?? 0);
+      return amountAnchored(text, whole) ? whole : null;
+    },
+    /** A number of its own, not the tail of a longer one. */
+    number: (k: string): string | null => {
+      const s = read(k)?.replace(/^(?:flur(?:st(?:ü|ue)ck)?|flst|nr)\.?\s*(?:nr\.?)?\s*/i, "").replace(/\s*\/\s*/g, "/") ?? null;
+      if (s === null || !/^\d{1,6}(?:\/\d{1,5})?$/.test(s)) return null;
+      const pattern = s.replace("/", "\\s*/\\s*");
+      return new RegExp(`(?<![\\d/.,])${pattern}(?!\\d|\\s*/\\s*\\d|[.,]\\d)`).test(text) ? s : null;
+    },
+  };
+}
+
+function rateOf(r: ReturnType<typeof reader>): number | null {
+  const pct = /^(\d{1,2})(?:,(\d{1,2}))?\s*(?:%|v\.\s*H\.|Prozent)?$/i.exec(r.printed("rate") ?? "");
+  if (pct) {
+    const bp = Number(pct[1]) * 100 + Number((pct[2] ?? "").padEnd(2, "0"));
+    return bp > 0 ? bp : null;
+  }
+  const years = Number(/^(\d{1,3})\s*(?:Jahre?|J\.?)?$/i.exec(r.printed("useful_life") ?? "")?.[1] ?? NaN);
+  return years >= 1 && years <= 100 ? Math.round(10_000 / years) : null;
+}
+
+export const NO_FACTS: BusinessFacts = { assets: [], parcels: [], lease: null, fiscal_year_start: null, cut: false };
+
+/** What of one answer is kept: a row needs a name or a number the text prints. */
+export function checkBusinessFacts(kind: BusinessSourceKind, raw: unknown, text: string): BusinessFacts {
+  const answer = raw && typeof raw === "object" ? (raw as Row) : {};
+  const haystack = bare(text);
+  const spec = SPECS[kind];
+  const list = answer[spec.list.key];
+  const rows = (Array.isArray(list) ? list : []).filter((r): r is Row => !!r && typeof r === "object").slice(0, MAX_ROWS);
+  const out: BusinessFacts = { ...NO_FACTS, assets: [], parcels: [] };
+  for (const row of rows) {
+    const r = reader(row, text, haystack);
+    if (spec.list.key === "assets") {
+      const name = r.printed("name");
+      const cost = r.amount("cost");
+      const acquired = r.date("acquired_on");
+      // A heading of a group or a sum has neither.
+      if (!name || !/[a-zäöü]{3}/i.test(name) || (cost === null && acquired === null)) continue;
+      const net = r.amount("net");
+      out.assets.push({
+        name, kind: assetKindOf(name), acquired_on: acquired, cost_cents: cost ?? net, net_cents: cost !== null && net !== null && net < cost ? net : null,
+        rate_bp: rateOf(r), disposed_on: r.date("disposed_on"),
+      });
+    } else {
+      const flurstueck = r.number("flurstueck");
+      if (!flurstueck) continue;
+      const area = r.printed("area");
+      out.parcels.push({
+        gemarkung: r.printed("gemarkung")?.replace(/^gemarkung\s+/i, "") ?? null, flur: r.number("flur"), flurstueck,
+        area_m2: area === null ? null : parseArea(area), usage: usageOf(r.printed("usage")),
+      });
+    }
+  }
+  if (spec.head) {
+    const r = reader(answer, text, haystack);
+    const lease: LeaseFact = { lessor: r.printed("lessor"), lessee: r.printed("lessee"), from: r.date("from"), to: r.date("to"), rent_cents: r.amount("rent") };
+    if (Object.values(lease).some((v) => v !== null)) out.lease = lease;
+  }
+  return out;
+}
+
+/** The answers of a document's parts as one: the first part that names a detail of the lease wins. */
+export function mergeBusinessFacts(parts: readonly BusinessFacts[], cut: boolean, text: string): BusinessFacts {
+  const leases = parts.flatMap((p) => (p.lease ? [p.lease] : []));
+  const first = <K extends keyof LeaseFact>(k: K): LeaseFact[K] => leases.find((l) => l[k] !== null)?.[k] ?? (null as LeaseFact[K]);
+  return {
+    assets: parts.flatMap((p) => p.assets),
+    parcels: parts.flatMap((p) => p.parcels),
+    lease: leases.length ? { lessor: first("lessor"), lessee: first("lessee"), from: first("from"), to: first("to"), rent_cents: first("rent_cents") } : null,
+    fiscal_year_start: printedYearStart(text),
+    cut,
+  };
+}
+
+/** "Wirtschaftsjahr vom 01.07.2024 bis 30.06.2025" gives 7; null without printed dates of a year the law allows. */
+export function printedYearStart(text: string): number | null {
+  for (const m of text.matchAll(/wirtschaftsjahr[^\d]{0,30}0?1\.\s?(\d{1,2})\.\s?(?:\d{4}\s*)?(?:bis|[-–])/gi)) {
+    const month = Number(m[1]);
+    if (FARM_YEAR_STARTS.includes(month)) return month;
+  }
+  return null;
+}

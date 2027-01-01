@@ -1,0 +1,258 @@
+/** A farm, its assets and parcels proposed from documents. All names, places and amounts are made up. */
+
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { inArray, sql } from "drizzle-orm";
+import { getAuthData } from "~encore/auth";
+import db from "../db/database";
+import { documentCategories, documents, financeBusiness, financeBusinessAsset, financeBusinessDocument, financeBusinessParcel } from "../db/schema";
+import { assetKindOf, buildBusinessPrompt, businessParts, businessSchema, businessSourceKind, checkBusinessFacts, NO_FACTS, parseArea, printedYearStart, usageOf, type AssetFact, type BusinessFacts, type ParcelFact } from "./business-facts";
+import { queueBusinessFacts, runBusinessFacts } from "./business-facts-job";
+import { assetProposals, parcelProposals, type BusinessReading, type KnownParcel } from "./business-proposals";
+import { dismissBusinessProposal, getBusinessProposals, readBusinessDocuments, takeBusinessProposals } from "./business-proposals-api";
+
+describe("businessSourceKind", () => {
+  it("reads registers, leases, land papers and purchases of the farm", () => {
+    expect(businessSourceKind("landwirtschaft-steuer", "Anlagenverzeichnis 2024")).toBe("anlagenverzeichnis");
+    expect(businessSourceKind(null, "Anlage AVEÜR Land- und Forstwirtschaft")).toBe("anlagenverzeichnis");
+    expect(businessSourceKind("landwirtschaft-pacht", "Pachtvertrag")).toBe("pachtvertrag");
+    expect(businessSourceKind(null, "Grundbuch Flurstück 12 Ackerland")).toBe("grundbesitz");
+    expect(businessSourceKind("landwirtschaft-instandhaltung", "Rechnung Traktor Muster 500")).toBe("kauf");
+  });
+
+  it("leaves out a trade's register, a house plot and an assessment", () => {
+    expect(businessSourceKind(null, "Anlagenverzeichnis Gewerbebetrieb")).toBeNull();
+    expect(businessSourceKind("wohnen", "Grundsteuererklärung Land- und Forstwirtschaft Flurstück 7 Wohngrundstück")).toBeNull();
+    expect(businessSourceKind(null, "Rechnung Traktor")).toBeNull();
+    expect(businessSourceKind("landwirtschaft-steuer", "Einkommensteuerbescheid Anlagenverzeichnis Rechtsbehelfsbelehrung")).toBeNull();
+  });
+});
+
+describe("reading", () => {
+  it("knows areas, uses and kinds as printed", () => {
+    expect(["1,2345 ha", "12.345 m²", "1 ha 23 a 45 m²", "1.2345 ha", "850 qm", "12.345", "3 Stück"].map(parseArea)).toEqual([12345, 12345, 12345, 12345, 850, null, null]);
+    expect(["Ackerland", "Grünland", "Holzung", "Gebäude- und Freifläche", "Weg"].map(usageOf)).toEqual(["acker", "gruenland", "wald", "hof", null]);
+    expect(["Maschinenhalle", "Traktor Muster 500", "Ackerschlepper", "Grund und Boden", "Zaun"].map(assetKindOf)).toEqual(["gebaeude", "maschine", "maschine", "flaeche", "sonstiges"]);
+    expect(printedYearStart("Wirtschaftsjahr vom 01.07.2024 bis 30.06.2025")).toBe(7);
+    expect(printedYearStart("Wirtschaftsjahr 2024/2025")).toBeNull();
+  });
+
+  it("keeps of a register only rows and values the text prints", () => {
+    const text = "Anlagenverzeichnis\nTraktor Muster 500 12.03.2018 45.000,00 12,5 % 20.000,00\nMaschinenhalle 01.07.2005 60.000,00 33 Jahre\nSumme 105.000,00";
+    const row = (r: object) => ({ name: null, acquired_on: null, cost: null, rate: null, useful_life: null, disposed_on: null, ...r });
+    const facts = checkBusinessFacts("anlagenverzeichnis", {
+      assets: [
+        row({ name: "Traktor Muster 500", acquired_on: "12.03.2018", cost: "45.000,00", rate: "12,5 %" }),
+        row({ name: "Maschinenhalle", acquired_on: "01.07.2005", cost: "60.000,00", useful_life: "33 Jahre" }),
+        row({ name: "Summe" }),
+        row({ name: "Mähdrescher", cost: "45.000,00" }),
+        row({ name: "Traktor Muster 500", cost: "99.000,00", acquired_on: "1.1.2001" }),
+      ],
+    }, text);
+    expect(facts.assets).toEqual([
+      { name: "Traktor Muster 500", kind: "maschine", acquired_on: "2018-03-12", cost_cents: 4_500_000, net_cents: null, rate_bp: 1250, disposed_on: null },
+      { name: "Maschinenhalle", kind: "gebaeude", acquired_on: "2005-07-01", cost_cents: 6_000_000, net_cents: null, rate_bp: 303, disposed_on: null },
+    ]);
+  });
+
+  it("takes a parcel's number only as a number of its own", () => {
+    const text = "Gemarkung Musterfeld Flur 2 Flurstück 123/4 Ackerland 1,5000 ha\nVerpächter Max Beispiel Pächter Agrar Muster GbR vom 01.10.2020 Pachtzins 600,00 €";
+    const facts = checkBusinessFacts("pachtvertrag", {
+      parcels: [
+        { gemarkung: "Gemarkung Musterfeld", flur: "Flur 2", flurstueck: "123 / 4", area: "1,5000 ha", usage: "Ackerland" },
+        { gemarkung: "Musterfeld", flur: null, flurstueck: "23", area: null, usage: null },
+      ],
+      lessor: "Max Beispiel", lessee: "Agrar Muster GbR", from: "01.10.2020", to: "30.09.2030", rent: "600,00 €",
+    }, text);
+    expect(facts.parcels).toEqual([{ gemarkung: "Musterfeld", flur: "2", flurstueck: "123/4", area_m2: 15000, usage: "acker" }]);
+    expect(facts.lease).toEqual({ lessor: "Max Beispiel", lessee: "Agrar Muster GbR", from: "2020-10-01", to: null, rent_cents: 60_000 });
+  });
+
+  it("splits a long text between its rows and says when it is not read to the end", () => {
+    const row = (i: number) => `Flurstück ${i} Gemarkung Musterfeld Ackerland 1,0000 ha`;
+    const text = Array.from({ length: 300 }, (_, i) => row(i)).join("\n");
+    const { parts, cut } = businessParts("grundbesitz", text);
+    expect(cut).toBe(false);
+    expect(parts.length).toBeGreaterThan(1);
+    const read = parts.join("\n").split("\n").filter(Boolean);
+    expect(read.filter((l) => l !== "…")).toEqual(text.split("\n"));
+    expect(businessParts("grundbesitz", `${text}\n${text}`).cut).toBe(true);
+    expect(buildBusinessPrompt("pachtvertrag", "x")).toContain('"lessee"');
+    expect(businessSchema("kauf").required).toEqual(["assets"]);
+  });
+});
+
+const asset = (a: Partial<AssetFact>): AssetFact => ({ name: "Traktor Muster 500", kind: "maschine", acquired_on: "2018-03-12", cost_cents: 4_500_000, net_cents: null, rate_bp: 1000, disposed_on: null, ...a });
+const parcel = (p: Partial<ParcelFact>): ParcelFact => ({ gemarkung: "Musterfeld", flur: null, flurstueck: "123/4", area_m2: null, usage: "acker", ...p });
+let nextId = 1;
+const reading = (kind: BusinessReading["kind"], facts: Partial<BusinessFacts>, more: Partial<BusinessReading> = {}): BusinessReading => {
+  const id = nextId++;
+  return { document_id: id, title: `Dokument ${id}`, kind, doc_date: `20${10 + id}-01-01`, farm: true, facts: { ...NO_FACTS, ...facts }, ...more };
+};
+const NONE = new Set<string>();
+
+describe("assetProposals", () => {
+  beforeEach(() => { nextId = 1; });
+
+  it("proposes an asset once over the registers of several years and its invoice", () => {
+    const list = assetProposals([
+      reading("anlagenverzeichnis", { assets: [asset({})] }),
+      reading("anlagenverzeichnis", { assets: [asset({ disposed_on: "2022-05-01" })] }),
+      reading("kauf", { assets: [asset({ name: "Muster 500 Schlepper", acquired_on: "2018-03-02", rate_bp: null })] }),
+    ], [], NONE, null);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ acquisition_date: "2018-03-12", cost_cents: 4_500_000, rate_bp: 1000, disposal_date: "2022-05-01", sure: true, notes: [] });
+    expect(list[0]!.sources).toHaveLength(3);
+  });
+
+  it("keeps two equal rows of one register apart, and one of them once the other is entered", () => {
+    const readings = [reading("anlagenverzeichnis", { assets: [asset({ name: "Anhänger" }), asset({ name: "Anhänger" })] })];
+    const two = assetProposals(readings, [], NONE, null);
+    expect(new Set(two.map((a) => a.key)).size).toBe(2);
+    const entered = { name: "Anhänger", acquisition_date: "2018-03-12", cost_cents: 4_500_000 };
+    expect(assetProposals(readings, [entered], NONE, null)).toHaveLength(1);
+    expect(assetProposals(readings, [entered, entered], NONE, null)).toEqual([]);
+  });
+
+  it("does not choose when amounts differ, and leaves what is missing open", () => {
+    const [a] = assetProposals([reading("anlagenverzeichnis", { assets: [asset({})] }), reading("anlagenverzeichnis", { assets: [asset({ cost_cents: 2_000_000 })] })], [], NONE, null);
+    expect(a!.sure).toBe(false);
+    expect(a!.notes[0]).toMatch(/verschiedene Beträge/);
+    const [b] = assetProposals([reading("anlagenverzeichnis", { assets: [asset({ acquired_on: null })] })], [], NONE, null);
+    expect(b).toMatchObject({ acquisition_date: null, sure: false });
+  });
+
+  it("takes an invoice's net price for a business that deducts VAT, and no small goods", () => {
+    const bought = [reading("kauf", { assets: [asset({ cost_cents: 1_190_000, net_cents: 1_000_000, rate_bp: null })] })];
+    expect(assetProposals(bought, [], NONE, false)[0]!.cost_cents).toBe(1_000_000);
+    expect(assetProposals(bought, [], NONE, null)[0]!.cost_cents).toBe(1_190_000);
+    expect(assetProposals([reading("kauf", { assets: [asset({ name: "Motorsäge", cost_cents: 90_000, net_cents: 75_630 })] })], [], NONE, null)).toEqual([]);
+    const key = assetProposals(bought, [], NONE, null)[0]!.key;
+    expect(assetProposals(bought, [], new Set([`asset:${key}`]), null)).toEqual([]);
+  });
+});
+
+describe("parcelProposals", () => {
+  beforeEach(() => { nextId = 1; });
+  const lease = { lessor: "Max Beispiel", lessee: "Agrar Muster GbR", from: "2020-10-01", to: null, rent_cents: 60_000 };
+  const known = (k: Partial<KnownParcel>): KnownParcel => ({ id: 1, gemarkung: "Musterfeld", flur: null, flurstueck: "123/4", area_m2: null, lessee: null, lease_from: null, lease_to: null, annual_rent_cents: null, ...k });
+  const run = (readings: BusinessReading[], k: KnownParcel[] = [], household = ["Max Beispiel"]) => parcelProposals(readings, k, household, NONE, "2027-01-01");
+
+  it("joins the land register with the lease", () => {
+    const { proposals } = run([
+      reading("grundbesitz", { parcels: [parcel({ flur: "02", area_m2: 15000 })] }),
+      reading("pachtvertrag", { parcels: [parcel({ usage: null })], lease }),
+    ]);
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]).toMatchObject({ gemarkung: "Musterfeld", flur: "02", area_m2: 15000, usage: "acker", lessee: "Agrar Muster GbR", annual_rent_cents: 60_000, sure: true });
+  });
+
+  it("does not split one rent over several parcels, and says so", () => {
+    const { proposals } = run([reading("pachtvertrag", { parcels: [parcel({}), parcel({ flurstueck: "125" })], lease: { ...lease, to: "2025-09-30" } })]);
+    expect(proposals.map((p) => p.annual_rent_cents)).toEqual([null, null]);
+    expect(proposals[0]!.notes.join(" ")).toMatch(/endete die Pacht am 30\.09\.2025.*2 Flurstücke zusammen/);
+  });
+
+  it("leaves out land the household rents itself", () => {
+    const r = run([reading("pachtvertrag", { parcels: [parcel({})], lease: { ...lease, lessor: "Mia Muster", lessee: "Beispiel, Max" } })]);
+    expect(r.proposals).toEqual([]);
+    expect(r.rentedIn).toHaveLength(1);
+  });
+
+  it("fills only what an entered parcel lacks, never another lessee's terms", () => {
+    const readings = [reading("pachtvertrag", { parcels: [parcel({ area_m2: 15000 })], lease })];
+    expect(run(readings, [known({})]).proposals[0]).toMatchObject({ parcel_id: 1, area_m2: 15000, lessee: "Agrar Muster GbR" });
+    expect(run(readings, [known({ area_m2: 14000, lessee: "Hof Anders" })]).proposals).toEqual([]);
+  });
+
+  it("does not guess which parcel a bare number means, and doubts land outside the farm", () => {
+    const two = run([
+      reading("grundbesitz", { parcels: [parcel({}), parcel({ gemarkung: "Beispielau" })] }),
+      reading("grundbesitz", { parcels: [parcel({ gemarkung: null, area_m2: 1 })] }),
+    ]).proposals;
+    expect(two.map((p) => [p.gemarkung, p.area_m2])).toEqual([["Beispielau", null], ["Musterfeld", null]]);
+    expect(run([reading("grundbesitz", { parcels: [parcel({ usage: "hof" })] }, { farm: false })]).proposals[0]!.sure).toBe(false);
+  });
+});
+
+const USER = 991810;
+const OTHER = 991811;
+const DOCS = [991812, 991813, 991814];
+const ALL = ["module.documents", "documents.view", "documents.edit", "module.finance", "finance.view", "finance.accounts.manage"];
+const auth = (userID = USER, permissions = ALL) => vi.mocked(getAuthData).mockReturnValue({ userID: String(userID), permissions } as never);
+
+async function cleanup() {
+  await db.delete(documents).where(inArray(documents.id, DOCS));
+  await db.delete(financeBusiness).where(inArray(financeBusiness.owner_user_id, [USER, OTHER]));
+  await db.execute(sql`DELETE FROM finance_business_dismissal WHERE user_id IN (${USER}, ${OTHER})`);
+}
+
+describe("end to end", () => {
+  const REGISTER = "Anlagenverzeichnis Wirtschaftsjahr vom 01.05.2024 bis 30.04.2025 Traktor Muster 500 12.03.2018 45.000,00 10 % Scheune 50.000,00";
+  const LAND = "Grundbuch Gemarkung Musterfeld Flurstück 123/4 Ackerland 1,5000 ha";
+  beforeEach(async () => {
+    for (const id of [USER, OTHER]) {
+      await db.execute(sql`INSERT INTO users (id, email, name, password_hash) VALUES (${id}, ${`u${id}@test.local`}, ${`User${id}`}, 'x') ON CONFLICT (id) DO NOTHING`);
+    }
+    await db.insert(documentCategories).values({ slug: "landwirtschaft-steuer", name: "Steuer" }).onConflictDoNothing();
+    await cleanup();
+    const insert = (id: number, user: number, text: string, title: string) => db.execute(sql`
+      INSERT INTO documents (id, user_id, sha256, original_filename, mime_type, size_bytes, disk_path, status, extracted_text, title, category_id)
+      VALUES (${id}, ${user}, ${`sha-${id}`}, 'd.pdf', 'application/pdf', 1, ${`/tmp/d-${id}.pdf`}, 'ready', ${text}, ${title}, (SELECT id FROM document_categories WHERE slug = 'landwirtschaft-steuer'))`);
+    await insert(DOCS[0]!, USER, REGISTER, "Verzeichnis");
+    await insert(DOCS[1]!, USER, LAND, "Grundbuch");
+    await insert(DOCS[2]!, OTHER, LAND, "Fremdes Grundbuch");
+    auth();
+  });
+  afterAll(cleanup);
+
+  const row = (r: object) => ({ name: null, acquired_on: null, cost: null, rate: null, useful_life: null, disposed_on: null, ...r });
+  const model = { read: async (kind: string) => (kind === "anlagenverzeichnis"
+    ? { assets: [row({ name: "Traktor Muster 500", acquired_on: "12.03.2018", cost: "45.000,00", rate: "10 %" }), row({ name: "Scheune", cost: "50.000,00" })] }
+    : { parcels: [{ gemarkung: "Musterfeld", flur: null, flurstueck: "123/4", area: "1,5000 ha", usage: "Ackerland" }] }) };
+
+  it("recognises the farm, enters what is taken with its documents, and proposes nothing twice", async () => {
+    // Nobody who never asked pays for a reading.
+    expect(await queueBusinessFacts(DOCS[0]!)).toBe(false);
+    expect((await readBusinessDocuments()).queued).toBe(2);
+    for (const id of DOCS) await runBusinessFacts(id, model);
+    expect(await queueBusinessFacts(DOCS[0]!)).toBe(true);
+
+    const before = await getBusinessProposals({});
+    expect(before.farm).toMatchObject({ name: "Landwirtschaft", fiscal_year_start: 5, document_count: 2, year_source: { title: "Verzeichnis" } });
+    expect(before.assets.map((a) => [a.name, a.sure])).toEqual([["Traktor Muster 500", true], ["Scheune", false]]);
+    expect(before.parcels.map((p) => p.sources.map((s) => s.title))).toEqual([["Grundbuch"]]);
+
+    const keys = { assets: before.assets.map((a) => ({ key: a.key })), parcels: before.parcels.map((p) => ({ key: p.key })) };
+    await expect(takeBusinessProposals({ business_id: null, name: "Hof Beispielheim", ...keys })).rejects.toThrow(/Scheune.*braucht/);
+    await expect(takeBusinessProposals({ business_id: null, name: "Hof", assets: [{ key: "x" }], parcels: [] })).rejects.toThrow(/geändert/);
+    expect(await db.select().from(financeBusiness).where(inArray(financeBusiness.owner_user_id, [USER]))).toEqual([]);
+
+    keys.assets[1] = { ...keys.assets[1]!, acquisition_date: "2001-07-01" } as never;
+    const done = await takeBusinessProposals({ business_id: null, name: "Hof Beispielheim", ...keys });
+    const [farm] = await db.select().from(financeBusiness).where(inArray(financeBusiness.id, [done.business_id]));
+    expect(farm).toMatchObject({ owner_user_id: USER, name: "Hof Beispielheim", fiscal_year_start: 5, booking_tag: "Landwirtschaft", document_category: "landwirtschaft" });
+    const assets = await db.select().from(financeBusinessAsset).where(inArray(financeBusinessAsset.business_id, [done.business_id]));
+    expect(assets.map((a) => [a.name, a.acquisition_date, a.acquisition_cost, a.afa_rate_pct])).toEqual([["Traktor Muster 500", "2018-03-12", "45000.00", "10.000"], ["Scheune", "2001-07-01", "50000.00", "2.000"]]);
+    const parcels = await db.select().from(financeBusinessParcel).where(inArray(financeBusinessParcel.business_id, [done.business_id]));
+    expect(parcels).toMatchObject([{ gemarkung: "Musterfeld", flurstueck: "123/4", area_m2: 15000, usage: "acker" }]);
+    const links = await db.select().from(financeBusinessDocument).where(inArray(financeBusinessDocument.business_id, [done.business_id]));
+    expect(links.map((l) => [l.document_id, l.target_kind]).sort()).toEqual([[DOCS[0], "asset"], [DOCS[0], "asset"], [DOCS[1], "parcel"]]);
+
+    expect(await getBusinessProposals({ business: done.business_id })).toMatchObject({ farm: null, assets: [], parcels: [] });
+  });
+
+  it("remembers what is turned down and keeps to the user's own farms and rights", async () => {
+    for (const id of DOCS) await runBusinessFacts(id, model);
+    const [p] = (await getBusinessProposals({})).parcels;
+    await dismissBusinessProposal({ kind: "parcel", key: p!.key });
+    expect((await getBusinessProposals({})).parcels).toEqual([]);
+    auth(OTHER);
+    const theirs = await getBusinessProposals({});
+    expect(theirs.assets).toEqual([]);
+    const made = await takeBusinessProposals({ business_id: null, name: "Hof Anders", assets: [], parcels: theirs.parcels.map((x) => ({ key: x.key })) });
+    auth();
+    await expect(getBusinessProposals({ business: made.business_id })).rejects.toThrow(/nicht gefunden/);
+    auth(USER, ALL.filter((x) => x !== "finance.accounts.manage"));
+    await expect(takeBusinessProposals({ business_id: null, name: "Hof", assets: [], parcels: [] })).rejects.toThrow();
+  });
+});

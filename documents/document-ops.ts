@@ -118,6 +118,7 @@ import { checkForDuplicatesOf } from "./duplicates";
 import { extractReferenceNumbers, mergeReferenceNumbers, userEntered } from "./reference-numbers";
 import { applyDossierRulesQuietly } from "./dossiers";
 import { queueTaxValuesIfEvidence } from "./tax-values";
+import { queueBusinessFacts } from "./business-facts-job";
 import { queuePropertyFacts } from "./property-facts-job";
 console.log("[boot] documents/document-ops.ts: all imports resolved");
 
@@ -1240,6 +1241,9 @@ export async function runClassify(documentId: number): Promise<{ classification:
   // A tax return or contract about a rented property proposes its details.
   await queuePropertyFacts(documentId).catch((err) =>
     console.error(`[documents] queueing property_facts for document=${documentId} failed:`, err));
+  // A register, lease or land register extract proposes a farm's assets and parcels.
+  await queueBusinessFacts(documentId).catch((err) =>
+    console.error(`[documents] queueing business_facts for document=${documentId} failed:`, err));
 
   // The classifier filled in category / doc_date / sender / title / tax
   // metadata — everything the speaking path depends on. Move the file
