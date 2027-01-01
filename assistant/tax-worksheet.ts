@@ -209,7 +209,7 @@ export function formHints(form: WorksheetForm | null, year: number, documentCoun
   if (!form) return documentCount ? [NO_FORM_HINT] : [];
   const hints: string[] = [];
   if (!form.exact) {
-    hints.push(`There is no form catalogue for ${year} yet: the fields of ${form.catalogue_year} are used, and every line and Kennzahl must be checked on the ${year} form.`);
+    hints.push(`Not every form of ${year} is in the catalogue yet: a field marked "Kennzahl prüfen" must be looked up on the ${year} form.`);
   }
   if (form.documents_unread) {
     hints.push(`${form.documents_unread} evidence document(s) of ${year} are not read yet: their values are missing from the form values; take them from the documents.`);
@@ -280,7 +280,7 @@ const STATUS_TEXT: Record<string, string> = { read: "unconfirmed", confirmed: "c
 export function formText(w: TaxWorksheet): string[] {
   const form = w.form;
   if (!form || (!form.values.length && !form.skipped.length && !form.previous?.missing.length)) return [];
-  const out: string[] = [`\n== Values by form field (${form.joint ? "joint assessment" : "single assessment"}; form ${form.catalogue_year}${form.exact ? "" : ", unchecked"}) ==`];
+  const out: string[] = [`\n== Values by form field (${form.joint ? "joint assessment" : "single assessment"}; form ${form.catalogue_year}${form.exact ? "" : ", not fully checked"}) ==`];
   const groups = new Map<string, typeof form.values>();
   for (const v of form.values) {
     const k = `${v.anlage_name} — ${v.owner_label}`;

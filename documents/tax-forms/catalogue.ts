@@ -15,6 +15,7 @@
 
 import type { TaxSectionSlug } from "../tax-sections";
 import { FORM_FIELDS_2025 } from "./2025";
+import { FORM_FIELDS_2026 } from "./2026";
 
 /**
  * Whose value a field holds under joint assessment:
@@ -67,6 +68,7 @@ export interface FormField {
 
 const CATALOGUES: Readonly<Record<number, readonly FormField[]>> = {
   2025: FORM_FIELDS_2025,
+  2026: FORM_FIELDS_2026,
 };
 
 /** The years a catalogue exists for, newest first. */
@@ -75,11 +77,13 @@ export const CATALOGUE_YEARS: readonly number[] = Object.keys(CATALOGUES).map(Nu
 /**
  * The catalogue of a year. A year without its own catalogue uses the newest
  * older one: the fields rarely change, only their lines and Kennzahlen, and
- * those are then shown as unchecked.
+ * those are then shown as unchecked. `exact` is true once every field of the
+ * year is checked; a year whose Vordrucke are only partly released has some
+ * fields without a source.
  */
 export function formCatalogue(year: number): { year: number; fields: readonly FormField[]; exact: boolean } {
   const own = CATALOGUES[year];
-  if (own) return { year, fields: own, exact: true };
+  if (own) return { year, fields: own, exact: own.every((f) => f.source !== null) };
   const fallback = CATALOGUE_YEARS.find((y) => y < year) ?? CATALOGUE_YEARS[CATALOGUE_YEARS.length - 1]!;
   const fields = CATALOGUES[fallback]!.map((f) => ({ ...f, line: null, kennzahl: null, kennzahlSpouse: null, formNote: null, source: null }));
   return { year: fallback, fields, exact: false };

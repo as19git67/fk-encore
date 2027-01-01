@@ -399,8 +399,8 @@ watch(() => [props.year, props.personId] as const, () => void load(), { immediat
       <section v-if="formGroups.length || worksheet.form?.previous?.missing.length" class="part">
         <h3>Werte nach Kennzahl</h3>
         <p v-if="worksheet.form && !worksheet.form.exact" class="hint">
-          Für {{ worksheet.year }} gibt es noch keinen geprüften Formularkatalog: Zeilen und Kennzahlen am Vordruck
-          {{ worksheet.year }} prüfen.
+          Für {{ worksheet.year }} sind noch nicht alle Vordrucke hinterlegt: Wo „Kennzahl prüfen“ steht, Zeile und
+          Kennzahl am Vordruck {{ worksheet.year }} nachsehen.
         </p>
         <div v-for="g in formGroups" :key="g.id" class="form-group">
           <h4>{{ g.anlage }} <span class="owner">· {{ g.owner }}</span></h4>
