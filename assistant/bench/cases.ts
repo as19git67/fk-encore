@@ -619,6 +619,28 @@ export const BENCH_CASES: BenchCase[] = [
     },
   },
   {
+    id: "best-count-of-year-distinct-album",
+    title: "Die N besten, nicht ähnlichen Fotos eines Jahres als Album",
+    question: "Leg ein Album mit den 80 besten, nicht zu ähnlichen Fotos aus 2024 an",
+    expect: [
+      { tool: "list_photos", args: { date_from: "2024-01-01", date_to: "2024-12-31", rank_by: "quality", direction: "desc", limit: 80, distinct: true } },
+      { tool: "create_album", args: { from_previous_result: true } },
+    ],
+    results: {
+      list_photos: {
+        rows: [
+          { id: 1301, taken: "2024-03-02", quality: "93%" },
+          { id: 1302, taken: "2024-07-14", quality: "91%" },
+          { id: 1303, taken: "2024-11-20", quality: "90%" },
+        ],
+        total: 2400,
+        note: "photo count: 2400, ordered by quality descending, look-alikes left out. from_previous_result takes these 80 picked photos.",
+        $ref: { type: "photo", ids: [1301, 1302, 1303], picked: true },
+      },
+      create_album: { proposal: "Album „Best of 2024“ anlegen und 80 Fotos hinzufügen", status: "proposed" },
+    },
+  },
+  {
     id: "fewest-comments-per-year",
     title: "Je Jahr das Foto mit den wenigsten Kommentaren",
     question: "Welches Foto mit Max hat in jedem Jahr die wenigsten Kommentare?",

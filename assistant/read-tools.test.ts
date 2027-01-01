@@ -357,6 +357,15 @@ describe("list_photos", () => {
     expect(out.ref?.picked).toBe(true);
   });
 
+  it("keeps a pick of more than 60 photos whole and writes only the first 60 rows into the table", async () => {
+    clients.photo.listPhotos.mockResolvedValue({ photos: Array.from({ length: 3000 }, (_, i) => ({ id: i + 1, taken_at: "2024-05-01T10:00:00Z", ai_quality_score: 99 - i / 100 })) });
+    const out = await tool("list_photos").run({ date_from: "2024-01-01", date_to: "2024-12-31", rank_by: "quality", direction: "desc", limit: 80 }, ctx());
+    expect(out.ref?.ids).toHaveLength(80);
+    expect(out.ref?.picked).toBe(true);
+    expect(out.text).toContain("from_previous_result takes these 80 picked photos");
+    expect(out.text).toContain("(60 of ");
+  });
+
   it("hands a follow-up every match of a plain filter, and marks a set cut at the read cap", async () => {
     clients.photo.listPhotos.mockResolvedValue({ photos: Array.from({ length: 2001 }, (_, i) => ({ id: i + 1, taken_at: "2017-01-22T10:00:00Z" })) });
     const out = await tool("list_photos").run({ person_ids: [41] }, ctx());

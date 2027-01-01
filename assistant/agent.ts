@@ -934,6 +934,57 @@ export function distinctGuard(question: string, tool: Pick<ToolSpec, "name" | "p
   return `error: the question asks for photos that do not look alike, and this call keeps look-alikes. Call ${tool.name} again with the same arguments plus distinct = true.`;
 }
 
+/** "Die 80 besten", "80 beste Fotos", "Top 80", "the 80 best": the count of a pick. */
+const PICK_COUNT_RE = /(?<![\d,.])(\d{1,4})\s+(?:besten|beste|schönsten|schönste|liebsten|tollsten|best)(?!\p{L})|(?<!\p{L})top[\s-]*(\d{1,4})(?!\d)|(?<!\p{L})(?:besten|schönsten)\s+(\d{1,4})(?![\d,.]|\s*(?:%|prozent|percent))/iu;
+/** "Die besten", "die schönsten", "Highlights", "the best": the question keeps only some. */
+const PICK_RE = /(?<!\p{L})(?:besten|beste|schönsten|schönste|liebsten|highlights?|best(?!\s+of)|top)(?!\p{L})/iu;
+
+/** How many photos the question asks to keep ("die 80 besten" → 80); null when it names no count. */
+export function pickCountAsked(question: string): number | null {
+  const m = PICK_COUNT_RE.exec(question);
+  if (!m) return null;
+  const n = Number(m[1] ?? m[2] ?? m[3]);
+  return n >= 1 ? n : null;
+}
+
+/** The question keeps only some of the photos it names: the best, a count of them, or no look-alikes. */
+export function pickAsked(question: string): boolean {
+  return PICK_RE.test(question) || pickCountAsked(question) !== null || distinctAsked(question);
+}
+
+/**
+ * The guard behind "ein Album mit den N besten, nicht zu ähnlichen Fotos
+ * eines Jahres" (feedback-23): the card took every photo of the year
+ * through the photos filter, and the answer spoke of N. A write
+ * call that takes photos by filter, or the unpicked list of this turn,
+ * where the question keeps only some, is refused once with the pick to make
+ * first. `pickedNow` is the size of a pick this turn made (the tool itself
+ * refuses a filter then); `listedNow` says a photo list ran in this turn.
+ * Null when the call may run.
+ */
+export function unpickedWriteGuard(
+  question: string,
+  tool: Pick<ToolSpec, "name" | "parameters">,
+  args: Record<string, unknown>,
+  pickedNow: number | undefined,
+  listedNow: boolean,
+): string | null {
+  const properties = (tool.parameters as { properties?: Record<string, unknown> }).properties ?? {};
+  if (!("photos" in properties) || !("from_previous_result" in properties)) return null;
+  if (args.from_collected === true || idsOf(args.photo_ids).length) return null;
+  if (pickedNow !== undefined || !pickAsked(question)) return null;
+  const filter = args.photos && typeof args.photos === "object" ? (args.photos as Record<string, unknown>) : {};
+  const byFilter = Object.keys(filter).length > 0 && args.from_previous_result !== true;
+  const byList = args.from_previous_result === true && listedNow;
+  if (!byFilter && !byList) return null;
+  const n = pickCountAsked(question);
+  const pick = [`rank_by = "quality"`, `direction = "desc"`, ...(n !== null ? [`limit = ${n}`] : []), ...(distinctAsked(question) ? ["distinct = true"] : [])].join(", ");
+  const what = n !== null ? `the ${n} best` : "the best";
+  const how = byFilter ? "a photos filter takes every photo it matches" : "the list_photos call of this answer kept every match";
+  const same = byFilter ? ` with the same filter (${Object.keys(filter).join(", ")})` : " with the same filter";
+  return `error: the question asks for ${what} photos${distinctAsked(question) ? " that do not look alike" : ""}, and ${how}, not that pick. Call list_photos${same} plus ${pick} first, then ${tool.name} again with from_previous_result = true and without photos.`;
+}
+
 /** "Lena und Max zusammen", "beide drauf", "together": the question wants them on one photo. */
 const TOGETHER_RE = /(?<!\p{L})(?:zusammen|gemeinsam|beide|beiden|miteinander|together|both)(?!\p{L})/iu;
 
@@ -1147,6 +1198,9 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const shareNudged = new Set<string>();
   const distinctNudged = new Set<string>();
   const togetherNudged = new Set<string>();
+  const pickNudged = new Set<string>();
+  /** Result types a tool listed in this turn. */
+  const listedNow = new Set<RefType>();
   const albumNudged = new Set<string>();
   const albumChoosers = new Set<string>();
   const groupedUnits = new Set<string>();
@@ -1763,6 +1817,19 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         input.log?.({ tool: name, arguments: args, rows: 0, ms: 0, error: message });
         continue;
       }
+      // "Die 80 besten" written from a filter or an unpicked list: refused once per tool and turn.
+      // Under a plan, the step this call is reads for the question: in "leg ein
+      // Album an und dann füg die besten aus A dazu", the album step keeps all.
+      const step = plan?.find((s) => !s.done && s.tool === name);
+      const pickText = step?.goal ? step.goal : input.question;
+      const unpicked = pickNudged.has(name) ? null : unpickedWriteGuard(pickText, tool, args, picked.get("photo"), listedNow.has("photo"));
+      if (unpicked) {
+        pickNudged.add(name);
+        result(unpicked);
+        emit({ type: "tool_result", tool: name, rowCount: 0, error: unpicked });
+        input.log?.({ tool: name, arguments: args, rows: 0, ms: 0, error: unpicked });
+        continue;
+      }
       // Part of the album list, or the person that chose the albums kept in the pick: each refused once per turn.
       const albumGuarded = albumNudged.has(`subset:${name}`) ? null : albumSubsetGuard(tool, args, refs.get("album"));
       const pickGuarded = albumGuarded || albumNudged.has(`pick:${name}`) ? null : personPickGuard(tool, args, albumChoosers);
@@ -1794,6 +1861,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         for (const ref of [outcome.alsoRef, outcome.ref]) {
           if (!ref) continue;
           refs.set(ref.type, ref.ids);
+          listedNow.add(ref.type);
           if (ref.truncated) truncated.add(ref.type);
           else truncated.delete(ref.type);
           if (ref.picked) picked.set(ref.type, ref.ids.length);

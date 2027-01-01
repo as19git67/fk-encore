@@ -28,6 +28,16 @@ const LIST_ENDPOINT_MAX = 5000;
 const NARROW_CAP = LIST_ENDPOINT_MAX - 1;
 /** With `distinct`, this many candidates per pick are compared before the picks are taken. */
 const DISTINCT_POOL = 4;
+/**
+ * Photos one ungrouped pick keeps ("die 80 besten"). The table the model
+ * reads stops at PICK_ROWS_SHOWN rows; the picks beyond it still go to
+ * from_previous_result. With a cap of 60 on the pick itself, "ein Album mit
+ * den N besten" (feedback-23) could not be picked at all, and the card took
+ * every photo of the year instead.
+ */
+const PICK_MAX = 500;
+/** Rows of an ungrouped pick written into the table for the model. */
+const PICK_ROWS_SHOWN = 60;
 
 /**
  * What a photo list is ranked by, in the words of the tool and of the photo
@@ -329,7 +339,7 @@ export const listPhotos: ToolSpec = {
       aesthetics_min: { type: "integer" },
       ...rankProperties(RANK_FIELDS, "taken_at"),
       ...groupProperties(GROUPS),
-      limit: { type: "integer", description: "at most 60 (default 15); with group_by: groups shown" },
+      limit: { type: "integer", description: "at most 500 (default 15); with group_by: groups shown" },
       distinct: { type: "boolean", description: "'nicht zu ähnlich', 'unterschiedliche': leave out a photo that looks like a better-ranked one taken within hours" },
       from_previous_result: { type: "boolean", description: "narrow the previous answer's photos" },
       collect: { type: "boolean", description: "add the picks to this chat's collection (no card); grows over calls" },
@@ -374,7 +384,7 @@ export const listPhotos: ToolSpec = {
     if (perAlbum && albumIds.length > ALBUM_GROUP_MAX) throw new Error(`group_by album reads each album on its own, at most ${ALBUM_GROUP_MAX} albums per call: split album_ids into several calls`);
     const distinct = bool(args.distinct) === true;
     const oldest = ranking.direction === "asc";
-    const limit = int(args.limit, { min: 1, max: 60 }) ?? 15;
+    const limit = int(args.limit, { min: 1, max: PICK_MAX }) ?? 15;
     const fromPrevious = bool(args.from_previous_result) === true;
     const filter = {
       favorite: favorite || undefined,
@@ -510,7 +520,10 @@ export const listPhotos: ToolSpec = {
       place(p), excerpt(p.description),
       p.keywords?.length ? p.keywords.slice(0, 5).join(", ") : undefined, percent(p.ai_quality_score),
     ]);
-    const rowCap = groups ? groupRowCap(grouping!, limit, shownRows.length) : limit;
+    // Grouped, limit counts the groups written out, as before the pick grew to PICK_MAX.
+    const rowCap = groups ? groupRowCap(grouping!, Math.min(limit, PICK_ROWS_SHOWN), shownRows.length) : limit;
+    // What the model reads: a pick of 80 is written as its first 60 rows.
+    const tableCap = groups ? rowCap : Math.min(rowCap, PICK_ROWS_SHOWN);
     // What a follow-up ("leg sie in ein Album") takes: the picks when the call
     // picked (a ranking, a limit, groups, look-alikes left out) — "die 5
     // besten" put every match in the album before —, else all that matched.
@@ -542,7 +555,7 @@ export const listPhotos: ToolSpec = {
         columns,
         tableRows,
         {
-          cap: rowCap,
+          cap: tableCap,
           total: groups ? shownRows.length : count,
           note: `photo count: ${countText}, ${rankNote(ranking, grouping, groups?.length ?? 0)}${distinct ? ", look-alikes left out" : ""}, ${HIDDEN_NOTE[hidden]}${previous ? " (narrowed from the previous result)" : ""}. ${followUpNote(resultIds.length, picks, truncated)}${albumNote}${collectNote} For everything known about a few photos call photo_details(ids).`,
         },
