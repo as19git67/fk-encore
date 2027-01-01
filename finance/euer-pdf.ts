@@ -15,7 +15,7 @@ const germanDate = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${is
 
 export function createEuerPdf(r: EuerReport, generatedOn: string): PDFKit.PDFDocument {
   const t = (s: string) => normalizePdfText(s);
-  const pdf = new PDFDocument({ size: "A4", margin: 42, info: { Title: t(`EÜR ${r.business} ${r.year}`) } });
+  const pdf = new PDFDocument({ size: "A4", margin: 42, info: { Title: t(`EÜR ${r.business} ${r.label}`) } });
   const left = 42;
   const right = 553;
   const rule = (color = "#ddd") => pdf.strokeColor(color).lineWidth(0.5).moveTo(left, pdf.y).lineTo(right, pdf.y).stroke();
@@ -36,9 +36,13 @@ export function createEuerPdf(r: EuerReport, generatedOn: string): PDFKit.PDFDoc
     rule("#999");
     pdf.moveDown(0.3);
   };
+  const placeOf = (l: EuerLine) => {
+    const row = r.form.rows.find((f) => f.position === l.position);
+    return row && l.count ? `Zeile ${row.line} · ` : l.form_line ? `${l.form_line} · ` : "";
+  };
   const lines = (list: EuerLine[]) => {
     for (const l of list) {
-      const label = `${l.form_line ? `${l.form_line} · ` : ""}${l.name}${l.count ? ` (${l.count} Buchung${l.count === 1 ? "" : "en"})` : ""}`;
+      const label = `${placeOf(l)}${l.name}${l.count ? ` (${l.count} Buchung${l.count === 1 ? "" : "en"})` : ""}`;
       row(label, money(l.sum), { bold: l.count > 0 });
       for (const b of l.bookings) {
         row(`${germanDate(b.booking_date)}  ${b.counterparty ?? "(ohne Gegenseite)"}${b.purpose ? ` · ${b.purpose}` : ""}`, money(Math.round(Number(b.amount) * 100)), { indent: 14, muted: true });
@@ -46,10 +50,10 @@ export function createEuerPdf(r: EuerReport, generatedOn: string): PDFKit.PDFDoc
     }
   };
 
-  pdf.font("Helvetica-Bold").fontSize(18).text(t(`Einnahmen-Überschuss-Rechnung ${r.year}`), { align: "center" });
+  pdf.font("Helvetica-Bold").fontSize(18).text(t(`Einnahmen-Überschuss-Rechnung ${r.label}`), { align: "center" });
   pdf.moveDown(0.2).font("Helvetica").fontSize(12).text(t(r.business), { align: "center" });
   pdf.moveDown(0.3).fontSize(9).fillColor("#666")
-    .text(t(`Erstellt am ${germanDate(generatedOn)} · ${r.booking_count} Buchungen${r.tag ? ` mit Tag „${r.tag}“` : ""} · AfA aus dem Anlagenverzeichnis`), { align: "center" });
+    .text(t(`${germanDate(r.from)} bis ${germanDate(r.to)}${r.provisional ? " (läuft noch, vorläufig)" : ""} · Erstellt am ${germanDate(generatedOn)} · ${r.booking_count} Buchungen${r.tag ? ` mit Tag „${r.tag}“` : ""} · AfA aus dem Anlagenverzeichnis`), { align: "center" });
   pdf.fillColor("#000");
   if (r.tax_exempt?.exempt === true) {
     pdf.moveDown(0.4).font("Helvetica-Bold").fontSize(10).fillColor("#000")
@@ -75,6 +79,18 @@ export function createEuerPdf(r: EuerReport, generatedOn: string): PDFKit.PDFDoc
   rule("#000");
   pdf.moveDown(0.2);
   row(r.result >= 0 ? "Gewinn" : "Verlust", money(r.result), { bold: true });
+
+  if (r.form.rows.length && r.tax_exempt?.exempt !== true) {
+    heading(`Anlage EÜR nach Zeilen (Vordruck ${r.form.year})`);
+    const entry = (place: { line: number; kennzahl: string }, label: string, c: number, bold = false) => row(`Zeile ${place.line} · Kz ${place.kennzahl} · ${label}`, money(c), { bold });
+    for (const f of r.form.rows.filter((x) => x.kind === "income")) entry(f, f.label, f.cents);
+    entry(r.form.total_income, "Summe Betriebseinnahmen", r.total_income, true);
+    for (const f of r.form.rows.filter((x) => x.kind === "expense")) entry(f, f.label, f.cents);
+    entry(r.form.total_expenses, "Summe Betriebsausgaben", r.total_expenses, true);
+    entry(r.form.result, r.result >= 0 ? "Gewinn" : "Verlust", r.result, true);
+    for (const o of r.form.open) row(`Ohne Zeile: ${o.name}`, money(o.cents), { muted: true });
+    if (!r.form.exact) row(`Für ${r.label} liegt kein eigener Vordruck vor; die Zeilen sind die von ${r.form.year}.`, "", { muted: true });
+  }
 
   if (r.hints.length) {
     heading("Hinweise");

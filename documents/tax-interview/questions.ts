@@ -63,6 +63,8 @@ export interface InterviewQuestion {
   formKey?: string;
   /** A form field whose Belege the step lists for its person, one line per document (each employer's Lohnsteuerbescheinigung). */
   shows?: string;
+  /** The step lists the farms' profit with its share of the year. */
+  showsBusinesses?: boolean;
   /** Said under the question once "Nein" is picked: what to do then. */
   onNo?: string;
 }
@@ -286,10 +288,14 @@ export const INTERVIEW_BLOCKS: readonly InterviewBlock[] = [
     title: "Betriebe und Verpachtung",
     scope: "return",
     gate: flag("betrieb.gate", "Gab es einen Betrieb, eine Verpachtung von Flächen oder eine PV-Anlage?"),
-    evidenceKinds: [],
-    anlagen: [],
+    evidenceKinds: ["pachtvertrag_flaechen", "pachtabrechnung", "grundsteuerbescheid_l", "berufsgenossenschaft_l", "betriebsversicherung_l", "betriebsrechnung_l"],
+    anlagen: ["anlage-l", "anlage-euer", "betriebsausgaben-l"],
     questions: [
-      flag("b.euer_vollstaendig", "Sind alle Einnahmen und Ausgaben der Betriebe in der App gebucht?"),
+      flag("b.euer_vollstaendig", "Sind alle Einnahmen und Ausgaben der Betriebe in der App gebucht?", {
+        help: "Der Gewinn kommt aus den Buchungen mit dem Tag des Betriebs und der Abschreibung. Bei Land- und Forstwirtschaft geht das Wirtschaftsjahr meist von Juli bis Juni; jedes Kalenderjahr bekommt seinen Anteil.",
+        showsBusinesses: true,
+        onNo: "Buche den Rest nach und gib den Buchungen den Tag des Betriebs. Auf der Seite des Betriebs siehst du unter „Belege“, welchen noch eine Zahlung fehlt.",
+      }),
       flag("b.pv_steuerfrei", "Ist die PV-Anlage nach § 3 Nr. 72 EStG steuerfrei (bis 30 kWp)?"),
     ],
   },

@@ -9,7 +9,7 @@
 import { api, APIError } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import { documents, meter } from "~encore/clients";
-import { and, asc, desc, eq, gte, inArray, isNull as sqlIsNull, lte } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull as sqlIsNull } from "drizzle-orm";
 
 import { requirePermission } from "../user/auth-handler";
 import db from "../db/database";
@@ -18,21 +18,23 @@ import {
   financeBusinessAsset,
   financeBusinessDocument,
   financeBusinessParcel,
-  financeTag,
-  financeTagTransaction,
-  financeTransaction,
   type BusinessAssetKind,
   type BusinessDocumentTarget,
   type BusinessKind,
+  type BusinessOperator,
   type BusinessTaxSection,
   type EuerLineDefinition,
   type ParcelUsage,
   type PvTaxOverride,
 } from "../db/schema";
-import { readableFinanceAccountIds } from "./account-acl";
-import { depreciationOfYear, depreciationSchedule, type DepreciationYear } from "./depreciation";
-import { buildEuer, defaultBookingTag, defaultDocumentCategory, defaultEuerLines, type EuerBooking, type EuerReport } from "./euer";
+import { hasFinanceAdmin } from "./account-acl";
+import { loadBusinessBelege, type BusinessBelegeView } from "./business-belege";
+import { type DepreciationYear } from "./depreciation";
+import { defaultBookingTag, defaultDocumentCategory, defaultEuerLines, type EuerReport } from "./euer";
+import { EUER_POSITIONS, euerForm, findPosition } from "./euer-form";
+import { loadEuer } from "./euer-load";
 import { createEuerPdf } from "./euer-pdf";
+import { FARM_YEAR_STARTS, depreciationOfFiscalYear, fiscalPeriod, fiscalSchedule, fiscalYearOf, type FiscalPeriod } from "./fiscal-year";
 import { pvTaxStatus, type PvTaxStatus } from "./pv";
 
 console.log("[boot] finance/businesses.ts: all imports resolved");
@@ -57,6 +59,12 @@ export interface BusinessView {
   pv_capacity_kwp: string | null;
   pv_commissioned_on: string | null;
   pv_tax_override: PvTaxOverride | null;
+  /** First month of the Wirtschaftsjahr: 1 = calendar year, 7 = July to June (farms only). */
+  fiscal_year_start: number;
+  /** Who runs it: the tax return takes the profit there. */
+  operator: BusinessOperator;
+  /** Kleinunternehmer (§ 19 UStG); null = not said yet. */
+  small_business: boolean | null;
   asset_count: number;
   parcel_count: number;
   created_at: string;
@@ -158,8 +166,13 @@ function text(value: unknown, field: string, required = false): string | null {
   return s;
 }
 
-function currentYear(): number {
-  return new Date().getFullYear();
+function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/** The requested Wirtschaftsjahr, or the running one. */
+function yearOr(year: number | undefined, start: number): number {
+  return Number.isInteger(year) && year! >= 1990 && year! <= 2100 ? year! : fiscalYearOf(today(), start);
 }
 
 async function counts(ids: number[]): Promise<Map<number, { assets: number; parcels: number }>> {
@@ -178,16 +191,17 @@ function toBusiness(row: BusinessRow, c: { assets: number; parcels: number }): B
     id: row.id, owner_user_id: row.owner_user_id, name: row.name, kind: row.kind, tax_section: row.tax_section, notes: row.notes,
     booking_tag: row.booking_tag, document_category: row.document_category, euer_lines: row.euer_lines,
     pv_capacity_kwp: row.pv_capacity_kwp, pv_commissioned_on: row.pv_commissioned_on, pv_tax_override: row.pv_tax_override,
+    fiscal_year_start: row.fiscal_year_start, operator: row.operator, small_business: row.small_business,
     asset_count: c.assets, parcel_count: c.parcels, created_at: row.created_at, updated_at: row.updated_at,
   };
 }
 
-function toAsset(row: typeof financeBusinessAsset.$inferSelect, year: number): AssetView {
+function toAsset(row: typeof financeBusinessAsset.$inferSelect, year: number, start: number): AssetView {
   return {
     id: row.id, business_id: row.business_id, name: row.name, kind: row.kind, acquisition_date: row.acquisition_date,
     acquisition_cost: row.acquisition_cost, afa_rate_pct: row.afa_rate_pct, afa_start_date: row.afa_start_date,
     disposal_date: row.disposal_date, disposal_proceeds: row.disposal_proceeds, notes: row.notes,
-    depreciation: depreciationOfYear(row, year),
+    depreciation: depreciationOfFiscalYear(row, year, start),
   };
 }
 
@@ -228,6 +242,23 @@ export interface BusinessInput {
   pv_capacity_kwp?: string | number | null;
   pv_commissioned_on?: string | null;
   pv_tax_override?: PvTaxOverride | null;
+  /** First month of the Wirtschaftsjahr; only a farm's may differ from the calendar year. */
+  fiscal_year_start?: number;
+  operator?: BusinessOperator;
+  small_business?: boolean | null;
+}
+
+const OPERATORS: readonly BusinessOperator[] = ["self", "spouse", "joint"];
+
+/** A farm's year starts in one of the months the law allows; every other business follows the calendar year here. */
+function yearStart(value: number | undefined, kind: BusinessKind, current?: number): number {
+  if (kind !== "landwirtschaft") {
+    if (value !== undefined && value !== 1) throw APIError.invalidArgument("fiscal_year_start: only a farm may have a Wirtschaftsjahr other than the calendar year");
+    return 1;
+  }
+  const start = value ?? current ?? 7;
+  if (!FARM_YEAR_STARTS.includes(start)) throw APIError.invalidArgument(`fiscal_year_start must be one of ${FARM_YEAR_STARTS.join(", ")}`);
+  return start;
 }
 
 function kwp(value: unknown): string | null {
@@ -271,7 +302,9 @@ function euerLines(value: unknown): EuerLineDefinition[] {
     const tags = Array.isArray(l.tags)
       ? [...new Set(l.tags.map((t) => String(t ?? "").trim()).filter((t) => t.length > 0 && t.length <= 100))]
       : [];
-    return { name, kind, tags, form_line: text(l.form_line, `euer_lines[${i}].form_line`) };
+    const position = text(l.position, `euer_lines[${i}].position`);
+    if (position !== null && findPosition(position)?.kind !== kind) throw APIError.invalidArgument(`euer_lines[${i}].position "${position}" is no ${kind} position of the Anlage EÜR`);
+    return { name, kind, tags, form_line: text(l.form_line, `euer_lines[${i}].form_line`), position };
   });
 }
 
@@ -298,6 +331,9 @@ export const createBusiness = api(
       pv_capacity_kwp: kwp(req.pv_capacity_kwp),
       pv_commissioned_on: isoDate(req.pv_commissioned_on, "pv_commissioned_on"),
       pv_tax_override: pvOverride(req.pv_tax_override),
+      fiscal_year_start: yearStart(req.fiscal_year_start, kind),
+      operator: oneOf(req.operator, OPERATORS, "operator", "self"),
+      small_business: req.small_business ?? null,
     }).returning();
     return toBusiness(row!, { assets: 0, parcels: 0 });
   },
@@ -305,18 +341,20 @@ export const createBusiness = api(
 
 export const getBusiness = api(
   { expose: true, method: "GET", path: "/finance/businesses/:id", auth: true },
-  async ({ id, year }: { id: number; year?: number }): Promise<{ business: BusinessView; year: number; assets: AssetView[]; parcels: ParcelView[]; totals: { acquisition_cost: string; afa: string; book_value: string; annual_rent: string; area_m2: number }; pv: PvView | null }> => {
+  async ({ id, year }: { id: number; year?: number }): Promise<{ business: BusinessView; year: number; period: FiscalPeriod; assets: AssetView[]; parcels: ParcelView[]; totals: { acquisition_cost: string; afa: string; book_value: string; annual_rent: string; area_m2: number }; pv: PvView | null }> => {
     const c = caller();
     const row = await loadBusiness(c, id);
-    const y = Number.isInteger(year) && year! >= 1990 && year! <= 2100 ? year! : currentYear();
-    const assets = (await db.select().from(financeBusinessAsset).where(eq(financeBusinessAsset.business_id, id)).orderBy(asc(financeBusinessAsset.acquisition_date), asc(financeBusinessAsset.id))).map((a) => toAsset(a, y));
+    const start = row.fiscal_year_start;
+    const y = yearOr(year, start);
+    const assets = (await db.select().from(financeBusinessAsset).where(eq(financeBusinessAsset.business_id, id)).orderBy(asc(financeBusinessAsset.acquisition_date), asc(financeBusinessAsset.id))).map((a) => toAsset(a, y, start));
     const parcels = (await db.select().from(financeBusinessParcel).where(eq(financeBusinessParcel.business_id, id)).orderBy(asc(financeBusinessParcel.gemarkung), asc(financeBusinessParcel.flurstueck))).map(toParcel);
-    const held = assets.filter((a) => !a.disposal_date || a.disposal_date.slice(0, 4) >= String(y));
+    const held = assets.filter((a) => !a.disposal_date || fiscalYearOf(a.disposal_date, start) >= y);
     const sum = (xs: string[]) => (xs.reduce((acc, x) => acc + Math.round(Number(x) * 100), 0) / 100).toFixed(2);
     const n = await counts([id]);
     return {
       business: toBusiness(row, n.get(id)!),
       year: y,
+      period: fiscalPeriod(y, start),
       assets,
       parcels,
       totals: {
@@ -349,6 +387,9 @@ export const updateBusiness = api(
       pv_capacity_kwp: req.pv_capacity_kwp === undefined ? row.pv_capacity_kwp : kwp(req.pv_capacity_kwp),
       pv_commissioned_on: req.pv_commissioned_on === undefined ? row.pv_commissioned_on : isoDate(req.pv_commissioned_on, "pv_commissioned_on"),
       pv_tax_override: req.pv_tax_override === undefined ? row.pv_tax_override : pvOverride(req.pv_tax_override),
+      fiscal_year_start: yearStart(req.fiscal_year_start, kind, row.kind === "landwirtschaft" ? row.fiscal_year_start : undefined),
+      operator: req.operator === undefined ? row.operator : oneOf(req.operator, OPERATORS, "operator"),
+      small_business: req.small_business === undefined ? row.small_business : req.small_business,
       updated_at: new Date().toISOString(),
     }).where(eq(financeBusiness.id, id)).returning();
     const n = await counts([id]);
@@ -407,69 +448,17 @@ async function pvView(row: BusinessRow, year: number): Promise<PvView> {
 
 // ── EÜR ──────────────────────────────────────────────────────────────────────
 
-/** Loads the bookings of the year carrying the business's tag, with every tag they carry. */
-async function euerBookings(c: Caller, tag: string | null, year: number): Promise<EuerBooking[]> {
-  if (!tag) return [];
-  const auth = getAuthData()!;
-  const readable = await readableFinanceAccountIds(auth);
-  if (readable !== null && readable.length === 0) return [];
-  const rows = await db
-    .select({
-      id: financeTransaction.id,
-      booking_date: financeTransaction.booking_date,
-      counterparty: financeTransaction.counterparty,
-      purpose: financeTransaction.purpose,
-      amount: financeTransaction.amount,
-      is_tax_relevant: financeTransaction.is_tax_relevant,
-    })
-    .from(financeTagTransaction)
-    .innerJoin(financeTag, eq(financeTag.id, financeTagTransaction.tag_id))
-    .innerJoin(financeTransaction, eq(financeTransaction.id, financeTagTransaction.transaction_id))
-    .where(and(
-      eq(financeTag.name, tag),
-      gte(financeTransaction.booking_date, `${year}-01-01`),
-      lte(financeTransaction.booking_date, `${year}-12-31`),
-      ...(readable === null ? [] : [inArray(financeTransaction.account_id, readable)]),
-    ));
-  const ids = [...new Set(rows.map((r) => r.id))];
-  const tagRows = ids.length
-    ? await db.select({ transaction_id: financeTagTransaction.transaction_id, name: financeTag.name })
-      .from(financeTagTransaction)
-      .innerJoin(financeTag, eq(financeTag.id, financeTagTransaction.tag_id))
-      .where(inArray(financeTagTransaction.transaction_id, ids))
-    : [];
-  const tags = new Map<number, string[]>();
-  for (const t of tagRows) tags.set(t.transaction_id, [...(tags.get(t.transaction_id) ?? []), t.name]);
-  const seen = new Set<number>();
-  const out: EuerBooking[] = [];
-  for (const r of rows) {
-    if (seen.has(r.id)) continue;
-    seen.add(r.id);
-    out.push({
-      id: r.id, booking_date: r.booking_date.slice(0, 10), counterparty: r.counterparty, purpose: r.purpose, amount: r.amount,
-      tags: tags.get(r.id) ?? [], is_tax_relevant: r.is_tax_relevant,
-    });
-  }
-  void c;
-  return out;
-}
-
 async function euerOf(c: Caller, id: number, year: number | undefined): Promise<EuerReport> {
   const row = await loadBusiness(c, id);
-  const y = Number.isInteger(year) && year! >= 1990 && year! <= 2100 ? year! : currentYear();
-  const assets = await db.select().from(financeBusinessAsset).where(eq(financeBusinessAsset.business_id, id)).orderBy(asc(financeBusinessAsset.id));
-  const afa = assets
-    .map((a) => ({ asset_id: a.id, name: a.name, afa: Math.round(Number(depreciationOfYear(a, y).afa) * 100) }))
-    .filter((a) => a.afa !== 0);
-  const bookings = await euerBookings(c, row.booking_tag, y);
-  const report = buildEuer({ year: y, business: row.name, tag: row.booking_tag, lines: row.euer_lines, bookings, afa });
+  const y = yearOr(year, row.fiscal_year_start);
+  const report = await loadEuer({ userId: c.userId, financeAdmin: hasFinanceAdmin(getAuthData()!) }, row, y, today());
   if (row.kind === "photovoltaik") {
     const pv = await pvView(row, y);
     report.tax_exempt = { exempt: pv.status.exempt, reason: pv.status.reason };
-    if (pv.status.exempt === true) report.hints.unshift(`Steuerfrei: ${pv.status.reason} The figures below are for information; nothing goes into Anlage G or Anlage EÜR.`);
+    if (pv.status.exempt === true) report.hints.unshift(`Steuerfrei: ${pv.status.reason} Die Zahlen dienen nur der Information; nichts davon gehört in die Anlage G oder die Anlage EÜR.`);
     else if (pv.status.exempt === null) report.hints.unshift(pv.status.reason);
     if (pv.feed_in?.revenue_eur !== null && pv.feed_in?.revenue_eur !== undefined) {
-      report.hints.push(`Meters: feed-in of ${y} from the energy report ${pv.feed_in.revenue_eur.toFixed(2)} EUR${pv.feed_in.exported_kwh !== null ? ` for ${pv.feed_in.exported_kwh.toFixed(0)} kWh` : ""}${pv.feed_in.complete ? "" : " (readings incomplete)"}; compare with the income lines.`);
+      report.hints.push(`Zähler: Einspeisung ${y} laut Energiebericht ${pv.feed_in.revenue_eur.toFixed(2).replace(".", ",")} €${pv.feed_in.exported_kwh !== null ? ` für ${pv.feed_in.exported_kwh.toFixed(0)} kWh` : ""}${pv.feed_in.complete ? "" : " (Ablesungen unvollständig)"}; mit den Einnahmen vergleichen.`);
     }
   }
   return report;
@@ -478,6 +467,43 @@ async function euerOf(c: Caller, id: number, year: number | undefined): Promise<
 export const getBusinessEuer = api(
   { expose: true, method: "GET", path: "/finance/businesses/:id/euer", auth: true },
   async ({ id, year }: { id: number; year?: number }): Promise<EuerReport> => euerOf(caller(), id, year),
+);
+
+/** The positions of the Anlage EÜR a business's line can take, with the numbers of the year's (or nearest) Vordruck. */
+export const listEuerPositions = api(
+  { expose: true, method: "GET", path: "/finance/euer-positions", auth: true },
+  async ({ year }: { year?: number }): Promise<{ year: number; items: EuerPositionView[] }> => {
+    caller();
+    const form = euerForm(yearOr(year, 1));
+    return {
+      year: form.year,
+      items: EUER_POSITIONS.flatMap((p) => {
+        const place = form.places[p.key];
+        return place ? [{ key: p.key, kind: p.kind, label: p.label, line: place.line, kennzahl: place.kennzahl }] : [];
+      }),
+    };
+  },
+);
+
+export interface EuerPositionView {
+  key: string;
+  kind: "income" | "expense";
+  label: string;
+  line: number;
+  kennzahl: string;
+}
+
+/** The farm's Belege of a Wirtschaftsjahr, each against the bookings that pay it. */
+export const getBusinessBelege = api(
+  { expose: true, method: "GET", path: "/finance/businesses/:id/belege", auth: true },
+  async ({ id, year }: { id: number; year?: number }): Promise<BusinessBelegeView> => {
+    const c = caller();
+    const auth = getAuthData()!;
+    const row = await loadBusiness(c, id);
+    const y = yearOr(year, row.fiscal_year_start);
+    if (!auth.permissions.includes("documents.view")) return { year: y, belege: [], unassigned: 0 };
+    return loadBusinessBelege({ userId: c.userId, financeAdmin: hasFinanceAdmin(auth) }, row, y);
+  },
 );
 
 function slug(s: string): string {
@@ -506,7 +532,7 @@ export const businessEuerPdf = api.raw(
     res.statusCode = 200;
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Cache-Control", "no-store");
-    res.setHeader("Content-Disposition", `attachment; filename="euer-${slug(report.business)}-${report.year}.pdf"`);
+    res.setHeader("Content-Disposition", `attachment; filename="euer-${slug(report.business)}-${report.label.replace("/", "-")}.pdf"`);
     const pdf = createEuerPdf(report, new Date().toISOString().slice(0, 10));
     pdf.pipe(res);
     pdf.end();
@@ -553,7 +579,7 @@ export const createAsset = api(
   async ({ id, ...req }: AssetInput & { id: number }): Promise<AssetView> => {
     const c = caller();
     requireManage(c);
-    await loadBusiness(c, id);
+    const business = await loadBusiness(c, id);
     const kind = oneOf(req.kind, ASSET_KINDS, "kind");
     const [row] = await db.insert(financeBusinessAsset).values({
       business_id: id,
@@ -567,15 +593,15 @@ export const createAsset = api(
       disposal_proceeds: money(req.disposal_proceeds, "disposal_proceeds"),
       notes: text(req.notes, "notes"),
     }).returning();
-    return toAsset(row!, currentYear());
+    return toAsset(row!, yearOr(undefined, business.fiscal_year_start), business.fiscal_year_start);
   },
 );
 
 async function loadAsset(c: Caller, assetId: number) {
   const [row] = await db.select().from(financeBusinessAsset).where(eq(financeBusinessAsset.id, assetId)).limit(1);
   if (!row) throw APIError.notFound(`asset ${assetId} not found`);
-  await loadBusiness(c, row.business_id);
-  return row;
+  const business = await loadBusiness(c, row.business_id);
+  return { row, start: business.fiscal_year_start };
 }
 
 export const updateAsset = api(
@@ -583,7 +609,7 @@ export const updateAsset = api(
   async ({ assetId, ...req }: AssetInput & { assetId: number }): Promise<AssetView> => {
     const c = caller();
     requireManage(c);
-    const row = await loadAsset(c, assetId);
+    const { row, start } = await loadAsset(c, assetId);
     const kind = req.kind === undefined ? row.kind : oneOf(req.kind, ASSET_KINDS, "kind");
     const [updated] = await db.update(financeBusinessAsset).set({
       name: req.name === undefined ? row.name : text(req.name, "name", true)!,
@@ -597,7 +623,7 @@ export const updateAsset = api(
       notes: req.notes === undefined ? row.notes : text(req.notes, "notes"),
       updated_at: new Date().toISOString(),
     }).where(eq(financeBusinessAsset.id, assetId)).returning();
-    return toAsset(updated!, currentYear());
+    return toAsset(updated!, yearOr(undefined, start), start);
   },
 );
 
@@ -617,9 +643,9 @@ export const getAssetSchedule = api(
   { expose: true, method: "GET", path: "/finance/business-assets/:assetId/schedule", auth: true },
   async ({ assetId, until_year }: { assetId: number; until_year?: number }): Promise<{ asset: AssetView; rows: DepreciationYear[] }> => {
     const c = caller();
-    const row = await loadAsset(c, assetId);
-    const until = Number.isInteger(until_year) && until_year! >= 1990 && until_year! <= 2100 ? until_year! : currentYear();
-    return { asset: toAsset(row, until), rows: depreciationSchedule(row, until) };
+    const { row, start } = await loadAsset(c, assetId);
+    const until = yearOr(until_year, start);
+    return { asset: toAsset(row, until, start), rows: fiscalSchedule(row, until, start) };
   },
 );
 

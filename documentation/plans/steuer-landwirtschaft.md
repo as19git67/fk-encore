@@ -1,0 +1,82 @@
+# Land- und Forstwirtschaft in der Steuererklärung (Anlage L, Anlage EÜR)
+
+Status: implemented. The plan is in English, like the other tax plans.
+
+## Problem
+
+A farm in the app (`betriebe-euer.md`) had an EÜR per calendar year, in lines
+the user named, with a free-text form line. Three things kept it apart from
+the tax return:
+
+- A farm's profit is determined for its Wirtschaftsjahr, by default 1 July to
+  30 June (§ 4a Abs. 1 Nr. 1 EStG), and split by months over the two calendar
+  years (Abs. 2 Nr. 1). A calendar-year EÜR is the wrong period.
+- Nothing said which Zeile and Kennzahl of the Anlage EÜR or the Anlage L an
+  amount goes to, and the Ausfüllhilfe listed the business without a value.
+- Documents under `anlage-l` and `betriebsausgaben-l` had no evidence kind:
+  nothing was read from them and nothing compared.
+
+## Decisions
+
+- **The Wirtschaftsjahr is a field of the business** (`fiscal_year_start`, a
+  month). A farm starts in July, and may take the years § 8c EStDV allows
+  (May, September, October) or the calendar year. Every other business stays
+  on the calendar year. A Wirtschaftsjahr is named by the year it begins in;
+  the page, the PDF and the assistant say "2025/2026".
+- **The profit still comes from bookings plus AfA.** A Beleg of the farm never
+  feeds the form, or every payment would count twice. It is compared with the
+  bookings instead.
+- **Nothing is guessed on the form.** The app suggests a position from a
+  line's wording; the user's choice wins. What the wording leaves open (a
+  hunting lease, which may or may not be taxed) has no line until the user
+  picks one, and the page says so.
+- **Who runs the business decides whose profit it is** (`operator`: self,
+  spouse, or both with half each). A business of the spouse gives no value in
+  a return of one person.
+
+## How it works
+
+**Wirtschaftsjahr** (`finance/fiscal-year.ts`): period and label, the year a
+day falls in, the depreciation schedule by Wirtschaftsjahr, and
+`calendarShares`. The return of year Y takes of a July farm 6/12 of the
+Wirtschaftsjahr that ended in Y and 6/12 of the one that began in Y. Without
+a `year` the endpoints answer for the running Wirtschaftsjahr.
+
+**Anlage EÜR** (`finance/euer-form.ts`): positions with a stable key, and the
+Zeile and Kennzahl per year of the form. A year without its own table borrows
+the nearest and is marked (`exact: false`). A Kleinunternehmer's income all
+goes to Zeile 12. `buildEuerForm` gathers the business's lines, the AfA per
+asset kind, disposals and residual values by position.
+
+**Anlage L** (`documents/tax-business-profit.ts`): the two shares become
+answers with `origin: "business"` on `l.gewinn_wj_vorjahr` (Zeile 7, Kz 10/11)
+and `l.gewinn_wj_laufend` (Zeile 8, Kz 12/13), each with how it came about
+("6/12 von … Gewinn 2024/2025"). A Wirtschaftsjahr that is still running is
+marked as provisional. Only the user's own farms count, and only for a caller
+who may read bookings. A farm with no booking and no AfA gives no value.
+
+**Belege** (`finance/business-belege.ts`): six evidence kinds — lease, lease
+statement, Grundsteuerbescheid, contribution notice of the SVLFG, insurance,
+invoice. Their amount is compared with linked bookings first, then with one
+booking of the amount, then with 2, 4 or 12 equal instalments: booked, partly
+booked, or no booking found. One booking answers for one Beleg. A Beleg
+belongs to the farm it is linked to, or to the only farm; with several farms
+an unlinked one is counted and never assigned.
+
+**Guided walk**: the block "Betriebe" lists each farm's share of the year and
+proposes its gate from the farms in the app.
+
+Migration 0351 adds the fields, puts existing farms on July to June, and
+clears the "no evidence kind" readings of farm documents, so "Belegwerte
+nachlesen" (Dokumente › Einstellungen › Verarbeitung) reads them.
+
+## Sources and limits
+
+- Lines and Kennzahlen: Anlage EÜR and Anlage L 2025. The 2026 forms are a
+  new table each once they are published and checked.
+- The columns of the Anlage L (Kz 10/12 for the taxpayer, 11/13 for the
+  spouse) follow the usual order of the forms.
+- Profits from selling or giving up the farm (§ 14 EStG) are not split by
+  months; the app does not separate them, the user has to.
+- Not covered: § 13a EStG (Durchschnittssätze), Tarifermäßigung § 32c, the
+  Anlage AVEÜR as a form of its own.

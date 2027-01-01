@@ -1,6 +1,9 @@
 /**
  * The Einnahmen-Überschuss-Rechnung of one business for one year
  * (documentation/plans/betriebe-euer.md, stage 2), as a pure function.
+ * The year is the business's Wirtschaftsjahr, named by the year it begins
+ * in (finance/fiscal-year.ts); each line goes to a position of the Anlage
+ * EÜR (finance/euer-form.ts).
  *
  * The bookings of the year that carry the business's tag are sorted into
  * the lines of the Anlage EÜR by their other tags: a booking goes to the
@@ -20,6 +23,8 @@
  */
 
 import type { EuerLineDefinition, EuerLineKind } from "../db/schema";
+import { afaPosition, buildEuerForm, findPosition, suggestPosition, type EuerFormView } from "./euer-form";
+import { fiscalPeriod, type FiscalPeriod } from "./fiscal-year";
 import { cents } from "./grouped-report";
 
 export interface EuerBooking {
@@ -38,12 +43,17 @@ export interface EuerAssetAfa {
   name: string;
   /** Cents. */
   afa: number;
+  /** The asset's kind, which decides the AfA line of the form. */
+  kind?: string;
 }
 
 export interface EuerLine {
   name: string;
   kind: EuerLineKind;
   form_line: string | null;
+  /** Position of the Anlage EÜR: the user's choice, else the app's suggestion. */
+  position: string | null;
+  position_suggested: boolean;
   tags: string[];
   count: number;
   /** Cents, positive in the line's own direction (income in, expense out). */
@@ -54,7 +64,16 @@ export interface EuerLine {
 }
 
 export interface EuerReport {
+  /** The calendar year the Wirtschaftsjahr begins in. */
   year: number;
+  /** The Wirtschaftsjahr: YYYY-MM-DD, and "2025" or "2025/2026". */
+  from: string;
+  to: string;
+  label: string;
+  /** The Wirtschaftsjahr has not ended yet: every figure is so far. */
+  provisional: boolean;
+  /** The amounts by line of the Anlage EÜR. */
+  form: EuerFormView;
   business: string;
   tag: string | null;
   income: EuerLine[];
@@ -87,11 +106,23 @@ export function buildEuer(input: {
   lines: EuerLineDefinition[];
   bookings: EuerBooking[];
   afa: EuerAssetAfa[];
+  /** The Wirtschaftsjahr; the calendar year when left out. */
+  period?: FiscalPeriod;
+  kind?: string;
+  /** Kleinunternehmer (§ 19 UStG); null when not said. */
+  smallBusiness?: boolean | null;
+  /** Names of the assets disposed of in the Wirtschaftsjahr. */
+  disposed?: string[];
+  /** YYYY-MM-DD; without it the year counts as ended. */
+  today?: string;
 }): EuerReport {
+  const period = input.period ?? fiscalPeriod(input.year, 1);
+  const traits = { kind: input.kind ?? "", small_business: input.smallBusiness ?? null };
   const lines: EuerLine[] = input.lines.map((l) => ({
     name: l.name,
     kind: l.kind,
     form_line: l.form_line ?? null,
+    ...positionOf(l, traits),
     tags: l.tags,
     count: 0,
     sum: 0,
@@ -102,8 +133,8 @@ export function buildEuer(input: {
   for (const line of lines) {
     for (const tag of line.tags) if (!byTag.has(norm(tag))) byTag.set(norm(tag), line);
   }
-  const otherIncome: EuerLine = { name: OTHER_INCOME, kind: "income", form_line: null, tags: [], count: 0, sum: 0, bookings: [], other: true };
-  const otherExpenses: EuerLine = { name: OTHER_EXPENSES, kind: "expense", form_line: null, tags: [], count: 0, sum: 0, bookings: [], other: true };
+  const otherIncome: EuerLine = { name: OTHER_INCOME, kind: "income", form_line: null, position: traits.small_business ? "einnahmen_kleinunternehmer" : null, position_suggested: true, tags: [], count: 0, sum: 0, bookings: [], other: true };
+  const otherExpenses: EuerLine = { name: OTHER_EXPENSES, kind: "expense", form_line: null, position: "uebrige", position_suggested: true, tags: [], count: 0, sum: 0, bookings: [], other: true };
 
   const sorted = [...input.bookings].sort((a, b) => a.booking_date.localeCompare(b.booking_date) || a.id - b.id);
   let unflagged = 0;
@@ -127,17 +158,40 @@ export function buildEuer(input: {
   const totalIncome = income.reduce((s, l) => s + l.sum, 0);
   const totalExpenses = expenses.reduce((s, l) => s + l.sum, 0) + afaSum;
 
+  const provisional = input.today !== undefined && input.today <= period.to;
+  const form = buildEuerForm(input.year, [
+    ...[...income, ...expenses].map((l) => ({ name: l.name, position: l.position, cents: l.sum })),
+    ...input.afa.map((a) => ({ name: a.name, position: afaPosition(a.kind ?? "sonstiges"), cents: a.afa })),
+  ]);
+
+  const n = (count: number) => (count === 1 ? "1 Buchung" : `${count} Buchungen`);
+  const year = input.period && period.label !== String(input.year) ? `im Wirtschaftsjahr ${period.label}` : String(input.year);
   const hints: string[] = [];
-  if (!input.tag) hints.push("The business has no booking tag yet; no booking can belong to it until one is set.");
-  if (input.tag && !input.bookings.length) hints.push(`No booking of ${input.year} carries the tag "${input.tag}".`);
-  if (otherIncome.count) hints.push(`${otherIncome.count} booking(s) went to "${OTHER_INCOME}": no line names one of their tags.`);
-  if (otherExpenses.count) hints.push(`${otherExpenses.count} booking(s) went to "${OTHER_EXPENSES}": no line names one of their tags.`);
-  if (unflagged) hints.push(`${unflagged} booking(s) of the business are not flagged tax-relevant.`);
+  if (!input.tag) hints.push("Der Betrieb hat noch keinen Buchungs-Tag; ohne ihn gehört keine Buchung zu ihm.");
+  if (input.tag && !input.bookings.length) hints.push(`Keine Buchung ${year} trägt den Tag „${input.tag}“.`);
+  if (provisional) hints.push(`Das Wirtschaftsjahr endet erst am ${germanDate(period.to)}: Einnahmen und Ausgaben sind der Stand bis heute, die AfA zählt schon für das ganze Jahr.`);
+  if (otherIncome.count) hints.push(`${n(otherIncome.count)} unter „${OTHER_INCOME}“: keine Zeile nennt einen ihrer Tags.`);
+  if (otherExpenses.count) hints.push(`${n(otherExpenses.count)} unter „${OTHER_EXPENSES}“: keine Zeile nennt einen ihrer Tags.`);
+  if (unflagged) hints.push(`${n(unflagged)} des Betriebs ${unflagged === 1 ? "ist" : "sind"} nicht als steuerrelevant markiert.`);
   const negative = [...income, ...expenses].filter((l) => l.sum < 0);
-  for (const l of negative) hints.push(`"${l.name}" sums to a negative amount: its bookings mostly run against the line's direction.`);
+  for (const l of negative) hints.push(`„${l.name}“ ergibt einen negativen Betrag: die Buchungen laufen überwiegend gegen die Richtung der Zeile.`);
+  if (form.open.length) hints.push(`Noch keine Zeile der Anlage EÜR: ${form.open.map((o) => `„${o.name}“`).join(", ")}. Wähle sie unter „Zeilen“.`);
+  if (traits.small_business === null && totalIncome > 0 && input.kind === "landwirtschaft") {
+    hints.push("Ob der Betrieb Kleinunternehmer ist (§ 19 UStG), steht noch nicht fest: dann gehören alle Einnahmen in Zeile 12 statt in die Zeilen 14 bis 16.");
+  }
+  if (input.disposed?.length) hints.push(`Verkauft in diesem Jahr: ${input.disposed.join(", ")}. Erlös und Restbuchwert sind nicht enthalten; ein Veräußerungsgewinn wird nicht auf zwei Kalenderjahre verteilt.`);
+  const edge = sorted.filter((b) => nearTurn(b.booking_date, period));
+  if (period.label !== String(input.year) && edge.length) {
+    hints.push(`${n(edge.length)} innerhalb von zehn Tagen nach Beginn oder vor Ende des Wirtschaftsjahres: regelmäßig wiederkehrende Zahlungen zählen in dem Jahr, zu dem sie gehören (§ 11 EStG).`);
+  }
 
   return {
     year: input.year,
+    from: period.from,
+    to: period.to,
+    label: period.label,
+    provisional,
+    form,
     business: input.business,
     tag: input.tag,
     income,
@@ -150,6 +204,21 @@ export function buildEuer(input: {
     unflagged,
     hints,
   };
+}
+
+const germanDate = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
+
+/** Within the ten days § 11 Abs. 1 Satz 2 EStG calls "kurze Zeit" of the period's first or last day. */
+function nearTurn(date: string, p: FiscalPeriod): boolean {
+  const days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
+  return days(p.from, date) < 10 || days(date, p.to) < 10;
+}
+
+/** The user's position, else a suggestion. */
+function positionOf(line: EuerLineDefinition, traits: { kind: string; small_business: boolean | null }): { position: string | null; position_suggested: boolean } {
+  const chosen = findPosition(line.position);
+  if (chosen?.kind === line.kind) return { position: chosen.key, position_suggested: false };
+  return { position: suggestPosition(line, traits), position_suggested: true };
 }
 
 /** The lines a new business starts with; the user edits them on the page. */

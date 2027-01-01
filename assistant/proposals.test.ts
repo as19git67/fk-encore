@@ -278,7 +278,8 @@ describe("write tools", () => {
 
   it("proposes the EÜR of a business as a PDF and stores it as a document", async () => {
     clients.finance.getBusinessEuer.mockResolvedValue({
-      year: 2025, business: "Landwirtschaft Musterhof", tag: "Landwirtschaft",
+      year: 2025, from: "2025-01-01", to: "2025-12-31", label: "2025", provisional: false, business: "Landwirtschaft Musterhof", tag: "Landwirtschaft",
+      form: { year: 2025, exact: true, source: "Anlage EÜR 2025", rows: [], open: [], total_income: { line: 23, kennzahl: "159" }, total_expenses: { line: 75, kennzahl: "199" }, result: { line: 97, kennzahl: "219" } },
       income: [{ name: "Pachteinnahmen", kind: "income", form_line: null, count: 2, sum: 86000, other: false, bookings: [{ id: 1, booking_date: "2025-03-01", counterparty: "Beispiel Agrar GbR", purpose: "Pacht", amount: "430.00" }] }],
       expenses: [], afa: { sum: 240000, assets: [{ asset_id: 7, name: "Stall", afa: 240000 }] },
       total_income: 86000, total_expenses: 240000, result: -154000, booking_count: 2, unflagged: 0, hints: [],

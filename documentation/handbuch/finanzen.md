@@ -1783,7 +1783,9 @@ Photovoltaik) mit Art, Buchungs-Tag und Jahresergebnis.
 Detailseite mit Jahr-Auswahl, Karten „Stammdaten“ (Name, Art,
 Buchungs-Tag, bei Photovoltaik Leistung in kWp, Inbetriebnahme und
 Status nach § 3 Nr. 72 EStG mit Override), „Anlagegüter“, „EÜR“,
-„Flächen“ und „Dokumente“.
+bei Landwirtschaft „Belege“, dann „Flächen“ und „Dokumente“. Ein
+landwirtschaftlicher Betrieb rechnet nach seinem Wirtschaftsjahr (ab Werk
+Juli bis Juni), alle anderen nach dem Kalenderjahr.
 
 ### FIN-BTD-01 Stammdaten bearbeiten oder Betrieb löschen
 
@@ -1791,7 +1793,10 @@ Status nach § 3 Nr. 72 EStG mit Override), „Anlagegüter“, „EÜR“,
 - **Recht:** `finance.view`
 - **Vorbedingung:** keine
 - **Schritte:**
-  1. Stift: Dialog mit den Stammdaten, „Speichern“.
+  1. Stift: Dialog mit den Stammdaten, „Speichern“. „Wirtschaftsjahr“ (nur
+     Landwirtschaft) legt den Beginn fest, „Betreiber“, bei wem der Gewinn
+     in der Steuererklärung steht, „Kleinunternehmer“, ob alle Einnahmen in
+     Zeile 12 der Anlage EÜR gehören.
   2. Papierkorb: Rückfrage mit Namen bestätigen.
 - **Ergebnis:** Werte gespeichert bzw. Betrieb mit Anlagegütern, Flächen
   und Verknüpfungen gelöscht; die Buchungen bleiben.
@@ -1805,7 +1810,9 @@ Status nach § 3 Nr. 72 EStG mit Override), „Anlagegüter“, „EÜR“,
 - **Vorbedingung:** keine
 - **Schritte:**
   1. Jahr wählen.
-- **Ergebnis:** EÜR, AfA und Einspeisung zeigen dieses Jahr.
+- **Ergebnis:** EÜR, AfA, Belege und Einspeisung zeigen dieses Jahr. Bei
+  Landwirtschaft heißt es „2025/2026“; ohne Wahl steht das laufende
+  Wirtschaftsjahr da.
 - **Fehler und Grenzfälle:** keine
 - **Test:** –
 
@@ -1842,11 +1849,17 @@ Status nach § 3 Nr. 72 EStG mit Override), „Anlagegüter“, „EÜR“,
 - **Vorbedingung:** Buchungen mit dem Buchungs-Tag des Betriebs
 - **Schritte:**
   1. „Zeilen“: Dialog, der die weiteren Tags den Zeilen der Anlage EÜR
-     zuordnet; Rest fällt unter „Sonstige“; „Speichern“.
+     zuordnet; Rest fällt unter „Sonstige“. Die Zeile des Vordrucks
+     schlägt die App vor, eine andere lässt sich wählen; „Speichern“.
   2. „PDF“: erzeugt die EÜR des Jahres als PDF.
 - **Ergebnis:** Tabelle mit Betriebseinnahmen, -ausgaben, AfA und
-  Ergebnis; PDF zum Herunterladen oder Ablegen.
-- **Fehler und Grenzfälle:** Bei steuerfreier Photovoltaik (§ 3 Nr. 72)
+  Ergebnis; darunter „Anlage EÜR nach Zeilen“ mit Zeile, Kennzahl und
+  Betrag zum Abtippen; PDF zum Herunterladen oder Ablegen. Der Gewinn
+  eines landwirtschaftlichen Betriebs steht anteilig in der Ausfüllhilfe
+  unter Anlage L (Zeile 7 und 8).
+- **Fehler und Grenzfälle:** Ein laufendes Wirtschaftsjahr ist als
+  vorläufig markiert. Fehlt der Vordruck des Jahres, gelten die Zeilen des
+  nächstliegenden, mit Hinweis. Bei steuerfreier Photovoltaik (§ 3 Nr. 72)
   steht die EÜR nur zur Information, mit Hinweis.
 - **Test:** –
 
@@ -1888,6 +1901,21 @@ Status nach § 3 Nr. 72 EStG mit Override), „Anlagegüter“, „EÜR“,
 - **Ergebnis:** Dokument steht in der Karte mit Bezug; die Dokumentseite
   zeigt den Betrieb unter „Verwandte Dokumente“.
 - **Fehler und Grenzfälle:** keine
+- **Test:** –
+
+### FIN-BTD-09 Belege mit den Buchungen vergleichen
+
+- **Wo:** Abschnitt „Belege“ (nur Landwirtschaft)
+- **Recht:** `finance.view` und `documents.view`
+- **Vorbedingung:** Belege des Betriebs sind gelesen (ältere über
+  „Belegwerte nachlesen“ unter Dokumente › Einstellungen › Verarbeitung)
+- **Schritte:**
+  1. Abschnitt lesen; ein Tipp auf den Titel öffnet das Dokument.
+- **Ergebnis:** je Beleg Betrag und „gebucht“, „teilweise gebucht“ oder
+  „keine Buchung gefunden“. In den Gewinn zählen nur die Buchungen.
+- **Fehler und Grenzfälle:** Bei mehreren landwirtschaftlichen Betrieben
+  zählt ein nicht verknüpfter Beleg zu keinem; der Abschnitt nennt die
+  Anzahl.
 - **Test:** –
 
 ---
@@ -2305,6 +2333,7 @@ fertig, fehlgeschlagen).
 | FIN-BTD-06 | Photovoltaik | view | – |
 | FIN-BTD-07 | Fläche anlegen, bearbeiten, löschen | view | – |
 | FIN-BTD-08 | Dokument verknüpfen oder lösen | view | – |
+| FIN-BTD-09 | Belege mit den Buchungen vergleichen | view | – |
 | FIN-FSA-01 | Jahr wählen und Stand lesen | view | – |
 | FIN-FSA-02 | Auftrag anlegen, bearbeiten oder löschen | view | – |
 | FIN-FSA-03 | Ab einem Jahr ändern | view | – |

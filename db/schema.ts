@@ -5531,9 +5531,14 @@ export interface EuerLineDefinition {
   kind: EuerLineKind;
   /** User tags; a booking carrying one of them belongs to this line. */
   tags: string[];
-  /** The line of the official form, as the user wants it printed ("Zeile 14"). */
+  /** Free text from before the lines had a position ("Zeile 14"); printed while `position` is unset. */
   form_line?: string | null;
+  /** The position of the Anlage EÜR (key of finance/euer-form.ts); null lets the app suggest one. */
+  position?: string | null;
 }
+
+/** Who runs a business, as its owner sees the household: the tax return takes the profit there. */
+export type BusinessOperator = "self" | "spouse" | "joint";
 
 export const financeBusiness = pgTable(
   "finance_business",
@@ -5555,6 +5560,11 @@ export const financeBusiness = pgTable(
     pv_commissioned_on: date("pv_commissioned_on", { mode: "string" }),
     /** Overrides the derived § 3 Nr. 72 EStG status; null derives it from capacity and year. */
     pv_tax_override: text("pv_tax_override").$type<PvTaxOverride>(),
+    /** First month of the Wirtschaftsjahr (§ 4a EStG); 1 = the calendar year, 7 = July to June. */
+    fiscal_year_start: integer("fiscal_year_start").notNull().default(1),
+    operator: text("operator").$type<BusinessOperator>().notNull().default("self"),
+    /** Kleinunternehmer (§ 19 UStG); null = not said yet. */
+    small_business: boolean("small_business"),
     created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
     updated_at: timestamp("updated_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
   },

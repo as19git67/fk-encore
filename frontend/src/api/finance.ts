@@ -3072,7 +3072,55 @@ export interface EuerLineDefinition {
   name: string
   kind: EuerLineKind
   tags: string[]
+  /** Free text from before the lines had a position. */
   form_line?: string | null
+  /** Position of the Anlage EÜR (`listEuerPositions`); null lets the app suggest one. */
+  position?: string | null
+}
+
+/** Who runs the business: the tax return takes the profit there. */
+export type BusinessOperator = 'self' | 'spouse' | 'joint'
+
+/** A line of the Anlage EÜR a business's own line can go to. */
+export interface EuerPosition {
+  key: string
+  kind: EuerLineKind
+  label: string
+  line: number
+  kennzahl: string
+}
+
+/** A Wirtschaftsjahr, named by the calendar year it begins in. */
+export interface FiscalPeriod {
+  year: number
+  /** YYYY-MM-DD, both inclusive. */
+  from: string
+  to: string
+  /** "2025" or "2025/2026". */
+  label: string
+}
+
+/** A farm's Beleg against the bookings that pay it. */
+export interface BusinessBeleg {
+  document_id: number
+  title: string
+  doc_date: string | null
+  kind_name: string
+  label: string
+  direction: EuerLineKind
+  /** As read off the Beleg, in cents. */
+  cents: number
+  checked: boolean
+  state: 'booked' | 'partly' | 'open'
+  booked_cents: number
+  booking_ids: number[]
+}
+
+export interface BusinessBelege {
+  year: number
+  belege: BusinessBeleg[]
+  /** Belege that could belong to any of several farms. */
+  unassigned: number
 }
 
 export interface Business {
@@ -3091,6 +3139,11 @@ export interface Business {
   pv_capacity_kwp: string | null
   pv_commissioned_on: string | null
   pv_tax_override: PvTaxOverride | null
+  /** First month of the Wirtschaftsjahr: 1 = calendar year, 7 = July to June. */
+  fiscal_year_start: number
+  operator: BusinessOperator
+  /** Kleinunternehmer (§ 19 UStG); null = not said yet. */
+  small_business: boolean | null
   asset_count: number
   parcel_count: number
   created_at: string
@@ -3108,6 +3161,9 @@ export interface BusinessInput {
   pv_capacity_kwp?: string | number | null
   pv_commissioned_on?: string | null
   pv_tax_override?: PvTaxOverride | null
+  fiscal_year_start?: number
+  operator?: BusinessOperator
+  small_business?: boolean | null
 }
 
 export interface EuerBooking {
@@ -3124,6 +3180,8 @@ export interface EuerLine {
   name: string
   kind: EuerLineKind
   form_line: string | null
+  position: string | null
+  position_suggested: boolean
   tags: string[]
   count: number
   /** Cents, positive in the line's direction. */
@@ -3133,8 +3191,29 @@ export interface EuerLine {
   other: boolean
 }
 
-export interface EuerReport {
+/** The amounts by line of the Anlage EÜR. */
+export interface EuerForm {
+  /** The year of the Vordruck the numbers come from. */
   year: number
+  exact: boolean
+  source: string
+  rows: { position: string; kind: EuerLineKind; label: string; line: number; kennzahl: string; cents: number; parts: string[] }[]
+  /** Lines with bookings and no position yet. */
+  open: { name: string; cents: number }[]
+  total_income: { line: number; kennzahl: string }
+  total_expenses: { line: number; kennzahl: string }
+  result: { line: number; kennzahl: string }
+}
+
+export interface EuerReport {
+  /** The calendar year the Wirtschaftsjahr begins in. */
+  year: number
+  from: string
+  to: string
+  label: string
+  /** The Wirtschaftsjahr has not ended yet. */
+  provisional: boolean
+  form: EuerForm
   business: string
   tag: string | null
   income: EuerLine[]
@@ -3222,11 +3301,20 @@ export interface BusinessParcelInput {
 export interface BusinessDetail {
   business: Business
   year: number
+  period: FiscalPeriod
   assets: BusinessAsset[]
   parcels: BusinessParcel[]
   totals: { acquisition_cost: string; afa: string; book_value: string; annual_rent: string; area_m2: number }
   /** For a PV business; null otherwise. */
   pv: PvView | null
+}
+
+export async function listEuerPositions(): Promise<{ year: number; items: EuerPosition[] }> {
+  return apiFetch('/finance/euer-positions')
+}
+
+export async function getBusinessBelege(id: number, year?: number): Promise<BusinessBelege> {
+  return apiFetch(`/finance/businesses/${id}/belege${year ? `?year=${year}` : ''}`)
 }
 
 export async function listBusinesses(): Promise<{ items: Business[] }> {
