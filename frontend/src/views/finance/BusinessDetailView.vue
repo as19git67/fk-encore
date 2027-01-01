@@ -24,6 +24,7 @@ import ScrollX from '../../components/layout/ScrollX.vue'
 import EmptyState from '../../components/layout/EmptyState.vue'
 import PageSkeleton from '../../components/layout/PageSkeleton.vue'
 import ErrorBanner from '../../components/layout/ErrorBanner.vue'
+import BusinessProposalsDialog from '../../components/finance/BusinessProposalsDialog.vue'
 import { useModuleBack } from '../../composables/useModuleBack'
 import { useConfirmAsync } from '../../composables/useConfirmAsync'
 import { useAuthStore } from '../../stores/auth'
@@ -201,6 +202,19 @@ async function removeBusiness() {
   } catch (e: unknown) {
     error.value = fail(e, 'Löschen fehlgeschlagen')
   }
+}
+
+// ── proposals from documents (farms) ────────────────────────────────────
+
+const mayPropose = computed(() =>
+  canWrite.value && data.value?.business.kind === 'landwirtschaft' && data.value.business.owner_user_id === authStore.user?.id
+  && authStore.hasPermission('module.documents') && authStore.hasPermission('documents.view'))
+const proposalsOpen = ref(false)
+
+async function onProposalsTaken() {
+  proposalsOpen.value = false
+  await Promise.all([load(), loadDocs()])
+  await loadEuer()
 }
 
 // ── EÜR ─────────────────────────────────────────────────────────────────
@@ -704,7 +718,10 @@ async function removeParcel(p: BusinessParcel) {
       <section class="section">
         <header class="section-head">
           <h2>Anlagegüter {{ data.period.label }}</h2>
-          <Button v-if="canWrite" label="Anlagegut" icon="pi pi-plus" size="small" severity="secondary" outlined @click="openAssetCreate" />
+          <span class="section-actions">
+            <Button v-if="mayPropose" label="Aus Dokumenten" icon="pi pi-search" size="small" severity="secondary" outlined @click="proposalsOpen = true" />
+            <Button v-if="canWrite" label="Anlagegut" icon="pi pi-plus" size="small" severity="secondary" outlined @click="openAssetCreate" />
+          </span>
         </header>
 
         <EmptyState
@@ -930,7 +947,10 @@ async function removeParcel(p: BusinessParcel) {
       <section v-if="data.business.kind === 'landwirtschaft' || data.parcels.length > 0 || canWrite" class="section">
         <header class="section-head">
           <h2>Flächen</h2>
-          <Button v-if="canWrite" label="Fläche" icon="pi pi-plus" size="small" severity="secondary" outlined @click="openParcelCreate" />
+          <span class="section-actions">
+            <Button v-if="mayPropose" label="Aus Dokumenten" icon="pi pi-search" size="small" severity="secondary" outlined @click="proposalsOpen = true" />
+            <Button v-if="canWrite" label="Fläche" icon="pi pi-plus" size="small" severity="secondary" outlined @click="openParcelCreate" />
+          </span>
         </header>
 
         <EmptyState
@@ -1214,6 +1234,7 @@ async function removeParcel(p: BusinessParcel) {
         <Button label="Speichern" icon="pi pi-check" :loading="parcelSaving" @click="saveParcel" />
       </template>
     </Dialog>
+    <BusinessProposalsDialog v-if="mayPropose" :visible="proposalsOpen" :business-id="id" @close="proposalsOpen = false" @taken="onProposalsTaken" />
   </PageLayout>
 </template>
 
@@ -1235,6 +1256,7 @@ async function removeParcel(p: BusinessParcel) {
 
 .section-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
@@ -1532,7 +1554,7 @@ a.doc-main:focus-visible {
 
 @media (max-width: 767px) {
   .line-row {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .line-tags,
   .line-actions {

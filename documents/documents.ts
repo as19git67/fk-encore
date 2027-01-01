@@ -105,7 +105,7 @@ import {
 import { applyDossierRulesQuietly } from "./dossiers";
 import { triggerWorkers } from "./scan-worker";
 import { reprocessDocuments, resetManualAttributes, resetManualTax } from "./reprocess";
-import { rereadAfterCategoryChange } from "./property-facts-job";
+import { rereadFactsAfterCategoryChange } from "./reread-facts";
 import { queueTaxValuesIfEvidence } from "./tax-values";
 import { unreadTaxEvidence } from "./tax-values-api";
 import { ensureThumbnail, removeThumbnail } from "./thumbnail";
@@ -2127,7 +2127,7 @@ export const updateDocument = api(
       // A changed correspondent, folder or reference number may move the
       // document into or out of a dossier (#1480).
       void applyDossierRulesQuietly(existing.id);
-      if (patch.category_id !== undefined && await rereadAfterCategoryChange([existing.id])) triggerWorkers();
+      if (patch.category_id !== undefined && await rereadFactsAfterCategoryChange([existing.id])) triggerWorkers();
     }
 
     if (req.tags !== undefined) {
@@ -2257,7 +2257,7 @@ export const proposeCategory = api(
           .update(documents)
           .set({ category_id: sonstiges.id, category_source: "user", attributes_reviewed: true })
           .where(eq(documents.id, existing.id));
-        if (await rereadAfterCategoryChange([existing.id])) triggerWorkers();
+        if (await rereadFactsAfterCategoryChange([existing.id])) triggerWorkers();
         try {
           await relocateDocument(existing.id);
         } catch (err) {

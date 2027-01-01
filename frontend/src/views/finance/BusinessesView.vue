@@ -17,6 +17,7 @@ import ListToolbar from '../../components/layout/ListToolbar.vue'
 import EmptyState from '../../components/layout/EmptyState.vue'
 import PageSkeleton from '../../components/layout/PageSkeleton.vue'
 import ErrorBanner from '../../components/layout/ErrorBanner.vue'
+import BusinessProposalsDialog from '../../components/finance/BusinessProposalsDialog.vue'
 import { useListToolbar } from '../../composables/useListToolbar'
 import { useAuthStore } from '../../stores/auth'
 import { createBusiness, listBusinesses, type Business, type BusinessKind } from '../../api/finance'
@@ -25,6 +26,16 @@ import { BUSINESS_KIND_OPTIONS, businessKindLabel, taxSectionLabel } from '../..
 const router = useRouter()
 const authStore = useAuthStore()
 const canWrite = computed(() => authStore.hasPermission('finance.accounts.manage'))
+
+/** Once there is a farm, its own page takes the proposals. */
+const mayRecognise = computed(() =>
+  canWrite.value && loaded.value && !error.value && authStore.hasPermission('module.documents') && authStore.hasPermission('documents.view')
+  && !items.value.some((b) => b.kind === 'landwirtschaft'))
+const proposalsOpen = ref(false)
+function onTaken(id: number) {
+  proposalsOpen.value = false
+  void router.push({ name: 'finance-business-detail', params: { id } })
+}
 
 const items = ref<Business[]>([])
 const loading = ref(false)
@@ -93,6 +104,7 @@ function open(b: Business) {
     :ready="loaded"
   >
     <template #actions>
+      <Button v-if="mayRecognise" label="Landwirtschaft aus Dokumenten" icon="pi pi-search" size="small" severity="secondary" outlined @click="proposalsOpen = true" />
       <Button v-if="canWrite" label="Neuer Betrieb" icon="pi pi-plus" size="small" @click="openCreate" />
     </template>
 
@@ -145,6 +157,7 @@ function open(b: Business) {
         <Button label="Anlegen" icon="pi pi-check" :loading="saving" @click="save" />
       </template>
     </Dialog>
+    <BusinessProposalsDialog :visible="proposalsOpen" :business-id="null" @close="proposalsOpen = false" @taken="onTaken" />
   </PageLayout>
 </template>
 

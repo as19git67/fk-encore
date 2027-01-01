@@ -70,6 +70,37 @@ Migration 0351 adds the fields, puts existing farms on July to June, and
 clears the "no evidence kind" readings of farm documents, so "Belegwerte
 nachlesen" (Dokumente › Einstellungen › Verarbeitung) reads them.
 
+## Proposals from documents
+
+A farm, its fixed assets and its parcels are proposed from the user's own
+documents, each with its sources. Nothing is entered before the user takes it
+over (Finanzen › Betriebe, or "Aus Dokumenten" on the farm's page).
+
+- **Reading** (`documents/business-facts.ts`, queue service `business_facts`
+  in `business-facts-job.ts`): registers of fixed assets (also Anlage AVEÜR),
+  leases, land papers (Grundbuch, Grundsteuer, notices that list parcels) and
+  invoices of the farm. The model reads, the rules keep only what the text
+  prints. Documents are read when the user opens the dialog, later ones right
+  after their classification.
+- **Assets** (`assetProposals` in `business-proposals.ts`): one proposal per
+  asset across the registers of several years and its invoice; the register
+  wins. An invoice up to 800 € net is no asset to register. Without input tax
+  deduction the gross price counts. A missing date or price stays empty and
+  the user adds it.
+- **Parcels** (`parcelProposals`): the land paper gives area and use, the
+  lease gives the lessee, the term and the rent. One rent for several parcels
+  is never split. Land the household itself leases is left out. An entered
+  parcel only gets its empty fields filled.
+- **Farm**: proposed while there is none and documents speak for one, with the
+  Wirtschaftsjahr a register prints, otherwise July to June.
+- **Taking over** (`business-proposals-api.ts`) is one transaction and links
+  the source documents to what they created. "Nicht mehr vorschlagen" is kept
+  in `finance_business_dismissal`; readings are in `document_business_reading`
+  (migration 0352).
+
+Only farms are covered: a PV system or a trade gets no proposals. Not yet
+measured on real scans.
+
 ## Sources and limits
 
 - Lines and Kennzahlen: Anlage EÜR 2025 and 2026 (BMF, 1.9.2026: a new

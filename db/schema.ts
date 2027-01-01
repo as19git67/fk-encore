@@ -2,6 +2,7 @@ import { pgTable, text, integer, primaryKey, serial, boolean, timestamp, real, d
 import type { DocumentReferenceNumber } from "../documents/reference-numbers";
 import type { CollectionKind, CollectionRule } from "../documents/dossiers";
 import type { CollectionSortKey } from "../documents/collection-sort";
+import type { BusinessFacts } from "../documents/business-facts";
 import type { PropertyFacts } from "../documents/property-facts";
 import { sql } from "drizzle-orm";
 
@@ -955,6 +956,8 @@ export const documentJobServiceEnum = pgEnum("document_job_service", [
   "tax_check",
   // Details of a rented property read off old tax returns and contracts (steuer-vermietung, stage 4).
   "property_facts",
+  // A farm, its assets and parcels read off documents (steuer-landwirtschaft).
+  "business_facts",
 ]);
 
 export const documentJobStatusEnum = pgEnum("document_job_status", [
@@ -6505,6 +6508,29 @@ export const documentPropertyReading = pgTable("document_property_reading", {
   facts: jsonb("facts").$type<PropertyFacts[]>().notNull().default([]),
   read_at: timestamp("read_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
 });
+
+// What a document says about a farm, its assets and parcels (migration 0352).
+export const documentBusinessReading = pgTable("document_business_reading", {
+  document_id: integer("document_id")
+    .primaryKey()
+    .references(() => documents.id, { onDelete: "cascade" }),
+  // Null: the document turned out to be none of the kinds read.
+  source_kind: text("source_kind"),
+  facts: jsonb("facts").$type<BusinessFacts>().notNull(),
+  read_at: timestamp("read_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+});
+
+// Proposed assets and parcels the user turned down (migration 0352).
+export const financeBusinessDismissal = pgTable(
+  "finance_business_dismissal",
+  {
+    user_id: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<"asset" | "parcel">().notNull(),
+    key: text("key").notNull(),
+    created_at: timestamp("created_at", { mode: "string", withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ name: "finance_business_dismissal_pk", columns: [table.user_id, table.kind, table.key] })],
+);
 
 // Proposals for a property the user turned down (migration 0348).
 export const taxPropertyDismissal = pgTable(

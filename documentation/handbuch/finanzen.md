@@ -1776,6 +1776,26 @@ Photovoltaik) mit Art, Buchungs-Tag und Jahresergebnis.
 - **Fehler und Grenzfälle:** keine
 - **Test:** –
 
+### FIN-BET-03 Landwirtschaft aus Dokumenten anlegen
+
+- **Wo:** Knopf „Landwirtschaft aus Dokumenten“ (nur solange kein
+  landwirtschaftlicher Betrieb angelegt ist)
+- **Recht:** `finance.view`, `finance.accounts.manage` und `documents.view`
+- **Vorbedingung:** Unterlagen des Hofs liegen unter Dokumente, zum Beispiel
+  ein Anlagenverzeichnis, ein Pachtvertrag oder ein Grundbuchauszug
+- **Schritte:**
+  1. Knopf öffnen; noch nicht gelesene Unterlagen liest die App jetzt,
+     neue Vorschläge erscheinen von selbst.
+  2. Name und Wirtschaftsjahr prüfen, Anlagegüter und Flächen an- oder
+     abwählen, fehlende Angaben eintragen. Ein Tipp auf eine Quelle zeigt
+     das Dokument.
+  3. „Betrieb anlegen“.
+- **Ergebnis:** Der Betrieb mit den gewählten Anlagegütern und Flächen, jeder
+  Eintrag mit seinen Dokumenten verknüpft. Vorher wird nichts eingetragen.
+- **Fehler und Grenzfälle:** Was in keinem Dokument steht, bleibt leer. Das
+  Kreuz an einer Zeile heißt „Nicht mehr vorschlagen“.
+- **Test:** –
+
 ---
 
 ## BTD: Betrieb (`/finanzen/betriebe/:id`)
@@ -1916,6 +1936,23 @@ Juli bis Juni), alle anderen nach dem Kalenderjahr.
 - **Fehler und Grenzfälle:** Bei mehreren landwirtschaftlichen Betrieben
   zählt ein nicht verknüpfter Beleg zu keinem; der Abschnitt nennt die
   Anzahl.
+- **Test:** –
+
+### FIN-BTD-10 Anlagegüter und Flächen aus Dokumenten übernehmen
+
+- **Wo:** „Aus Dokumenten“ an „Anlagegüter“ und „Flächen“ (nur eigene
+  Landwirtschaft)
+- **Recht:** `finance.view`, `finance.accounts.manage` und `documents.view`
+- **Vorbedingung:** keine
+- **Schritte:**
+  1. Knopf öffnen, Vorschläge mit ihren Quellen prüfen.
+  2. Zeilen wählen, fehlende Angaben eintragen, „Übernehmen“.
+- **Ergebnis:** neue Anlagegüter und Flächen mit verknüpften Dokumenten; an
+  einer schon eingetragenen Fläche werden nur leere Felder gefüllt.
+- **Fehler und Grenzfälle:** Schon Eingetragenes wird nicht noch einmal
+  vorgeschlagen. Gilt eine Pacht für mehrere Flurstücke zusammen, steht sie
+  als Hinweis da und wird nicht aufgeteilt. Rechnungen bis 800 € netto
+  (sofort abziehbar) werden nicht vorgeschlagen.
 - **Test:** –
 
 ---
@@ -2325,6 +2362,7 @@ fertig, fehlgeschlagen).
 | FIN-STR-09 | Werte von der App prüfen lassen | write | – |
 | FIN-BET-01 | Betrieb anlegen | view | – |
 | FIN-BET-02 | Betrieb öffnen | view | – |
+| FIN-BET-03 | Landwirtschaft aus Dokumenten anlegen | accounts.manage | – |
 | FIN-BTD-01 | Stammdaten bearbeiten oder löschen | view | – |
 | FIN-BTD-02 | Jahr wählen | view | – |
 | FIN-BTD-03 | Anlagegut anlegen, bearbeiten, löschen | view | – |
@@ -2334,6 +2372,7 @@ fertig, fehlgeschlagen).
 | FIN-BTD-07 | Fläche anlegen, bearbeiten, löschen | view | – |
 | FIN-BTD-08 | Dokument verknüpfen oder lösen | view | – |
 | FIN-BTD-09 | Belege mit den Buchungen vergleichen | view | – |
+| FIN-BTD-10 | Anlagegüter und Flächen aus Dokumenten | accounts.manage | – |
 | FIN-FSA-01 | Jahr wählen und Stand lesen | view | – |
 | FIN-FSA-02 | Auftrag anlegen, bearbeiten oder löschen | view | – |
 | FIN-FSA-03 | Ab einem Jahr ändern | view | – |

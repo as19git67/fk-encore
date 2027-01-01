@@ -29,7 +29,7 @@ import {
 } from "../db/schema";
 import { hasFinanceAdmin } from "./account-acl";
 import { loadBusinessBelege, type BusinessBelegeView } from "./business-belege";
-import { type DepreciationYear } from "./depreciation";
+import { DEFAULT_RATE, type DepreciationYear } from "./depreciation";
 import { defaultBookingTag, defaultDocumentCategory, defaultEuerLines, type EuerReport } from "./euer";
 import { EUER_POSITIONS, euerForm, findPosition } from "./euer-form";
 import { loadEuer } from "./euer-load";
@@ -563,9 +563,6 @@ export interface AssetInput {
   disposal_proceeds?: string | number | null;
   notes?: string | null;
 }
-
-/** The rate a kind is usually written off at; land never. */
-const DEFAULT_RATE: Record<BusinessAssetKind, string> = { gebaeude: "2", flaeche: "0", maschine: "10", pv_anlage: "5", sonstiges: "10" };
 
 function rate(value: unknown, field: string, fallback: string): string {
   if (value === undefined || value === null || value === "") return fallback;
