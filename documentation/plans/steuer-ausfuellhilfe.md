@@ -218,6 +218,10 @@ Kennzahl naming each document and amount.
   transmits them. The Anlage Sonderausgaben is filled in jointly, so the
   Kirchensteuer fields are one value per return. Tests pin a sample of the
   Kennzahlen and refuse two fields sharing one on the same Vordruck.
+- Kennzahlen 2026: open. On 1.1.2027 the Vordrucke of the income tax return
+  2026 were not released yet (expected early 2027, ids as in 2025 with the
+  suffix `_26`). Until `tax-forms/2026.ts` exists, a 2026 worksheet lists
+  the fields with "Kennzahl prüfen"; `tax-forms/2025.ts` stays as it is.
 - Stage 2: done. Queue service `tax_values` (`documents/tax-values.ts`),
   queued after classify and after a manual tax edit whenever the document
   is `beleg` with a tax year and a candidate kind, and waiting for classify

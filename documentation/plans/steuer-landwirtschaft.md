@@ -72,8 +72,9 @@ nachlesen" (Dokumente › Einstellungen › Verarbeitung) reads them.
 
 ## Sources and limits
 
-- Lines and Kennzahlen: Anlage EÜR and Anlage L 2025. The 2026 forms are a
-  new table each once they are published and checked.
+- Lines and Kennzahlen: Anlage EÜR 2025 and 2026 (BMF, 1.9.2026: a new
+  Zeile 27 moves every later line down by one, the Kennzahlen stayed) and
+  Anlage L 2025. The Anlage L 2026 waits for a copy that can be checked.
 - The columns of the Anlage L (Kz 10/12 for the taxpayer, 11/13 for the
   spouse) follow the usual order of the forms.
 - Profits from selling or giving up the farm (§ 14 EStG) are not split by

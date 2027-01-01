@@ -84,7 +84,42 @@ const FORM_2025: EuerForm = {
   source: "Anlage EÜR 2025 (BMF, 29.8.2025)",
 };
 
-const FORMS: Readonly<Record<number, EuerForm>> = { 2025: FORM_2025 };
+/**
+ * Anlage EÜR 2026 as published by the BMF on 1.9.2026 (print 2026AnlEÜR801
+ * to 804), read from a copy of the form and its Anleitung on 1.1.2027. A new
+ * Zeile 27 (reserve for the valuation of livestock) moves every later line
+ * down by one; the Kennzahlen stayed.
+ */
+const FORM_2026: EuerForm = {
+  places: {
+    einnahmen_kleinunternehmer: { line: 12, kennzahl: "111" },
+    einnahmen_luf: { line: 14, kennzahl: "104" },
+    einnahmen_steuerpflichtig: { line: 15, kennzahl: "112" },
+    einnahmen_steuerfrei: { line: 16, kennzahl: "103" },
+    umsatzsteuer_eingenommen: { line: 17, kennzahl: "140" },
+    umsatzsteuer_erstattet: { line: 18, kennzahl: "141" },
+    veraeusserung: { line: 19, kennzahl: "102" },
+    afa_unbeweglich: { line: 32, kennzahl: "136" },
+    afa_beweglich: { line: 34, kennzahl: "130" },
+    gwg: { line: 37, kennzahl: "132" },
+    restbuchwert: { line: 39, kennzahl: "135" },
+    pacht_gezahlt: { line: 40, kennzahl: "150" },
+    grundstuecke: { line: 42, kennzahl: "151" },
+    telekommunikation: { line: 44, kennzahl: "280" },
+    beratung: { line: 47, kennzahl: "194" },
+    erhaltung: { line: 49, kennzahl: "225" },
+    beitraege_versicherungen: { line: 50, kennzahl: "223" },
+    schuldzinsen_anlagevermoegen: { line: 56, kennzahl: "232" },
+    schuldzinsen: { line: 57, kennzahl: "234" },
+    uebrige: { line: 61, kennzahl: "183" },
+  },
+  total_income: { line: 23, kennzahl: "159" },
+  total_expenses: { line: 76, kennzahl: "199" },
+  result: { line: 98, kennzahl: "219" },
+  source: "Anlage EÜR 2026 (BMF, 1.9.2026)",
+};
+
+const FORMS: Readonly<Record<number, EuerForm>> = { 2025: FORM_2025, 2026: FORM_2026 };
 
 /** The form of a year, or the nearest one there is. */
 export function euerForm(year: number): EuerForm & { year: number; exact: boolean } {

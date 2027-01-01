@@ -41,12 +41,24 @@ describe("the Wirtschaftsjahr", () => {
 describe("the lines of the Anlage EÜR", () => {
   const farm = { kind: "landwirtschaft", small_business: null };
 
-  it("has a place and a Kennzahl of its own for every position", () => {
-    const form = euerForm(2025);
+  it.each([2025, 2026])("has a place and a Kennzahl of its own for every position in %i", (year) => {
+    const form = euerForm(year);
     expect(form.exact).toBe(true);
     for (const p of EUER_POSITIONS) expect(form.places[p.key], p.key).toBeDefined();
     const kz = [...Object.values(form.places), form.total_income, form.total_expenses, form.result].map((p) => p.kennzahl);
     expect(new Set(kz).size).toBe(kz.length);
+  });
+
+  // Pinned as read off the Vordrucke: 2026 has a new Zeile 27, every later line moved down by one.
+  it("keeps the lines of 2025 beside those of 2026", () => {
+    const at = (year: number, key: string) => euerForm(year).places[key];
+    expect(at(2025, "einnahmen_steuerfrei")).toEqual({ line: 16, kennzahl: "103" });
+    expect(at(2026, "einnahmen_steuerfrei")).toEqual({ line: 16, kennzahl: "103" });
+    expect(at(2025, "grundstuecke")).toEqual({ line: 41, kennzahl: "151" });
+    expect(at(2026, "grundstuecke")).toEqual({ line: 42, kennzahl: "151" });
+    expect(euerForm(2025)).toMatchObject({ year: 2025, exact: true, total_expenses: { line: 75 }, result: { line: 97 } });
+    expect(euerForm(2026)).toMatchObject({ year: 2026, exact: true, total_expenses: { line: 76 }, result: { line: 98 } });
+    expect(euerForm(2027)).toMatchObject({ year: 2026, exact: false });
   });
 
   it("suggests from the wording and guesses nothing it cannot know", () => {
