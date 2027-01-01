@@ -161,9 +161,10 @@ function illness(input: WorthInput): InterviewWorth[] {
 /**
  * The application under § 32c EStG. What it saves depends on the whole
  * taxable income of three years, which the app does not know: it names the
- * farm's income and lets the Finanzamt compute. Proposed as "ja" when no
- * year is a loss; with a loss the user decides, as the application rules
- * out carrying it back into the period before.
+ * farm's income and lets the Finanzamt compute. Proposed as "ja" when
+ * a year is in profit; a loss beside it makes a refund more likely, and the
+ * reason names the condition that it is not carried back into the period
+ * before.
  */
 function averaging(input: WorthInput): InterviewWorth[] {
   const years = input.farmYears ?? [];
@@ -174,8 +175,17 @@ function averaging(input: WorthInput): InterviewWorth[] {
   const listed = `Gewinn aus Land- und Forstwirtschaft laut App: ${known.map((y) => `${y.year} ${euro(y.cents)}`).join(", ")}.`;
   const gaps = years.filter((y) => y.cents === null).map((y) => y.year);
   const missing = gaps.length ? ` Für ${gaps.join(" und ")} ist in der App nichts gebucht; diese Gewinne stehen in den alten Steuerbescheiden.` : "";
-  if (known.some((y) => y.cents < 0)) {
-    return put(`${listed}${missing} Mit dem Antrag darf ein Verlust aus der Landwirtschaft nicht in den vorigen Dreijahreszeitraum zurückgetragen werden; wurde das schon gemacht, geht der Antrag nicht.`);
+  const losses = known.filter((y) => y.cents < 0).map((y) => y.year);
+  if (losses.length) {
+    const carryback = "Bedingung: Der Verlust wird nicht in den vorigen Dreijahreszeitraum zurückgetragen; wurde das schon gemacht, geht der Antrag nicht.";
+    // Without a year in profit no tax fell on the farm's income, so there is
+    // nothing to give back.
+    if (!known.some((y) => y.cents > 0)) {
+      return gaps.length
+        ? put(`${listed}${missing} Geld zurück gibt es nur, wenn in einem der drei Jahre ein Gewinn angefallen ist. ${carryback}`)
+        : put(`${listed} Ohne ein Jahr mit Gewinn gibt es nichts zu erstatten.`);
+    }
+    return put(`${listed}${missing} Mit dem Verlust aus ${losses.join(" und ")} kann sich der Antrag besonders lohnen: Der Verlust wird mit den Gewinnen der anderen Jahre verrechnet, und die Steuer darauf gibt es ganz oder teilweise zurück. Höher wird die Steuer durch den Antrag nie. ${carryback}`, true);
   }
   return put(`${listed}${missing} Je stärker der Gewinn zwischen den drei Jahren schwankt, desto eher gibt es Geld zurück; höher wird die Steuer durch den Antrag nie.`, true);
 }

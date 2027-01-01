@@ -1764,9 +1764,11 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
   Tarifermäßigung nach § 32c EStG (eigene Anlage 32c)“ mit dem Wert 1 und dem
   Hinweis, ihn auf der Anlage 32c in Zeile 4 einzutragen.
 - **Fehler und Grenzfälle:** Die App nennt keinen Erstattungsbetrag, den
-  rechnet das Finanzamt aus. Gab es in einem der drei Jahre einen Verlust,
-  schlägt die App nichts vor, weil ein Verlustrücktrag in den vorigen
-  Zeitraum den Antrag ausschließt.
+  rechnet das Finanzamt aus. Gab es neben einem Gewinn auch einen Verlust,
+  schlägt die App „Ja“ vor, weil sich der Antrag dann besonders lohnen kann,
+  und nennt die Bedingung: Der Verlust darf nicht in den vorigen
+  Dreijahreszeitraum zurückgetragen werden. Ohne ein Jahr mit Gewinn schlägt
+  sie nichts vor.
 - **Test:** –
 
 ## BET: Betriebe (`/finanzen/betriebe`)
