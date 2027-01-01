@@ -5,19 +5,22 @@
  * it: documents are queued when a property exists or is created.
  */
 
-import { and, eq, exists, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, exists, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import db from "../db/database";
 import { documentCategories, documentPropertyReading, documentScanQueue, documents, taxProperty } from "../db/schema";
 import { jsonPrompt } from "./llm-client";
 import {
   ANLAGE_V_FIELD,
   ANLAGE_V_TITLE,
+  BUILDING_CLUE,
   buildFactsPrompt,
   checkFacts,
   factsSchema,
   FACTS_SYSTEM,
+  PROPERTY_CATEGORY,
   propertySourceKind,
   propertyWindows,
+  streetNeedle,
   type PropertyFacts,
   type PropertySourceKind,
 } from "./property-facts";
@@ -43,6 +46,16 @@ export const modelFactsReader: FactsReader = {
   read: (kind, text) => jsonPrompt(buildFactsPrompt(kind, text), FACTS_SYSTEM, 600, factsSchema(kind)),
 };
 
+/**
+ * The streets of all rented properties, typed in or picked from the
+ * documents. Not only the owner's: a spouse may have filed the paper, and a
+ * reading is only ever shown to who may see its document.
+ */
+async function propertyStreets(): Promise<string[]> {
+  const rows = await db.select({ street: taxProperty.street, picked: taxProperty.document_street }).from(taxProperty);
+  return [...new Set(rows.flatMap((r) => [r.street, r.picked]).filter((v): v is string => !!v))];
+}
+
 async function load(documentId: number) {
   const [row] = await db
     .select({
@@ -55,7 +68,8 @@ async function load(documentId: number) {
     .from(documents)
     .leftJoin(documentCategories, eq(documentCategories.id, documents.category_id))
     .where(eq(documents.id, documentId));
-  return row ?? null;
+  if (!row) return null;
+  return { ...row, kind: propertySourceKind(row.category, row.text ?? "", await propertyStreets()) };
 }
 
 /** Job: `property_facts`. Reads one document and stores what it says per property. */
@@ -63,7 +77,7 @@ export async function runPropertyFacts(documentId: number, reader: FactsReader =
   const doc = await load(documentId);
   if (!doc) return null;
   const text = doc.text ?? "";
-  const kind = propertySourceKind(doc.category, text);
+  const kind = doc.kind;
   const facts: PropertyFacts[] = [];
   if (kind) {
     for (const part of propertyWindows(kind, text)) {
@@ -89,13 +103,14 @@ export async function queuePropertyFacts(documentId: number): Promise<boolean> {
   const doc = await load(documentId);
   if (!doc || doc.personId !== null) return false;
   const [owner] = await db.select({ id: taxProperty.id }).from(taxProperty).where(eq(taxProperty.user_id, doc.userId)).limit(1);
-  if (!owner || !propertySourceKind(doc.category, doc.text ?? "")) return false;
+  if (!owner || !doc.kind) return false;
   await enqueueDocumentScan(documentId, ["property_facts"], PROPERTY_FACTS_PRIORITY);
   return true;
 }
 
 /** Documents of the user's own returns that may describe a rented property. */
 async function candidatesWhere(userId: number): Promise<SQL> {
+  const needles = (await propertyStreets()).flatMap((s) => streetNeedle(s) ?? []);
   return and(
     visibleDocumentsWhere(userId, await loadUserGroupIds(userId)),
     isNull(documents.tax_return_person_id),
@@ -103,13 +118,23 @@ async function candidatesWhere(userId: number): Promise<SQL> {
     or(
       inArray(documentCategories.slug, CONTRACT_CATEGORIES),
       and(sql`${documents.extracted_text} ~* ${ANLAGE_V_TITLE}`, sql`${documents.extracted_text} ~* ${ANLAGE_V_FIELD}`),
+      and(
+        sql`${documents.extracted_text} ~* ${BUILDING_CLUE}`,
+        or(
+          ilike(documentCategories.slug, `${PROPERTY_CATEGORY}%`),
+          ...needles.map((n) => ilike(documents.extracted_text, `%${n.replace(/[\\%_]/g, "\\$&")}%`)),
+        ),
+      ),
     ),
   )!;
 }
 
 /** Whether a document needs (another) reading: never read, or read as another kind than it is now. */
-function outdated(row: { read: number | null; storedKind: string | null; category: string | null; text: string | null }): boolean {
-  const kind = propertySourceKind(row.category, row.text ?? "");
+function outdated(
+  row: { read: number | null; storedKind: string | null; category: string | null; text: string | null },
+  streets: readonly string[],
+): boolean {
+  const kind = propertySourceKind(row.category, row.text ?? "", streets);
   return row.read === null ? kind !== null : row.storedKind !== kind;
 }
 
@@ -127,7 +152,8 @@ async function queueOutdated(where: SQL): Promise<number> {
     .leftJoin(documentCategories, eq(documentCategories.id, documents.category_id))
     .leftJoin(documentPropertyReading, eq(documentPropertyReading.document_id, documents.id))
     .where(where);
-  const due = rows.filter(outdated);
+  const streets = await propertyStreets();
+  const due = rows.filter((r) => outdated(r, streets));
   for (const r of due) await requeueDocument(r.id, ["property_facts"], PROPERTY_FACTS_PRIORITY);
   return due.length;
 }

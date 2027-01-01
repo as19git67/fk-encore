@@ -6470,6 +6470,8 @@ export const taxProperty = pgTable("tax_property", {
   rent_cold_cents: integer("rent_cold_cents"),
   rent_utilities_cents: integer("rent_utilities_cents"),
   relatives: boolean("relatives").notNull().default(false),
+  // The address picked among those the documents name; "" for none of them (migration 0350).
+  document_street: text("document_street"),
 });
 
 // Which rented property a Beleg is about (migration 0346).

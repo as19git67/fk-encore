@@ -23,7 +23,7 @@ describe('propertyProposals', () => {
   })
 
   it('words the bar', () => {
-    const one = { property_id: 1, name: 'Wohnung', proposals: [p('street', ['Beispielstraße 1'], null)], addresses: [], notes: [] }
+    const one = { property_id: 1, name: 'Wohnung', proposals: [p('street', ['Beispielstraße 1'], null)], addresses: [], picked_address: null, read: null, gaps: [], unassigned: [], notes: [] }
     expect(proposalsLabel([])).toBeNull()
     expect(proposalsLabel([one])).toBe('1 Objektangabe vorgeschlagen')
     expect(walkLabel(1, 0)).toBe('Beleg ansehen')

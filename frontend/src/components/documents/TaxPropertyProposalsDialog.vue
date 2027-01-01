@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
  * What old tax returns and contracts say about a rented property, field by
- * field with the documents behind it (steuer-vermietung, stage 4). Nothing
- * is stored before "Übernehmen". Opened on Finanzen › Steuer › Vermietete
+ * field with the documents behind it (steuer-vermietung, stage 4). No detail
+ * is stored before "Übernehmen"; which address and which documents are this
+ * property's is remembered at once, so it is asked only once. Opened on Finanzen › Steuer › Vermietete
  * Objekte and at the end of "Noch offen" on the tax page.
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -12,8 +13,8 @@ import Message from 'primevue/message'
 import RadioButton from 'primevue/radiobutton'
 import DocumentPreviewDialog from './DocumentPreviewDialog.vue'
 import {
-  answerPropertyProposals, getPropertyProposals, readPropertyDocuments,
-  type PropertyProposal, type PropertyProposals,
+  answerPropertyProposals, assignTaxProperty, getPropertyProposals, pickPropertyAddress, readPropertyDocuments,
+  type PropertyProposal, type PropertyProposals, type PropertyProposalsResponse,
 } from '../../api/documents'
 import { choicesOf, firstAnswer, PROPOSAL_LABEL, proposalValue, type Answer } from '../../utils/propertyProposals'
 
@@ -32,7 +33,6 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const answers = ref<Record<string, Answer>>({})
-const address = ref<string | null>(null)
 const previewId = ref<number | null>(null)
 
 const POLL_MS = 5000
@@ -45,13 +45,13 @@ onBeforeUnmount(stopPolling)
 
 const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
 
-async function load(first = false) {
+async function load(first = false, request: () => Promise<PropertyProposalsResponse> = getPropertyProposals) {
   const id = props.propertyId
   if (id === null) return
   if (first) loading.value = true
   try {
     if (first && props.read) await readPropertyDocuments()
-    const res = await getPropertyProposals(address.value ? { propertyId: id, address: address.value } : undefined)
+    const res = await request()
     if (id !== props.propertyId) return
     error.value = null
     entry.value = res.properties.find((p) => p.property_id === id) ?? null
@@ -83,14 +83,24 @@ watch(() => props.propertyId, (id) => {
   error.value = null
   answers.value = {}
   touched.value = new Set()
-  address.value = null
   if (id !== null) void load(true)
 }, { immediate: true })
 
-function chooseAddress(key: string) {
-  address.value = key
-  void load()
+// A poll that is under way must not bring back the state before the answer.
+const settling = ref(false)
+async function settle(change: (id: number) => Promise<PropertyProposalsResponse>) {
+  const id = props.propertyId
+  if (id === null || settling.value) return
+  stopPolling()
+  settling.value = true
+  await load(false, () => change(id))
+  settling.value = false
 }
+const chooseAddress = (street: string | null) => settle((id) => pickPropertyAddress(id, street))
+const takeDocument = (documentId: number) => settle(async (id) => {
+  await assignTaxProperty(documentId, id)
+  return getPropertyProposals()
+})
 
 /** Radio values are strings: `take:<value>` or `none`. */
 const radio = (p: PropertyProposal): string => {
@@ -108,8 +118,7 @@ const saveLabel = computed(() => (!props.remaining ? 'Übernehmen' : canSave.val
 /** Fields without an answer: they stay empty, which must not happen unnoticed. */
 const unanswered = computed(() =>
   (entry.value?.proposals ?? []).filter((p) => (answers.value[p.field]?.kind ?? 'open') === 'open').map((p) => PROPOSAL_LABEL[p.field]))
-const nothing = computed(() =>
-  !!entry.value && !entry.value.proposals.length && !entry.value.addresses.length && !entry.value.notes.length)
+const nothing = computed(() => !!entry.value && !entry.value.proposals.length && !entry.value.addresses.length)
 
 async function save() {
   if (props.propertyId === null) return
@@ -150,21 +159,31 @@ const sourceText = (s: { title: string; tax_year: number | null }) =>
         <template v-if="canSave">Deine Auswahl wird nur mit „{{ saveLabel }}“ gespeichert.</template>
       </p>
       <p v-if="!loading && nothing && pending === 0" class="hint">
-        Keine Vorschläge. Gelesen werden frühere Steuererklärungen mit Anlage V sowie Kaufverträge, Mietverträge und
-        Gebäudeversicherungen aus „Kapitalanlage Immobilie“. Bereits ausgefüllte Felder bleiben, wie sie sind.
+        Keine neuen Vorschläge. Gelesen werden frühere Steuererklärungen mit Anlage V, Kaufverträge, Mietverträge und
+        Gebäudeversicherungen aus „Kapitalanlage Immobilie“ und jedes Dokument, das die Straße des Objekts und ein
+        Baujahr oder einen Gebäudewert nennt. Bereits ausgefüllte Felder bleiben, wie sie sind.
       </p>
 
       <template v-if="entry">
         <fieldset v-if="entry.addresses.length" class="field-group">
           <legend>Welche Adresse hat dieses Objekt?</legend>
-          <div v-for="a in entry.addresses" :key="a.key" class="option">
-            <RadioButton :input-id="`addr-${a.key}`" name="address" :value="a.key" :model-value="address" @update:model-value="chooseAddress(a.key)" />
-            <label :for="`addr-${a.key}`">
+          <p class="hint">Deine Wahl wird sofort gemerkt. Danach kommen die Vorschläge aus diesen Dokumenten.</p>
+          <div v-for="(a, i) in entry.addresses" :key="a.street" class="option">
+            <RadioButton :input-id="`addr-${i}`" name="address" :value="a.street" :model-value="null" :disabled="settling" @update:model-value="chooseAddress(a.street)" />
+            <label :for="`addr-${i}`">
               {{ [a.street, a.postal_city].filter(Boolean).join(', ') }}
               <span class="hint">{{ a.documents === 1 ? '1 Dokument' : `${a.documents} Dokumente` }}</span>
             </label>
           </div>
+          <div class="option">
+            <RadioButton input-id="addr-none" name="address" value="" :model-value="null" :disabled="settling" @update:model-value="chooseAddress('')" />
+            <label for="addr-none" class="hint">Keine davon</label>
+          </div>
         </fieldset>
+        <p v-else-if="entry.picked_address !== null" class="hint picked">
+          {{ entry.picked_address ? `Adresse in den Dokumenten: ${entry.picked_address}` : 'Keine der Adressen in den Dokumenten gehört zu diesem Objekt.' }}
+          <Button label="Ändern" text size="small" :disabled="settling" @click="chooseAddress(null)" />
+        </p>
 
         <fieldset v-for="p in entry.proposals" :key="p.field" class="field-group" :class="{ open: radio(p) === 'open' }">
           <legend>{{ PROPOSAL_LABEL[p.field] }}</legend>
@@ -196,6 +215,28 @@ const sourceText = (s: { title: string; tax_year: number | null }) =>
             Hat das Finanzamt die AfA geändert, steht das nur im Steuerbescheid. Vergleiche im Zweifel dort.
           </p>
         </fieldset>
+
+        <section v-if="!loading && !entry.addresses.length && pending === 0 && entry.gaps.length" class="field-group">
+          <h3>Nicht gefunden</h3>
+          <p class="hint">{{ entry.read ? `Gelesen zu diesem Objekt: ${entry.read}.` : 'Zu diesem Objekt wurde kein passendes Dokument gefunden.' }}</p>
+          <dl class="gaps">
+            <template v-for="g in entry.gaps" :key="g.field">
+              <dt>{{ PROPOSAL_LABEL[g.field] }}</dt>
+              <dd class="hint">{{ g.reason }}</dd>
+            </template>
+          </dl>
+        </section>
+
+        <section v-if="!loading && entry.unassigned.length" class="field-group">
+          <h3>Gehört das zu diesem Objekt?</h3>
+          <p class="hint">In diesen Dokumenten war keine Adresse lesbar, deshalb zählen sie noch nicht mit.</p>
+          <div v-for="d in entry.unassigned" :key="d.document_id" class="loose">
+            <button type="button" class="source" @click="previewId = d.document_id">
+              <i class="pi pi-file" aria-hidden="true" /> {{ sourceText(d) }}
+            </button>
+            <Button label="Gehört dazu" size="small" outlined :disabled="settling" :aria-label="`${sourceText(d)} gehört zu diesem Objekt`" @click="takeDocument(d.document_id)" />
+          </div>
+        </section>
 
         <Message v-for="n in entry.notes" :key="n" severity="info" size="small" :closable="false">{{ n }}</Message>
       </template>
@@ -268,6 +309,34 @@ const sourceText = (s: { title: string; tax_year: number | null }) =>
 .field-group legend {
   padding: 0 var(--space-1);
   font-weight: 600;
+}
+.field-group h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+.picked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.gaps {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+}
+.gaps dd {
+  margin: 0 0 var(--space-2);
+}
+.loose {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.loose .p-button {
+  flex-shrink: 0;
 }
 .option {
   display: flex;

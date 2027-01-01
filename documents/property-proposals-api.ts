@@ -5,7 +5,7 @@
  */
 
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
-import { api, APIError, Query } from "encore.dev/api";
+import { api, APIError } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
 import {
@@ -21,12 +21,16 @@ import { requirePermission } from "../user/auth-handler";
 import { readingFitsCategory, type PropertySourceKind } from "./property-facts";
 import { pendingPropertyDocuments, queueUnreadPropertyDocuments } from "./property-facts-job";
 import {
+  addressKey,
+  gapsFor,
   proposalsFor,
   readingsFor,
+  readSummary,
   rentAmounts,
   rentTags,
   tagsValue,
   type AddressChoice,
+  type Gap,
   type IncomingBooking,
   type Proposal,
   type ProposalField,
@@ -42,7 +46,15 @@ export interface PropertyProposals {
   proposals: Proposal[];
   /** Addresses to choose from first, when it is open which one this property is. */
   addresses: AddressChoice[];
+  /** The address picked before, "" for none of those the documents name; null when none was picked or needed. */
+  picked_address: string | null;
   notes: string[];
+  /** What was read about this property, in words; null for nothing. */
+  read: string | null;
+  /** Why a detail the AfA needs has no proposal. */
+  gaps: Gap[];
+  /** Documents without a readable address: the user can say they are about this property. */
+  unassigned: { document_id: number; title: string; tax_year: number | null }[];
 }
 
 export interface PropertyProposalsResponse {
@@ -151,8 +163,16 @@ function addRentTags(
   }
 }
 
-/** The proposals of every property; `choice` settles the address of one of them. */
-export async function loadPropertyProposals(viewer: Viewer, choice: { propertyId: number; key: string } | null = null): Promise<PropertyProposalsResponse> {
+/** Documents none of whose readings names an address: one of several properties on a return may just be unreadable. */
+function unassignedDocuments(loose: readonly Reading[], all: readonly Reading[]): PropertyProposals["unassigned"] {
+  const named = new Set(all.filter((r) => addressKey(r.facts.street)).map((r) => r.document_id));
+  const out = new Map(loose.filter((r) => !named.has(r.document_id))
+    .map((r) => [r.document_id, { document_id: r.document_id, title: r.title, tax_year: r.tax_year }]));
+  return [...out.values()].sort((a, b) => (b.tax_year ?? 0) - (a.tax_year ?? 0) || a.title.localeCompare(b.title, "de"));
+}
+
+/** The proposals of every property. */
+export async function loadPropertyProposals(viewer: Viewer): Promise<PropertyProposalsResponse> {
   const { userId } = viewer;
   const properties = await propertyRecords(userId);
   if (!properties.length) return { properties: [], pending: 0 };
@@ -169,13 +189,20 @@ export async function loadPropertyProposals(viewer: Viewer, choice: { propertyId
   const out: PropertyProposals[] = [];
   for (const p of properties) {
     const dismissed = new Set(dismissals.filter((d) => d.property_id === p.id).map((d) => `${d.field}:${d.value}`));
-    const mine = readingsFor(p, properties, readings, choice?.propertyId === p.id ? choice.key : null);
+    const mine = readingsFor(p, properties, readings);
+    const proposals = proposalsFor(p, mine.readings, relatives.map((r) => r.name), dismissed);
+    const asked = mine.choices.length > 0;
     const entry: PropertyProposals = {
       property_id: p.id,
       name: p.name,
-      proposals: proposalsFor(p, mine.readings, relatives.map((r) => r.name), dismissed),
+      proposals,
       addresses: mine.choices,
+      picked_address: addressKey(p.street) ? null : p.document_street,
       notes: [],
+      read: readSummary(mine.readings),
+      // Which documents count is open until the address is picked.
+      gaps: asked ? [] : gapsFor(p, mine.readings, proposals, dismissed),
+      unassigned: asked ? [] : unassignedDocuments(mine.loose, readings),
     };
     addRentTags(p, properties, mine.readings, bookings, entry, dismissed);
     out.push(entry);
@@ -187,16 +214,35 @@ export async function loadPropertyProposals(viewer: Viewer, choice: { propertyId
 // Endpoints
 // -----------------------------------------------------------------------
 
-export interface PropertyProposalsQuery {
-  /** The property an address was chosen for, with the address's key. */
-  property_id?: Query<number>;
-  address?: Query<string>;
-}
-
 export const getPropertyProposals = api(
   { expose: true, method: "GET", path: "/documents/tax/property-proposals", auth: true },
-  async ({ property_id, address }: PropertyProposalsQuery): Promise<PropertyProposalsResponse> =>
-    loadPropertyProposals(caller("documents.view"), property_id && address ? { propertyId: property_id, key: address } : null),
+  async (): Promise<PropertyProposalsResponse> => loadPropertyProposals(caller("documents.view")),
+);
+
+async function ownProperty(userId: number, id: number): Promise<void> {
+  const [own] = await db.select({ id: taxProperty.id }).from(taxProperty)
+    .where(and(eq(taxProperty.id, id), eq(taxProperty.user_id, userId)));
+  if (!own) throw APIError.notFound("Objekt nicht gefunden");
+}
+
+export interface PickPropertyAddressRequest {
+  id: number;
+  /** One of the addresses offered, "" for none of them, null to be asked again. */
+  address: string | null;
+}
+
+/** Remembers which address of the documents a property has, and reads the papers that name its street. */
+export const pickPropertyAddress = api(
+  { expose: true, method: "POST", path: "/documents/tax/property-proposals/:id/address", auth: true },
+  async ({ id, address }: PickPropertyAddressRequest): Promise<PropertyProposalsResponse> => {
+    const viewer = caller("documents.edit");
+    await ownProperty(viewer.userId, id);
+    const street = address === null ? null : address.trim().slice(0, 120);
+    if (street && !addressKey(street)) throw APIError.invalidArgument("Adresse ohne Hausnummer");
+    await db.update(taxProperty).set({ document_street: street }).where(eq(taxProperty.id, id));
+    if (street && (await queueUnreadPropertyDocuments(viewer.userId))) triggerWorkers();
+    return loadPropertyProposals(viewer);
+  },
 );
 
 /** Queues the documents not read yet or read as another kind; the proposals follow as they are read. */
@@ -253,9 +299,7 @@ export const answerPropertyProposals = api(
   { expose: true, method: "POST", path: "/documents/tax/property-proposals/:id", auth: true },
   async ({ id, accept, dismiss }: AnswerPropertyProposalsRequest): Promise<PropertyProposalsResponse> => {
     const viewer = caller("documents.edit");
-    const [own] = await db.select({ id: taxProperty.id }).from(taxProperty)
-      .where(and(eq(taxProperty.id, id), eq(taxProperty.user_id, viewer.userId)));
-    if (!own) throw APIError.notFound("Objekt nicht gefunden");
+    await ownProperty(viewer.userId, id);
     const set = propertyChanges(acceptedChanges(accept));
     acceptedChanges(dismiss); // refuses unknown fields
     await db.transaction(async (tx) => {

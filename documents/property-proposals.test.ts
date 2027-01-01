@@ -21,12 +21,12 @@ import {
   financeTagTransaction,
   financeTransaction,
 } from "../db/schema";
-import { checkFacts, parsePrintedDate, propertySourceKind, propertyWindows, type PropertyFacts } from "./property-facts";
+import { checkFacts, namesStreet, parsePrintedDate, propertySourceKind, propertyWindows, streetNeedle, type PropertyFacts } from "./property-facts";
 import { runPropertyFacts } from "./property-facts-job";
-import { addressKey, proposalsFor, readingsFor, relativeTenant, rentAmounts, rentTags, tagsValue, type Reading } from "./property-proposals";
+import { addressKey, gapsFor, proposalsFor, readingsFor, readSummary, relativeTenant, rentAmounts, rentTags, tagsValue, type Reading } from "./property-proposals";
 import { batchSetAttributes } from "./batch-ops";
-import { answerPropertyProposals, getPropertyProposals, readPropertyDocuments } from "./property-proposals-api";
-import { createTaxProperty, getTaxProperties } from "./tax-properties";
+import { answerPropertyProposals, getPropertyProposals, pickPropertyAddress, readPropertyDocuments } from "./property-proposals-api";
+import { createTaxProperty, getTaxProperties, updateTaxProperty } from "./tax-properties";
 
 const FORM = (street: string, afa: string, rate = "2,00 %") => `Anlage V
 Einkünfte aus Vermietung und Verpachtung
@@ -57,6 +57,26 @@ describe("propertySourceKind and propertyWindows", () => {
     expect(propertySourceKind("wohnen-haus-kaufvertrag", "Kaufvertrag")).toBeNull();
     expect(propertySourceKind(null, `Bescheid für 2020 über Einkommensteuer\n${FORM("Beispielstraße 1", "3.000")}`)).toBeNull();
     expect(propertySourceKind("finanzen-steuern", "Anlage Vorsorgeaufwand")).toBeNull();
+  });
+
+  it("takes any paper that names the property's street and a Baujahr", () => {
+    const text = "Energieausweis\nBeispielstr. 1\nBaujahr Gebäude 1990";
+    expect(propertySourceKind("wohnen-haus", text, ["Beispielstraße"])).toBe("unterlage");
+    expect(propertySourceKind("wohnen-haus", text, ["Musterweg 2"])).toBeNull();
+    expect(propertySourceKind("wohnen-haus", text.replace("Baujahr", "Jahr"), ["Beispielstraße"])).toBeNull();
+    expect(propertySourceKind("kapitalanlage-immobilie-grundsteuer", "Baujahr 1990")).toBe("unterlage");
+    expect(checkFacts("unterlage", { completed_year: "1990", street: "Beispielstr. 1" }, text)).toMatchObject({ completed_year: 1990, street: "Beispielstr. 1" });
+    expect(namesStreet("Strandhotel Beispielstrand", "Beispielstr.")).toBe(false);
+    expect(namesStreet("An der Muster-Straße 4", "Musterstr. 4")).toBe(true);
+    expect(namesStreet("Im Alten-Musterweg 2", "Musterweg 2")).toBe(true);
+    expect(streetNeedle("Am Beispielplatz 3")).toBe("Beispielplatz");
+  });
+
+  it("reads the passages with a clue deep in a long contract", () => {
+    const text = `Kaufvertrag ${"x ".repeat(10_000)}Das Gebäude hat das Baujahr 1990. ${"y ".repeat(10_000)}`;
+    const [part] = propertyWindows("kaufvertrag", text);
+    expect(part).toContain("Baujahr 1990");
+    expect(part!.length).toBeLessThan(13_000);
   });
 
   it("cuts one window per Anlage V", () => {
@@ -93,29 +113,51 @@ describe("checkFacts", () => {
 describe("readingsFor", () => {
   const a = reading({ street: "Beispielstr. 1" });
   const b = reading({ street: "Musterweg 2" });
+  const at = (id: number, street: string | null, document_street: string | null = null) => ({ id, street, document_street });
 
   it("matches by address, however it is written", () => {
     expect(addressKey("Beispielstr. 1, WE 3")).toBe(addressKey("Beispielstraße 1"));
     expect(addressKey("Beispielstraße 1")).not.toBe(addressKey("Beispielstraße 11"));
-    expect(readingsFor({ id: 1, street: "Beispielstraße 1" }, [{ id: 1, street: "Beispielstraße 1" }], [a, b]).readings).toEqual([a]);
+    expect(readingsFor(at(1, "Beispielstraße 1"), [at(1, "Beispielstraße 1")], [a, b]).readings).toEqual([a]);
   });
 
   it("asks when several addresses could be it, and never takes another property's", () => {
-    const p = { id: 1, street: null };
+    const p = at(1, null);
     const open = readingsFor(p, [p], [a, b]);
     expect(open.readings).toEqual([]);
     expect(open.choices.map((c) => c.street)).toEqual(["Beispielstr. 1", "Musterweg 2"]);
-    expect(readingsFor(p, [p], [a, b], open.choices[1]!.key).readings).toEqual([b]);
-    const other = { id: 2, street: "Musterweg 2" };
-    expect(readingsFor(p, [p, other], [a, b])).toEqual({ readings: [a], choices: [] });
+    expect(readingsFor(at(1, null, open.choices[1]!.street), [p], [a, b]).readings).toEqual([b]);
+    const other = at(2, "Musterweg 2");
+    expect(readingsFor(p, [p, other], [a, b])).toEqual({ readings: [a], choices: [], loose: [] });
     // Two properties without an address: even one address is a question.
-    expect(readingsFor(p, [p, { id: 3, street: null }], [a]).choices).toHaveLength(1);
+    expect(readingsFor(p, [p, at(3, null)], [a]).choices).toHaveLength(1);
   });
 
   it("follows the user's assignment", () => {
     const mine = reading({ street: "Musterweg 2" }, { assigned: 1 });
-    const p = { id: 1, street: null };
-    expect(readingsFor(p, [p, { id: 2, street: null }], [a, b, mine]).readings).toEqual([mine, b]);
+    const p = at(1, null);
+    expect(readingsFor(p, [p, at(2, null)], [a, b, mine]).readings).toEqual([mine, b]);
+  });
+
+  it("takes the one house on a street without number, and remembers a picked address or none", () => {
+    const p = at(1, "Beispielstr.");
+    expect(readingsFor(p, [p], [a, b])).toMatchObject({ readings: [a], choices: [] });
+    const c = reading({ street: "Beispielstraße 5" });
+    expect(readingsFor(p, [p], [b, c, a]).choices.map((x) => x.street)).toEqual(["Beispielstr. 1", "Beispielstraße 5", "Musterweg 2"]);
+    // The user's street is another one than the documents': asked once, then known.
+    const q = at(1, "Am Beispielplatz");
+    expect(readingsFor(q, [q], [a]).choices).toHaveLength(1);
+    expect(readingsFor(at(1, "Am Beispielplatz", "Beispielstraße 1"), [q], [a, b])).toMatchObject({ readings: [a], choices: [] });
+    expect(readingsFor(at(1, null, ""), [q], [a, b])).toMatchObject({ readings: [], choices: [] });
+    // Once a number is entered it counts, whatever was picked.
+    expect(readingsFor(at(1, "Musterweg 2", "Beispielstraße 1"), [q], [a, b]).readings).toEqual([b]);
+  });
+
+  it("names readings without an address instead of dropping them", () => {
+    const bare = reading({ afa_cents: 300_000 });
+    const p = at(1, "Beispielstraße 1");
+    expect(readingsFor(p, [p], [a, bare])).toMatchObject({ readings: [a, bare], loose: [] });
+    expect(readingsFor(p, [p], [a, b, bare])).toMatchObject({ readings: [a], loose: [bare] });
   });
 });
 
@@ -152,6 +194,27 @@ describe("proposalsFor", () => {
     const r = [year(2012, { afa_cents: 300_000 })];
     const list = proposalsFor({ ...EMPTY, street: "Musterweg 9", completed_year: 1990 }, r, [], new Set(["acquired_on:2010-04-15"]));
     expect(list.map((p) => p.field)).toEqual(["building_cost_cents"]);
+  });
+
+  it("completes a street without its number, and never replaces another", () => {
+    const r = [year(2012, {})];
+    expect(field(proposalsFor({ ...EMPTY, street: "Beispielstr." }, r, [], none), "street")!.suggested).toBe("Beispielstraße 1");
+    expect(field(proposalsFor({ ...EMPTY, street: "Musterweg" }, r, [], none), "street")).toBeUndefined();
+  });
+
+  it("says why the year and the building's value are missing", () => {
+    const gaps = (list: Reading[], dismissed = none, p = EMPTY) =>
+      Object.fromEntries(gapsFor(p, list, proposalsFor(p, list, [], dismissed), dismissed).map((g) => [g.field, g.reason]));
+    const noRate = [year(2012, { afa_cents: 300_000, afa_rate_bp: null })];
+    expect(gaps(noRate).completed_year).toContain("Baujahr");
+    expect(gaps(noRate).building_cost_cents).toContain("3.000,00 € (2012) gefunden, aber kein lesbarer Prozentsatz");
+    // With the year the value follows.
+    expect(gaps(noRate, none, { ...EMPTY, completed_year: 1990 } as never)).toEqual({});
+    expect(gaps([year(2010, { afa_cents: 225_000 })]).building_cost_cents).toContain("vollen Jahr");
+    expect(gaps([]).building_cost_cents).toContain("Keine Anlage V");
+    expect(gaps([reading({ completed_year: 1990 })], new Set(["completed_year:1990"])).completed_year).toContain("abgelehnt");
+    expect(readSummary([...noRate, ...noRate, reading({}, { kind: "kaufvertrag" })])).toBe("1 Steuererklärung mit Anlage V, 1 Kaufvertrag");
+    expect(readSummary([])).toBeNull();
   });
 
   it("takes the latest rent and only hints at a relative", () => {
@@ -267,14 +330,14 @@ describe("proposals end to end", () => {
   it("queues the user's returns, proposes, stores what is accepted and remembers what is not", async () => {
     auth();
     const p = await createTaxProperty({ name: "Wohnung Beispielstraße" });
-    expect((await getPropertyProposals({})).pending).toBe(2);
+    expect((await getPropertyProposals()).pending).toBe(2);
     expect((await readPropertyDocuments()).queued).toBe(2);
     await runPropertyFacts(DOCS[0]!, answer("Beispielstraße 1", "3.000"));
     await runPropertyFacts(DOCS[1]!, answer("Beispielstraße 1", "3.000"));
     await runPropertyFacts(DOCS[2]!, answer("Musterweg 2", "9.000"));
     expect((await readPropertyDocuments()).queued).toBe(0);
 
-    const { properties } = await getPropertyProposals({});
+    const { properties } = await getPropertyProposals();
     expect(properties).toHaveLength(1);
     // Another user's return is neither proposed nor an address to choose.
     expect(properties[0]!.addresses).toEqual([]);
@@ -299,7 +362,7 @@ describe("proposals end to end", () => {
       Number((await db.execute<{ n: string }>(sql`SELECT count(*) AS n FROM document_scan_queue
         WHERE document_id = ${id} AND service = 'property_facts' AND status = 'pending'`)).rows[0]!.n);
     const clearQueue = () => db.execute(sql`DELETE FROM document_scan_queue WHERE document_id = ${id}`);
-    const streets = async () => (await getPropertyProposals({})).properties[0]!.proposals.map((p) => p.field);
+    const streets = async () => (await getPropertyProposals()).properties[0]!.proposals.map((p) => p.field);
 
     await batchSetAttributes(USER, [id], { category_slug: "kapitalanlage-immobilie-kaufvertrag" });
     await runPropertyFacts(id, answer("Beispielstraße 1", "3.000"));
@@ -325,6 +388,32 @@ describe("proposals end to end", () => {
     expect(await streets()).toContain("street");
   });
 
+  it("asks for the address once, then reads the papers that name its street", async () => {
+    auth();
+    const p = await createTaxProperty({ name: "Wohnung A" });
+    await updateTaxProperty({ id: p.id, street: "Am Beispielplatz" });
+    await runPropertyFacts(DOCS[0]!, answer("Beispielstraße 1", "3.000"));
+    await db.execute(sql`UPDATE documents SET extracted_text = 'Energieausweis Beispielstr. 1 Baujahr 1990' WHERE id = ${DOCS[1]!}`);
+    await readPropertyDocuments();
+    const one = (await getPropertyProposals()).properties[0]!;
+    expect(one).toMatchObject({ addresses: [{ street: "Beispielstraße 1" }], proposals: [], gaps: [], picked_address: null });
+
+    await db.execute(sql`DELETE FROM document_scan_queue WHERE document_id IN (${DOCS[0]!}, ${DOCS[1]!})`);
+    const picked = await pickPropertyAddress({ id: p.id, address: "Beispielstraße 1" });
+    expect(picked.pending).toBe(1);
+    expect(picked.properties[0]).toMatchObject({ addresses: [], picked_address: "Beispielstraße 1", read: "1 Steuererklärung mit Anlage V" });
+    expect(picked.properties[0]!.gaps.map((g) => g.field)).toEqual(["completed_year"]);
+    await runPropertyFacts(DOCS[1]!, { read: async () => ({ street: "Beispielstr. 1", completed_year: "1990" }) });
+    await answerPropertyProposals({ id: p.id, accept: [{ field: "postal_city", value: "12345 Musterstadt" }], dismiss: [] });
+    const again = (await getPropertyProposals()).properties[0]!;
+    expect(again.addresses).toEqual([]);
+    expect(again.proposals.find((x) => x.field === "completed_year")!.suggested).toBe("1990");
+
+    expect((await pickPropertyAddress({ id: p.id, address: "" })).properties[0]).toMatchObject({ addresses: [], proposals: [], picked_address: "" });
+    expect((await pickPropertyAddress({ id: p.id, address: null })).properties[0]!.addresses).toHaveLength(1);
+    await expect(pickPropertyAddress({ id: p.id, address: "Beispielstraße" })).rejects.toThrow("Hausnummer");
+  });
+
   it("stores an accepted Baujahr, also one of several", async () => {
     auth();
     const p = await createTaxProperty({ name: "Wohnung" });
@@ -333,7 +422,7 @@ describe("proposals end to end", () => {
     await db.execute(sql`UPDATE documents SET extracted_text = 'Baujahr 1990, erweitert 1995' WHERE id IN (${DOCS[0]!}, ${DOCS[1]!})`);
     await runPropertyFacts(DOCS[0]!, contract("1990"));
     await runPropertyFacts(DOCS[1]!, contract("1995"));
-    const [built] = (await getPropertyProposals({})).properties[0]!.proposals;
+    const [built] = (await getPropertyProposals()).properties[0]!.proposals;
     expect(built).toMatchObject({ field: "completed_year", suggested: null });
     await answerPropertyProposals({ id: p.id, accept: [{ field: "completed_year", value: "1990" }], dismiss: [] });
     expect((await getTaxProperties()).properties[0]!.completed_year).toBe(1990);
@@ -359,7 +448,7 @@ describe("proposals end to end", () => {
         await db.insert(financeTagTransaction).values({ tag_id: t!.id, transaction_id: b!.id });
       }
     }
-    const tags = (await getPropertyProposals({})).properties.map((p) => [p.name, p.proposals.find((x) => x.field === "booking_tags")]);
+    const tags = (await getPropertyProposals()).properties.map((p) => [p.name, p.proposals.find((x) => x.field === "booking_tags")]);
     expect(tags).toEqual([
       ["Wohnung Beispielstraße", undefined],
       ["Wohnung Musterweg", { field: "booking_tags", suggested: tagsValue(["Mieteinnahme Eins"]), options: [expect.objectContaining({ value: tagsValue(["Mieteinnahme Eins"]) })] }],

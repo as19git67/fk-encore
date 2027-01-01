@@ -50,7 +50,6 @@ export interface Proposal {
 
 /** An address the documents name, when it is open which one is this property. */
 export interface AddressChoice {
-  key: string;
   street: string;
   postal_city: string | null;
   documents: number;
@@ -72,6 +71,11 @@ export function addressKey(street: string | null): string | null {
   return /\d/.test(key) ? key : null;
 }
 
+/** The street alone: "Beispielstr." of "Beispielstraße 1" as a key. */
+function streetKey(street: string | null): string | null {
+  return (street && addressKey(`${street.split(/[\d,;(]/)[0]!.trim()} 0`)?.slice(0, -1)) || null;
+}
+
 // -----------------------------------------------------------------------
 // Which property a reading is about
 // -----------------------------------------------------------------------
@@ -79,21 +83,26 @@ export function addressKey(street: string | null): string | null {
 interface PropertyRef {
   id: number;
   street: string | null;
+  /** The address picked before; "" for none of those the documents name. */
+  document_street: string | null;
 }
+
+/** The house a property is: its own address, else the one picked. */
+const houseOf = (p: PropertyRef): string | null => addressKey(p.street) ?? addressKey(p.document_street);
 
 /**
  * The readings about one property: those the user assigned to it and those
- * with its address. Without an address yet, the only address nobody else
- * claims is taken; several are returned as a choice, never guessed.
+ * with its address. Without a house number yet, the only address on its
+ * street is taken, or the only address nobody else claims; several are
+ * returned as a choice, never guessed. `loose` are the readings without an
+ * address that are not taken: the user can say they belong here.
  */
 export function readingsFor(
   property: PropertyRef,
   all: readonly PropertyRef[],
   readings: readonly Reading[],
-  chosenKey: string | null = null,
-): { readings: Reading[]; choices: AddressChoice[] } {
-  const own = addressKey(property.street) ?? chosenKey;
-  const others = new Set(all.filter((p) => p.id !== property.id).map((p) => addressKey(p.street)).filter((k): k is string => k !== null));
+): { readings: Reading[]; choices: AddressChoice[]; loose: Reading[] } {
+  const others = new Set(all.filter((p) => p.id !== property.id).map(houseOf).filter((k): k is string => k !== null));
   const assigned = readings.filter((r) => r.assigned === property.id);
   const free = readings.filter((r) => r.assigned === null);
   const groups = new Map<string, Reading[]>();
@@ -101,30 +110,38 @@ export function readingsFor(
     const key = addressKey(r.facts.street);
     if (key && !others.has(key)) groups.set(key, [...(groups.get(key) ?? []), r]);
   }
-  const nameless = all.length === 1 ? free.filter((r) => !addressKey(r.facts.street)) : [];
+  const unaddressed = free.filter((r) => !addressKey(r.facts.street));
+  const nameless = all.length === 1 ? unaddressed : [];
+  const street = streetKey(property.street);
+  const onStreet = (key: string) => street !== null && streetKey(groups.get(key)![0]!.facts.street) === street;
+  const sameStreet = [...groups.keys()].filter(onStreet);
+  const own = houseOf(property) ?? (sameStreet.length === 1 ? sameStreet[0]! : null);
+  const taken = (list: Reading[], choices: AddressChoice[] = []) =>
+    ({ readings: list, choices, loose: unaddressed.filter((r) => !list.includes(r)) });
   if (own) {
     // A reading without an address is about the only property only when no other address is around.
     const alone = [...groups.keys()].every((k) => k === own);
-    return { readings: [...assigned, ...(groups.get(own) ?? []), ...(alone ? nameless : [])], choices: [] };
+    return taken([...assigned, ...(groups.get(own) ?? []), ...(alone ? nameless : [])]);
   }
   const known = new Set(assigned.map((r) => addressKey(r.facts.street)).filter((k): k is string => k !== null));
-  if (known.size === 1) return { readings: [...assigned, ...(groups.get([...known][0]!) ?? [])], choices: [] };
-  const undecided = all.filter((p) => !addressKey(p.street)).length;
-  if (groups.size === 0) return { readings: [...assigned, ...nameless], choices: [] };
-  if (groups.size === 1 && undecided === 1) {
-    return { readings: [...assigned, ...[...groups.values()][0]!, ...nameless], choices: [] };
-  }
-  return {
-    readings: assigned,
-    choices: [...groups.entries()]
+  if (known.size === 1) return taken([...assigned, ...(groups.get([...known][0]!) ?? [])]);
+  if (property.document_street === "") return taken(assigned);
+  const undecided = all.filter((p) => !houseOf(p)).length;
+  if (groups.size === 0) return taken([...assigned, ...nameless]);
+  // The only address around, unless the property's own street is another one.
+  if (groups.size === 1 && undecided === 1 && street === null) return taken([...assigned, ...[...groups.values()][0]!, ...nameless]);
+  return taken(
+    assigned,
+    [...groups.entries()]
       .map(([key, list]) => ({
-        key,
+        near: onStreet(key),
         street: list[0]!.facts.street!,
         postal_city: list.find((r) => r.facts.postal_city)?.facts.postal_city ?? null,
         documents: new Set(list.map((r) => r.document_id)).size,
       }))
-      .sort((a, b) => b.documents - a.documents || a.street.localeCompare(b.street, "de")),
-  };
+      .sort((a, b) => Number(b.near) - Number(a.near) || b.documents - a.documents || a.street.localeCompare(b.street, "de"))
+      .map(({ near: _near, ...c }) => c),
+  );
 }
 
 // -----------------------------------------------------------------------
@@ -220,7 +237,11 @@ export function proposalsFor(
     if (list.length) out.push({ field, options: list, suggested: suggest(list) });
   };
 
-  if (!property.street) add("street", simple(readings, (f) => f.street, (v) => addressKey(v) ?? v));
+  // A street without its house number is completed, never replaced by another one.
+  const street = streetKey(property.street);
+  if (!addressKey(property.street)) {
+    add("street", simple(readings, (f) => (street === null || streetKey(f.street) === street ? f.street : null), (v) => addressKey(v) ?? v));
+  }
   if (!property.postal_city) add("postal_city", simple(readings, (f) => f.postal_city, (v) => v.toLowerCase().replace(/[^a-zäöüß0-9]/g, "")));
 
   const acquired = simple(readings, (f) => f.acquired_on);
@@ -263,6 +284,75 @@ export function proposalsFor(
     });
     // A shared name is a hint, not a fact: the user decides.
     add("relatives", named, () => null);
+  }
+  return out;
+}
+
+// -----------------------------------------------------------------------
+// What was read, and why a field stays empty
+// -----------------------------------------------------------------------
+
+const KIND_NAME: Record<PropertySourceKind, [string, string]> = {
+  anlage_v: ["Steuererklärung mit Anlage V", "Steuererklärungen mit Anlage V"],
+  kaufvertrag: ["Kaufvertrag", "Kaufverträge"],
+  mietvertrag: ["Mietvertrag", "Mietverträge"],
+  versicherung: ["Gebäudeversicherung", "Gebäudeversicherungen"],
+  unterlage: ["weitere Unterlage", "weitere Unterlagen"],
+};
+
+/** "2 Steuererklärungen mit Anlage V, 1 Kaufvertrag", or null when nothing is about the property. */
+export function readSummary(readings: readonly Reading[]): string | null {
+  const parts = (Object.keys(KIND_NAME) as PropertySourceKind[]).flatMap((kind) => {
+    const n = new Set(readings.filter((r) => r.kind === kind).map((r) => r.document_id)).size;
+    return n ? [`${n} ${KIND_NAME[kind][n === 1 ? 0 : 1]}`] : [];
+  });
+  return parts.length ? parts.join(", ") : null;
+}
+
+export interface Gap {
+  field: ProposalField;
+  reason: string;
+}
+
+/** For each detail the AfA needs that is neither filled nor proposed: what the documents lack. */
+export function gapsFor(
+  property: TaxPropertyDetails,
+  readings: readonly Reading[],
+  proposals: readonly Proposal[],
+  dismissed: ReadonlySet<string>,
+): Gap[] {
+  const out: Gap[] = [];
+  const open = (field: ProposalField) => property[field as keyof TaxPropertyDetails] === null && !proposals.some((p) => p.field === field);
+  const turnedDown = (field: ProposalField) => [...dismissed].some((d) => d.startsWith(`${field}:`));
+  const REFUSED = "Die gefundenen Werte hast du mit „Nicht übernehmen“ abgelehnt. Du kannst die Angabe über den Stift am Objekt eintragen.";
+  if (open("acquired_on")) {
+    const found = readings.some((r) => r.facts.acquired_on !== null);
+    out.push({ field: "acquired_on", reason: found && turnedDown("acquired_on") ? REFUSED : "In keinem gelesenen Dokument steht ein festes Datum der Anschaffung." });
+  }
+  if (open("completed_year")) {
+    const found = readings.some((r) => r.facts.completed_year !== null);
+    out.push({
+      field: "completed_year",
+      reason: found && turnedDown("completed_year") ? REFUSED
+        : "In keinem gelesenen Dokument steht das Baujahr lesbar. Eine Anlage V nennt bei einem Kauf oft nur das Kaufdatum.",
+    });
+  }
+  if (open("building_cost_cents")) {
+    const returns = readings.filter((r) => r.kind === "anlage_v");
+    const withAfa = returns.filter((r) => r.facts.afa_cents !== null).sort((a, b) => when(b).localeCompare(when(a)));
+    const linear = withAfa.filter((r) => !r.facts.degressive);
+    const noRate = linear.find((r) => r.facts.afa_rate_bp === null);
+    const from = (r: Reading) => `${euro(r.facts.afa_cents!)}${r.tax_year === null ? "" : ` (${r.tax_year})`}`;
+    out.push({
+      field: "building_cost_cents",
+      reason: turnedDown("building_cost_cents") ? REFUSED
+        : !returns.length ? "Keine Anlage V und keine Aufteilung des Kaufpreises gefunden."
+        : !withAfa.length ? "In den gelesenen Anlagen V war kein AfA-Betrag lesbar."
+        : !linear.length ? "Die AfA ist degressiv, daraus lässt sich der Gebäudewert nicht rechnen."
+        : noRate && property.completed_year === null && property.afa_rate_bp === null
+          ? `AfA von ${from(noRate)} gefunden, aber kein lesbarer Prozentsatz. Sobald das Baujahr eingetragen ist, rechnet die App den Gebäudewert daraus.`
+          : `AfA von ${from(linear[0]!)} gefunden, aber nicht aus einem vollen Jahr in Euro nach der Anschaffung.`,
+    });
   }
   return out;
 }
