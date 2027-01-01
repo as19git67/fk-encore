@@ -11,13 +11,19 @@
  *   Once answered there, the block comes back in its place.
  * - A question with `when` is asked once all its conditions hold; an
  *   unanswered condition holds nothing.
+ * - A question with `years` is asked in those years only, one with
+ *   `farmOnly` only where the app knows of a farm.
  */
 
-import { INTERVIEW_BLOCKS, scopeOf, type Condition, type InterviewBlock, type InterviewQuestion, type InterviewScope } from "./questions";
+import { INTERVIEW_BLOCKS, askedIn, scopeOf, type Condition, type InterviewBlock, type InterviewQuestion, type InterviewScope } from "./questions";
 
 export type AnswerValue = boolean | number | string;
 
 export interface WalkState {
+  /** The year of the return. */
+  year: number;
+  /** The app knows of a farm (a business or a Beleg of one). */
+  farm?: boolean;
   /** By `${question}|${scope}`. */
   answers: ReadonlyMap<string, AnswerValue>;
   /** `["self"]`, or `["self", "spouse"]` under joint assessment. */
@@ -70,6 +76,7 @@ function conditionScope(cond: Condition, scope: string): string | null {
 }
 
 function holds(question: InterviewQuestion, scope: string, state: WalkState): boolean {
+  if (!askedIn(question, state.year) || (question.farmOnly && !state.farm)) return false;
   return (question.when ?? []).every((cond) => {
     const at = conditionScope(cond, scope);
     if (at === null) return false;

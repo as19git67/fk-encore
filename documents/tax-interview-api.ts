@@ -10,10 +10,10 @@
  *
  * Beside them, `worth` says where a block pays and where it does not, from
  * the year's form values (stage 4, `tax-interview/worth.ts`); for the Anlage
- * KAP gate that is also the proposal.
+ * KAP gate and the Tarifermäßigung of § 32c EStG that is also the proposal.
  */
 
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { api, APIError, Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
@@ -22,10 +22,10 @@ import { hasFinanceAdmin, readableFinanceAccountIds } from "../finance/account-a
 import { allowanceFor } from "../finance/exemption-summary";
 import { requirePermission } from "../user/auth-handler";
 import { buildTaxFormValues, isJointReturn, type FinanceReader, type TaxFormValuesResponse } from "./tax-form-values";
-import { INTERVIEW_BLOCKS, findQuestion, itemsOf, itemsSum, scopeOf, type AnswerItem, type InterviewBlock } from "./tax-interview/questions";
+import { AVERAGING_YEARS, INTERVIEW_BLOCKS, findQuestion, itemsOf, itemsSum, scopeOf, type AnswerItem, type InterviewBlock } from "./tax-interview/questions";
 import { answerKey, nextStep, walkSteps, type AnswerValue, type WalkStep } from "./tax-interview/walk";
 import { worthHints, type InterviewWorth } from "./tax-interview/worth";
-import { ownFarms } from "./tax-business-profit";
+import { farmShares, ownFarms } from "./tax-business-profit";
 import { householdNames, personLabel } from "./tax-person-names";
 import { loadUserGroupIds, visibleDocumentsWhere } from "./visibility";
 
@@ -78,7 +78,7 @@ export interface TaxInterviewResponse {
 /** A step of the walk, with the posts of its answer for a question of kind `items`. */
 export interface InterviewStep extends WalkStep {
   items?: AnswerItem[];
-  /** For a question with `shows`: the year's Belege of that field for this person. */
+  /** For a question with `shows`: the year's Belege of that field for this person; with `showsAveraging`, documents that mention § 32c EStG. */
   documents?: InterviewDocument[];
   /** For a question with `showsBusinesses`: what each farm adds to this year's return. */
   businesses?: InterviewBusiness[];
@@ -268,8 +268,39 @@ export function businessesOf(form: Pick<TaxFormValuesResponse, "values">): Inter
     a.origin === "business" ? [{ business_id: a.business_id!, year: a.business_year!, label: a.label, cents: a.cents }] : []);
 }
 
+/** Documents listed for § 32c EStG at most, newest first. */
+const MAX_AVERAGING_DOCUMENTS = 8;
+
+/** The visible documents whose text mentions § 32c EStG or its Vordruck: earlier applications, computations, Bescheide. */
+async function averagingDocuments(userId: number, personId: number | null): Promise<InterviewDocument[]> {
+  const groupIds = await loadUserGroupIds(userId);
+  const rows = await db
+    .select({ id: documents.id, title: documents.title, filename: documents.original_filename })
+    .from(documents)
+    .where(and(
+      visibleDocumentsWhere(userId, groupIds),
+      personId === null ? isNull(documents.tax_return_person_id) : eq(documents.tax_return_person_id, personId),
+      // "§ 32c EStG", "Anlage 32c", also with the space a scan puts in between.
+      sql`${documents.extracted_text} ~* ${"(§|Anlage)\\s*32\\s?c\\M"}`,
+    ))
+    .orderBy(sql`${documents.doc_date} DESC NULLS LAST`, desc(documents.id))
+    .limit(MAX_AVERAGING_DOCUMENTS);
+  return rows.map((r) => ({ document_id: r.id, title: r.title ?? r.filename, label: "", cents: null }));
+}
+
+const farmIncome = (shares: readonly { cents: number }[]): number | null => (shares.length ? shares.reduce((s, x) => s + x.cents, 0) : null);
+
+/** The farm's income of the three years that end with `year`, over both spouses (§ 32c EStG counts them together). */
+async function averagingYears(userId: number, year: number, form: TaxFormValuesResponse, finance: FinanceReader): Promise<{ year: number; cents: number | null }[]> {
+  const today = new Date().toISOString().slice(0, 10);
+  const earlier = await Promise.all([year - 2, year - 1].map(async (y) => ({
+    year: y, cents: farmIncome(await farmShares({ userId, financeAdmin: finance.financeAdmin }, y, form.joint, today)),
+  })));
+  return [...earlier, { year, cents: farmIncome(businessesOf(form)) }];
+}
+
 /** What pays, from the year's form values and the Sparer-Pauschbetrag of the year. */
-async function worthOf(year: number, form: TaxFormValuesResponse, home: Household): Promise<InterviewWorth[]> {
+async function worthOf(year: number, form: TaxFormValuesResponse, home: Household, farmYears: { year: number; cents: number | null }[]): Promise<InterviewWorth[]> {
   const allowances = await db.select().from(financeSaverAllowance);
   const allowance = allowanceFor(allowances, year);
   return worthHints({
@@ -278,6 +309,7 @@ async function worthOf(year: number, form: TaxFormValuesResponse, home: Househol
     children: home.children.length,
     values: form.values.filter((v) => v.unit === "cents").map((v) => ({ key: v.key, owner: v.owner, cents: v.cents })),
     allowance: allowance ? { single: allowance.single_cents, joint: allowance.joint_cents } : null,
+    farmYears,
   });
 }
 
@@ -290,13 +322,18 @@ export async function loadTaxInterview(userId: number, year: number, personId: n
     household(userId, year, personId),
   ]);
   const form = await buildTaxFormValues(userId, year, personId, finance);
-  const worth = await worthOf(year, form, home);
   const answered = new Set(answers.map((a) => answerKey(a.question, a.scope)));
   const farms = personId === null && finance ? await ownFarms(userId) : [];
+  const farm = farms.length > 0 || findQuestion("betrieb.gate")!.block.evidenceKinds.some((k) => kinds.has(k));
+  const averaging = farm && AVERAGING_YEARS.includes(year);
+  const [farmYears, averagingDocs] = averaging
+    ? await Promise.all([farms.length && finance ? averagingYears(userId, year, form, finance) : [], averagingDocuments(userId, personId)])
+    : [[], []];
+  const worth = await worthOf(year, form, home, farmYears);
   // This year's numbers say more than last year's answer.
   const byKey = new Map(proposalsFor(year, lastYear, kinds, home).map((p) => [answerKey(p.question, p.scope), p]));
   for (const w of worth) {
-    if (w.propose !== undefined) byKey.set(answerKey(w.question, w.scope), { question: w.question, scope: w.scope, value: w.propose, reason: `Belege ${year}` });
+    if (w.propose !== undefined) byKey.set(answerKey(w.question, w.scope), { question: w.question, scope: w.scope, value: w.propose, reason: w.question === "b.tarifermaessigung_32c" ? "kann die Steuer nur senken" : `Belege ${year}` });
   }
   if (farms.length) byKey.set(answerKey("betrieb.gate", "return"), { question: "betrieb.gate", scope: "return", value: true, reason: `Betrieb „${farms[0]!.name}“ in der App` });
   const proposals = [...byKey.values()].filter((p) => !answered.has(answerKey(p.question, p.scope)));
@@ -306,6 +343,8 @@ export async function loadTaxInterview(userId: number, year: number, personId: n
     return found?.isGate ? [found.block.key] : [];
   }));
   const steps = walkSteps({
+    year,
+    farm,
     answers: new Map(answers.map((a) => [answerKey(a.question, a.scope), a.value])),
     persons: home.persons.map((p) => p.scope),
     children: home.children.map((c) => c.scope),
@@ -322,6 +361,7 @@ export async function loadTaxInterview(userId: number, year: number, personId: n
       ...s,
       ...(items ? { items } : {}),
       ...(shows ? { documents: documentsOf(form, shows, s.scope) } : {}),
+      ...(question?.showsAveraging && averagingDocs.length ? { documents: averagingDocs } : {}),
       ...(businesses.length ? { businesses } : {}),
     };
   };

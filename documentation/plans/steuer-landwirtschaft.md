@@ -101,6 +101,30 @@ over (Finanzen › Betriebe, or "Aus Dokumenten" on the farm's page).
 Only farms are covered: a PV system or a trade gets no proposals. Not yet
 measured on real scans.
 
+## Tarifermäßigung § 32c EStG
+
+The Finanzamt spreads the income from agriculture over periods of three years
+and refunds what the swings cost in tax, on application only (Anlage 32c, with
+the return of the period's last year: 2025, then 2028).
+
+- **Question** `b.tarifermaessigung_32c` in the block "Betriebe": asked only in
+  the last year of a period (`years`) and only where the app knows of a farm
+  (`farmOnly`, a business or a Beleg of one).
+- **Hint** (`averaging` in `worth.ts`): the farm's income of the three years as
+  the app has it, over both spouses, and which years have no booking. The app
+  proposes "ja", as the application never raises the tax. With a loss in one of
+  the years it proposes nothing: the application rules out carrying farm losses
+  back into the period before.
+- **Papers**: the step lists the user's visible documents whose text mentions
+  § 32c or the Anlage 32c (earlier applications, computations, Bescheide).
+- **Form**: a "ja" becomes the field `l.tarifermaessigung_32c` with the value 1
+  and a note naming the Vordruck of its own and its Zeile 4. Its Kennzahl is not
+  checked and not shown.
+- **No amount.** The reduction depends on the taxable income and the income of
+  every kind in all three years (BMF letter of 4 September 2025, Rn. 20–37).
+  The app does not know them, the Finanzamt computes the reduction itself, so
+  the app states no estimate.
+
 ## Sources and limits
 
 - Lines and Kennzahlen: Anlage EÜR 2025 and 2026 (BMF, 1.9.2026: a new
@@ -112,5 +136,9 @@ measured on real scans.
 - A farm on the calendar year goes into Zeile 7 ("Gewinn 2025 / 2026 (2026)").
 - Profits from selling or giving up the farm (§ 14 EStG) are not split by
   months; the app does not separate them, the user has to.
-- Not covered: § 13a EStG (Durchschnittssätze), Tarifermäßigung § 32c, the
-  Anlage AVEÜR as a form of its own.
+- § 32c: law, BMF letter of 4 September 2025 (IV D 4 – S 2230/00036/003/151)
+  and the description of the Anlage 32c 2025 at Haufe (HI16958801), not the
+  print itself.
+- Not covered: § 13a EStG (Durchschnittssätze), the Anlage AVEÜR as a form of
+  its own, the publication details forestry and inland fisheries add to the
+  Anlage 32c.

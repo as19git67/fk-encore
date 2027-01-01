@@ -59,12 +59,18 @@ export interface InterviewQuestion {
   /** The block's scope unless the question is about someone else (church tax per person in the household block). */
   scope?: InterviewScope;
   when?: Condition[];
-  /** For an amount, a count or items: the form field the answer feeds as a value without a Beleg (kind matching the field's). */
+  /** For an amount, a count or items: the form field the answer feeds as a value without a Beleg (kind matching the field's). A flag's "ja" is entered as 1 in a count field. */
   formKey?: string;
   /** A form field whose Belege the step lists for its person, one line per document (each employer's Lohnsteuerbescheinigung). */
   shows?: string;
   /** The step lists the farms' profit with its share of the year. */
   showsBusinesses?: boolean;
+  /** Asked only in the returns of these years (§ 32c EStG: the last year of each period of three). */
+  years?: readonly number[];
+  /** Asked only where the app knows of a farm: one of the user's businesses, or a Beleg of one. */
+  farmOnly?: boolean;
+  /** The step lists the user's documents that mention § 32c EStG. */
+  showsAveraging?: boolean;
   /** Said under the question once "Nein" is picked: what to do then. */
   onNo?: string;
 }
@@ -90,6 +96,13 @@ export interface InterviewBlock {
 const UNMARRIED = ["ledig", "verwitwet", "geschieden", "getrennt"];
 
 const flag = (key: string, label: string, extra: Partial<InterviewQuestion> = {}): InterviewQuestion => ({ key, label, kind: "flag", ...extra });
+
+/**
+ * The years whose assessment grants the Tarifermäßigung of § 32c EStG: the
+ * last of each period of three (2023–2025, then 2026–2028, the last one the
+ * law knows).
+ */
+export const AVERAGING_YEARS: readonly number[] = [2016, 2019, 2022, 2025, 2028];
 
 export const INTERVIEW_BLOCKS: readonly InterviewBlock[] = [
   {
@@ -296,6 +309,13 @@ export const INTERVIEW_BLOCKS: readonly InterviewBlock[] = [
         showsBusinesses: true,
         onNo: "Buche den Rest nach und gib den Buchungen den Tag des Betriebs. Auf der Seite des Betriebs siehst du unter „Belege“, welchen noch eine Zahlung fehlt.",
       }),
+      flag("b.tarifermaessigung_32c", "Soll die Tarifermäßigung für Land- und Forstwirtschaft beantragt werden (§ 32c EStG)?", {
+        help: "Das Finanzamt verteilt den Gewinn aus Land- und Forstwirtschaft rechnerisch gleichmäßig auf drei Jahre und erstattet, was die Schwankungen zu viel an Steuer gekostet haben. Der Antrag kann die Steuer nur senken. Bedingung: Verluste aus der Landwirtschaft werden nicht in den vorigen Dreijahreszeitraum zurückgetragen, und in mindestens zwei der drei Jahre gab es Einkünfte daraus. Gefragt wird nur im letzten Jahr eines Zeitraums.",
+        years: AVERAGING_YEARS,
+        farmOnly: true,
+        showsAveraging: true,
+        formKey: "l.tarifermaessigung_32c",
+      }),
       flag("b.pv_steuerfrei", "Ist die PV-Anlage nach § 3 Nr. 72 EStG steuerfrei (bis 30 kWp)?"),
     ],
   },
@@ -444,6 +464,11 @@ export function findQuestion(key: string): { block: InterviewBlock; question: In
     if (question) return { block, question, isGate: false };
   }
   return undefined;
+}
+
+/** Whether the return of `year` asks the question at all. */
+export function askedIn(question: InterviewQuestion, year: number): boolean {
+  return !question.years || question.years.includes(year);
 }
 
 /** Whom a question's answer is about: the question's own scope, else its block's; a gate is per person only in a person block. */

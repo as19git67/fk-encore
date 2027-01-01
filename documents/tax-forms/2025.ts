@@ -57,6 +57,7 @@ const V = edition("Anlage V", "034032_25");
 // The copy names the two columns A and B without the Kennzahl beside each:
 // the lower number is taken for Person A, as the 2026 print shows it.
 const L = "Anlage L 2025, Druck 2025AnlL071NET (Kopie der Formularsammlung), Zeilen 7–8 geprüft am 01.01.2027";
+const L32C = "Anlage 32c 2025, Zeilen 4–12 nach der Beschreibung bei Haufe (HI16958801) am 01.01.2027; Kennzahlen nicht geprüft";
 // Lines 6 and 7 were added later, read from the print 2025AnlKind021NET
 // (September 2025) on 28.12.2026; the FMS site itself was not reachable.
 const KIND_KINDERGELD = "Anlage Kind 2025, Vordruck 034025_25, Druck 2025AnlKind021NET (September 2025), Zeilen 6–7 geprüft am 28.12.2026";
@@ -160,6 +161,9 @@ const ENTRIES: readonly (Entry & { place?: Place })[] = [
   // the part of each that falls on this one (§ 4a Abs. 2 Nr. 1 EStG).
   { key: "l.gewinn_wj_vorjahr", anlage: "anlage-l", label: "Gewinn aus dem im Vorjahr begonnenen Wirtschaftsjahr, Anteil dieses Jahres", kind: "amount", scope: "person", prefilled: false, place: at(7, "10", L, { kennzahlSpouse: "11", formNote: "Wirtschaftsjahr 2024/2025 oder Kalenderjahr 2025 bei Gewinnermittlung nach § 4 Abs. 1 oder 3 EStG (Zeile 4: 3 = Einnahmenüberschussrechnung, Zeile 6: Wirtschaftsjahr). Ein Verlust mit Minus." }) },
   { key: "l.gewinn_wj_laufend", anlage: "anlage-l", label: "Gewinn aus dem in diesem Jahr begonnenen Wirtschaftsjahr, Anteil dieses Jahres", kind: "amount", scope: "person", prefilled: false, place: at(8, "12", L, { kennzahlSpouse: "13", formNote: "Wirtschaftsjahr 2025/2026; dazu gehört die Anlage EÜR 2025. Ist der Betrieb im Ganzen verpachtet, den Beginn in Zeile 69. Ein Verlust mit Minus." }) },
+  // The Anlage 32c is a Vordruck of its own; filed with the Anlage L here, so
+  // the note says where it goes instead of a line of the Anlage L.
+  { key: "l.tarifermaessigung_32c", anlage: "anlage-l", label: "Antrag auf Tarifermäßigung nach § 32c EStG (eigene Anlage 32c)", kind: "count", scope: "return", prefilled: false, place: at(null, null, L32C, { formNote: "Eigener Vordruck „Anlage 32c“: in Zeile 4 eine 1 eintragen. Die Ermäßigung rechnet das Finanzamt selbst aus; der Betrag in Zeile 5 ist nur zur Information. Die Zeilen 7 bis 12 betreffen nur größere Forstbetriebe und die Binnenfischerei." }) },
 
   // ── Anlage V ───────────────────────────────────────────────────────────
   // The 2025 Anlage V prints no Kennzahlen.

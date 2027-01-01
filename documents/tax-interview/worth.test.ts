@@ -101,3 +101,25 @@ describe("illness costs (§ 33 Abs. 3 EStG)", () => {
     expect(w!.reason).toContain("38.000 €");
   });
 });
+
+describe("Tarifermäßigung § 32c EStG", () => {
+  const hint = (cents: (number | null)[]) =>
+    of(input([], { farmYears: cents.map((c, i) => ({ year: 2023 + i, cents: c })) }), "b.tarifermaessigung_32c", "return");
+
+  it("names the farm's income of the three years and proposes the application", () => {
+    expect(hint([100000, 900000, 200000])).toMatchObject({ pays: null, propose: true });
+    expect(hint([100000, 900000, 200000])!.reason).toContain("2023 1.000 €, 2024 9.000 €, 2025 2.000 €");
+  });
+
+  it("says which years it does not know, and nothing without any", () => {
+    expect(hint([null, null, 200000])!.reason).toContain("Für 2023 und 2024 ist in der App nichts gebucht");
+    expect(hint([null, null, null])).toBeUndefined();
+    expect(of(input([]), "b.tarifermaessigung_32c", "return")).toBeUndefined();
+  });
+
+  it("leaves the decision to the user when a year is a loss", () => {
+    const h = hint([100000, -50000, 200000])!;
+    expect(h.propose).toBeUndefined();
+    expect(h.reason).toContain("zurückgetragen");
+  });
+});

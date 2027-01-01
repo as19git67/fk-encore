@@ -45,6 +45,7 @@ import { findFormField, formCatalogue, kennzahlFor, placeLabel, type FormField }
 import { householdOwner, type LinkedPerson } from "./tax-values";
 import { TAX_SECTIONS } from "./tax-sections";
 import { formAnswers, type FormAnswer } from "./tax-interview/form-answers";
+import { askedIn, findQuestion } from "./tax-interview/questions";
 import { householdNames, personLabel } from "./tax-person-names";
 import { propertyNames, propertyOwners, propertyRecords, taggedBookings, withTags, type PropertyRecord } from "./tax-properties";
 import { buildingAfa, rentFromBookings } from "./tax-property-income";
@@ -490,13 +491,15 @@ export async function buildTaxFormValues(
   finance: FinanceReader | null = null,
 ): Promise<TaxFormValuesResponse> {
   await checkOwnPerson(userId, personId);
-  const [current, last, counts, answers, lastAnswers] = await Promise.all([
+  const [current, last, counts, answers, lastAll] = await Promise.all([
     yearMapping(userId, year, personId, finance),
     yearMapping(userId, year - 1, personId, finance),
     readingCounts(userId, year, personId),
     formAnswers(userId, year, personId),
     formAnswers(userId, year - 1, personId),
   ]);
+  // An answer this year does not ask for (§ 32c EStG every third year) is not missing.
+  const lastAnswers = lastAll.filter((a) => askedIn(findQuestion(a.question)!.question, year));
   const { rows, joint, mapping } = current;
   const byId = new Map(rows.map((r) => [r.id, r]));
   const checks = await heldChecks(rows.filter((r) => r.status === "read").map((r) => r.id));

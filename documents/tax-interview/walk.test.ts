@@ -5,7 +5,7 @@ import { TAX_SECTIONS } from "../tax-sections";
 import { answerKey, nextStep, walkSteps, type AnswerValue, type WalkState } from "./walk";
 
 function state(answers: Record<string, AnswerValue> = {}, extra: Partial<WalkState> = {}): WalkState {
-  return { answers: new Map(Object.entries(answers)), persons: ["self"], children: [], known: new Set(), ...extra };
+  return { year: 2026, answers: new Map(Object.entries(answers)), persons: ["self"], children: [], known: new Set(), ...extra };
 }
 
 const keys = (s: WalkState) => walkSteps(s).map((x) => `${x.question}|${x.scope}`);
@@ -30,17 +30,17 @@ describe("question catalogue", () => {
     }
   });
 
-  it("gives every choice its options and only amounts, counts and lists a form field of the same kind and scope", () => {
+  it("gives every choice its options and an answer a form field of the same kind and scope", () => {
     for (const b of INTERVIEW_BLOCKS) {
       for (const q of b.questions) {
         if (q.kind === "choice") expect(q.options?.length, q.key).toBeGreaterThan(1);
         if (!q.formKey) continue;
-        expect(["amount", "count", "items"], q.key).toContain(q.kind);
+        expect(["amount", "count", "items", "flag"], q.key).toContain(q.kind);
         for (const year of CATALOGUE_YEARS) {
           const field = findFormField(year, q.formKey);
           expect(field, `${q.key} → ${q.formKey}`).toBeDefined();
-          // The posts of a list are amounts.
-          expect(field!.kind, q.key).toBe(q.kind === "items" ? "amount" : q.kind);
+          // The posts of a list are amounts, a "ja" is a 1.
+          expect(field!.kind, q.key).toBe(q.kind === "items" ? "amount" : q.kind === "flag" ? "count" : q.kind);
           // A person's answer feeds a person's field, the return's the return's.
           expect(field!.scope, q.key).toBe(scopeOf(b, q, false));
           expect(b.anlagen, `${q.key} fills ${field!.anlage}`).toContain(field!.anlage);
@@ -109,6 +109,12 @@ describe("walkSteps", () => {
   it("follows a choice: the assessment only when married", () => {
     expect(keys(state({ "haushalt.familienstand|return": "ledig" }))).not.toContain("haushalt.veranlagung|return");
     expect(keys(state({ "haushalt.familienstand|return": "verheiratet" }))).toContain("haushalt.veranlagung|return");
+  });
+
+  it("asks for the Tarifermäßigung only with a farm and only in the last year of a period", () => {
+    const asked = (year: number, farm: boolean) => keys(state({ "betrieb.gate|return": true }, { year, farm })).includes("b.tarifermaessigung_32c|return");
+    expect([2022, 2023, 2024, 2025, 2026, 2027, 2028, 2031].filter((y) => asked(y, true))).toEqual([2022, 2025, 2028]);
+    expect(asked(2025, false)).toBe(false);
   });
 
   it("names the first open question", () => {
