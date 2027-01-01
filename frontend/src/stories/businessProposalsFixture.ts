@@ -21,11 +21,11 @@ export const BUSINESS_PROPOSALS: BusinessProposalsResponse = {
   ],
   parcels: [
     {
-      key: 'p1', parcel_id: null, gemarkung: 'Musterfeld', flur: '2', flurstueck: '123/4', area_m2: 15000, usage: 'acker', lessee: 'Agrar Muster GbR', lease_from: '2020-10-01', lease_to: '2030-09-30', annual_rent_cents: null, sure: true,
+      key: 'p1', parcel_id: null, gemarkung: 'Musterfeld', flur: '2', flurstueck: '123/4', area_m2: 15000, usage: 'acker', lessee: 'Agrar Muster GbR', lease_from: '2020-10-01', lease_to: '2030-09-30', annual_rent_cents: null, value_cents: 1_234_500, acquisition_date: '1998-07-01', sure: true,
       notes: ['Die Pacht von 600,00 € im Jahr gilt für 2 Flurstücke zusammen und wird nicht aufgeteilt.'], sources: [{ document_id: 24, title: 'Pachtvertrag Musterfeld' }, { document_id: 25, title: 'Grundbuchauszug' }],
     },
     {
-      key: 'p2', parcel_id: null, gemarkung: null, flur: null, flurstueck: '77', area_m2: 800, usage: 'hof', lessee: null, lease_from: null, lease_to: null, annual_rent_cents: null, sure: false,
+      key: 'p2', parcel_id: null, gemarkung: null, flur: null, flurstueck: '77', area_m2: 800, usage: 'hof', lessee: null, lease_from: null, lease_to: null, annual_rent_cents: null, value_cents: null, acquisition_date: null, sure: false,
       notes: ['Das Dokument liegt nicht bei der Landwirtschaft: Prüfe, ob das Grundstück zum Betrieb gehört.'], sources: [{ document_id: 26, title: 'Grundsteuerbescheid' }],
     },
   ],

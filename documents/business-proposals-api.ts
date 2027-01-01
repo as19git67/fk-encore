@@ -76,6 +76,8 @@ function caller(change: boolean): Viewer {
 
 const ownFarms = (userId: number) => and(eq(financeBusiness.owner_user_id, userId), eq(financeBusiness.kind, "landwirtschaft"));
 const toCents = (v: string | null) => (v === null ? null : Math.round(Number(v) * 100));
+/** Starts the note that holds a parcel's value while no date makes it an asset. */
+const VALUE_NOTE = "Wert laut Anlagenverzeichnis";
 const fromCents = (c: number) => (c / 100).toFixed(2);
 
 async function loadReadings(userId: number): Promise<BusinessReading[]> {
@@ -147,7 +149,7 @@ export async function loadBusinessProposals(viewer: Viewer, businessId: number |
   const found = parcelProposals(
     readings,
     // What lies at another farm counts as entered, but is not this farm's to fill in.
-    parcels.map((p) => ({ ...p, annual_rent_cents: toCents(p.annual_rent) })),
+    parcels.map((p) => ({ ...p, annual_rent_cents: toCents(p.annual_rent), valued: p.asset_id !== null || !!p.notes?.includes(VALUE_NOTE) })),
     [...people, ...self].flatMap((p) => (p.name ? [p.name] : [])),
     dismissed,
     today,
@@ -275,12 +277,25 @@ export const takeBusinessProposals = api(
       }
       for (const { proposal: p, gemarkung } of parcels) {
         const found = { lessee: p.lessee, lease_from: p.lease_from, lease_to: p.lease_to, annual_rent: p.annual_rent_cents === null ? null : fromCents(p.annual_rent_cents), flur: p.flur, area_m2: p.area_m2 };
+        const value: { asset_id?: number; notes?: string } = {};
+        if (p.value_cents !== null && p.acquisition_date !== null) {
+          const [land] = await tx.insert(financeBusinessAsset).values({
+            business_id: businessId, name: `Grund und Boden ${gemarkung}, Flst. ${p.flurstueck}`, kind: "flaeche",
+            acquisition_date: p.acquisition_date, acquisition_cost: fromCents(p.value_cents), afa_rate_pct: DEFAULT_RATE.flaeche,
+          }).returning({ id: financeBusinessAsset.id });
+          value.asset_id = land!.id;
+          link(p.sources, "asset", land!.id);
+        } else if (p.value_cents !== null) {
+          const [entered] = p.parcel_id === null ? [] : await tx.select({ notes: financeBusinessParcel.notes }).from(financeBusinessParcel).where(eq(financeBusinessParcel.id, p.parcel_id));
+          const amount = (p.value_cents / 100).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          value.notes = [entered?.notes, `${VALUE_NOTE}: ${amount} €`].filter(Boolean).join("\n");
+        }
         if (p.parcel_id !== null) {
           const filled = Object.fromEntries(Object.entries(found).filter(([, v]) => v !== null));
-          await tx.update(financeBusinessParcel).set({ ...filled, updated_at: new Date().toISOString() }).where(eq(financeBusinessParcel.id, p.parcel_id));
+          await tx.update(financeBusinessParcel).set({ ...filled, ...value, updated_at: new Date().toISOString() }).where(eq(financeBusinessParcel.id, p.parcel_id));
           link(p.sources, "parcel", p.parcel_id);
         } else {
-          const [row] = await tx.insert(financeBusinessParcel).values({ business_id: businessId, gemarkung, flurstueck: p.flurstueck, usage: p.usage ?? "sonstiges", ...found })
+          const [row] = await tx.insert(financeBusinessParcel).values({ business_id: businessId, gemarkung, flurstueck: p.flurstueck, usage: p.usage ?? "sonstiges", ...found, ...value })
             .returning({ id: financeBusinessParcel.id });
           link(p.sources, "parcel", row!.id);
         }

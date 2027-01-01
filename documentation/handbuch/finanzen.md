@@ -1805,7 +1805,8 @@ Photovoltaik) mit Art, Buchungs-Tag und Jahresergebnis.
   landwirtschaftlicher Betrieb angelegt ist)
 - **Recht:** `finance.view`, `finance.accounts.manage` und `documents.view`
 - **Vorbedingung:** Unterlagen des Hofs liegen unter Dokumente, zum Beispiel
-  ein Anlagenverzeichnis, ein Pachtvertrag oder ein Grundbuchauszug
+  ein Anlagenverzeichnis, eine Einnahmenüberschussrechnung, ein
+  Pachtvertrag oder ein Grundbuchauszug
 - **Schritte:**
   1. Knopf öffnen; noch nicht gelesene Unterlagen liest die App jetzt,
      neue Vorschläge erscheinen von selbst.
@@ -1815,6 +1816,9 @@ Photovoltaik) mit Art, Buchungs-Tag und Jahresergebnis.
   3. „Betrieb anlegen“.
 - **Ergebnis:** Der Betrieb mit den gewählten Anlagegütern und Flächen, jeder
   Eintrag mit seinen Dokumenten verknüpft. Vorher wird nichts eingetragen.
+  Nennt ein Dokument den Wert einer Fläche mit Anschaffungsdatum, entsteht
+  dazu das Anlagegut „Grund und Boden“; ohne Datum steht der Wert als Notiz an
+  der Fläche.
 - **Fehler und Grenzfälle:** Was in keinem Dokument steht, bleibt leer. Das
   Kreuz an einer Zeile heißt „Nicht mehr vorschlagen“.
 - **Test:** –

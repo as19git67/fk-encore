@@ -53,6 +53,9 @@ export interface ParcelProposal {
   lease_from: string | null;
   lease_to: string | null;
   annual_rent_cents: number | null;
+  /** What the land stands at in the register; becomes a fixed asset of its own, or a note without a date. */
+  value_cents: number | null;
+  acquisition_date: string | null;
   sure: boolean;
   notes: string[];
   sources: ProposalSource[];
@@ -69,6 +72,8 @@ export interface KnownParcel {
   lease_from: string | null;
   lease_to: string | null;
   annual_rent_cents: number | null;
+  /** Its value is entered, as an asset or a note. */
+  valued: boolean;
 }
 
 /** Below this a movable good is written off at once (§ 6 Abs. 2 EStG, net) and needs no entry. */
@@ -228,6 +233,11 @@ export function parcelProposals(readings: readonly BusinessReading[], known: rea
     if (areas.length > 1) notes.push(`Die Dokumente nennen verschiedene Flächen: ${areas.map((a) => `${a.toLocaleString("de-DE")} m²`).join(", ")}. Vorgeschlagen ist die aus dem neuesten.`);
     if (terms?.to && terms.to < today) notes.push(`Laut Vertrag endete die Pacht am ${day(terms.to)}. Prüfe, ob sie weiterläuft.`);
     if (terms?.rent_cents && leased > 1) notes.push(`Die Pacht von ${euro(terms.rent_cents)} im Jahr gilt für ${leased} Flurstücke zusammen und wird nicht aufgeteilt.`);
+    const valued = g.filter((x) => x.fact.value_cents != null);
+    const values = unique(valued.map((x) => x.fact.value_cents!));
+    if (values.length > 1) notes.push(`Die Dokumente nennen verschiedene Werte: ${values.map(euro).join(", ")}. Vorgeschlagen ist der aus dem neuesten.`);
+    const acquired = valued.find((x) => x.fact.acquired_on)?.fact.acquired_on ?? null;
+    if (values.length && !acquired) notes.push("Kein Anschaffungsdatum im Dokument: Der Wert wird als Notiz an der Fläche eingetragen.");
     const usage = g.find((x) => x.fact.usage)?.fact.usage ?? null;
     const farm = g.some((x) => x.reading.farm) || (usage !== null && usage !== "hof");
     if (!farm) notes.push("Das Dokument liegt nicht bei der Landwirtschaft: Prüfe, ob das Grundstück zum Betrieb gehört.");
@@ -235,6 +245,7 @@ export function parcelProposals(readings: readonly BusinessReading[], known: rea
       key: "", parcel_id: null, ...at, area_m2: areas[0] ?? null, usage,
       lessee: terms?.lessee ?? null, lease_from: terms?.from ?? null, lease_to: terms?.to ?? null,
       annual_rent_cents: leased === 1 ? terms?.rent_cents ?? null : null,
+      value_cents: values[0] ?? null, acquisition_date: values.length ? acquired : null,
       sure: farm && at.gemarkung !== null, notes, sources: sourcesOf(g.map((x) => x.reading)),
     };
     const entered = known.filter((k) => sameParcel(k, at));
@@ -268,10 +279,11 @@ function completing(entered: readonly KnownParcel[], full: ParcelProposal): Parc
     lease_from: lease(k.lease_from, full.lease_from),
     lease_to: lease(k.lease_to, full.lease_to),
     annual_rent_cents: lease(k.annual_rent_cents, full.annual_rent_cents),
+    value_cents: k.valued ? null : full.value_cents,
   };
   const fields = Object.entries(add).filter(([, v]) => v !== null).map(([f]) => f);
   if (!fields.length) return null;
-  return { ...full, ...add, key: `${k.id}:${fields.join("+")}`, parcel_id: k.id, gemarkung: k.gemarkung, flurstueck: k.flurstueck, usage: null, sure: true };
+  return { ...full, ...add, acquisition_date: add.value_cents === null ? null : full.acquisition_date, key: `${k.id}:${fields.join("+")}`, parcel_id: k.id, gemarkung: k.gemarkung, flurstueck: k.flurstueck, usage: null, sure: true };
 }
 
 /** What the readings say about the year: the newest document that prints its dates. */

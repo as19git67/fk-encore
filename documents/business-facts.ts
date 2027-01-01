@@ -6,7 +6,8 @@
  *
  * Four kinds of documents name them:
  *   - a register of fixed assets (Anlagenverzeichnis, Anlage AVEÜR): each
- *     asset with its date, cost and rate;
+ *     asset with its date, cost and rate, and the land parcel by parcel with
+ *     its value; also as part of an Einnahmenüberschussrechnung;
  *   - a lease of farm land: the parcels, the lessee, the term, the rent;
  *   - a paper about the land (Grundbuchauszug, Grundsteuer, list of areas):
  *     the parcels with area and use;
@@ -40,6 +41,9 @@ export interface ParcelFact {
   flurstueck: string;
   area_m2: number | null;
   usage: ParcelUsage | null;
+  /** What the land stands at in a register; land is never written off, so cost and book value are one. Absent in readings before version 2. */
+  value_cents?: number | null;
+  acquired_on?: string | null;
 }
 
 export interface LeaseFact {
@@ -60,7 +64,12 @@ export interface BusinessFacts {
   fiscal_year_start: number | null;
   /** The document is longer than what was read. */
   cut: boolean;
+  /** FACTS_VERSION at the time of reading; an older reading is done again. */
+  version?: number;
 }
+
+/** Raised when a document would be read differently than before. 2: land in registers, long documents to their end. */
+export const FACTS_VERSION = 2;
 
 // -----------------------------------------------------------------------
 // Which documents
@@ -70,7 +79,10 @@ export const FARM_CATEGORY = "landwirtschaft";
 
 /** The clues below double as the SQL prefilter of the job, so they are plain POSIX patterns. */
 export const REGISTER_CLUE = "anlagenverzeichnis|anlagenspiegel|ave(ü|ue)r|abschreibungs(verzeichnis|plan|liste)|verzeichnis der anlageg(ü|ue)ter";
-export const PARCEL_CLUE = "flurst(ü|ue)ck|flst\\.?|fl\\.?-?st\\.";
+/** Profit statement with its annexes: a register of the farm when it lies with the farm or lists parcels. */
+export const EUER_CLUE = "einnahmen-? ?(ü|ue)berschu(ss|ß)-? ?rechnung|einnahmen-? ?/ ?ausgaben-? ?rechnung|entwicklung des anlageverm(ö|oe)gens";
+/** Some states print "Fl.Nr." or "Flurnummer" for the Flurstück. */
+export const PARCEL_CLUE = "flurst(ü|ue)ck|flst\\.?|fl\\.? ?-?st\\.|fl\\.? ?-?nr|flurnr|flurnummer|flur-nr";
 /** The form of the Grundsteuererklärung prints "Land- und Forstwirtschaft" for a house too: only the land's use counts. */
 export const FARM_LAND = "ackerland|ackerfl(ä|ae)che|gr(ü|ue)nland|landwirtschaftsfl(ä|ae)che|waldfl(ä|ae)che|landwirtschaftlich genutzt";
 export const FARM_WORD = "forstwirtschaft|landwirtschaft";
@@ -89,6 +101,7 @@ export function businessSourceKind(categorySlug: string | null, text: string): B
   const farm = isFarmCategory(categorySlug);
   if (has(REGISTER_CLUE, text) && (farm || has(FARM_WORD, text))) return "anlagenverzeichnis";
   const parcels = has(PARCEL_CLUE, text);
+  if (has(EUER_CLUE, text) && (farm || (parcels && has(FARM_WORD, text)))) return "anlagenverzeichnis";
   if (has(LEASE_CLUE, text) && (categorySlug === "landwirtschaft-pacht" || (parcels && (farm || has(FARM_LAND, text))))) return "pachtvertrag";
   if (parcels && (farm || has(FARM_LAND, text))) return "grundbesitz";
   if (farm && has(PURCHASE_CLUE, text) && has(MACHINE, text)) return "kauf";
@@ -100,13 +113,13 @@ export function businessSourceKind(categorySlug: string | null, text: string): B
 // -----------------------------------------------------------------------
 
 /** The answer lists every row: a part must stay short enough to be answered in full. */
-const PART = 5000;
-const MAX_PARTS = 5;
+const PART = 3000;
+const MAX_PARTS = 40;
 /** What stands around a clue: the rows of a table, the sentence of a contract. */
 const AROUND = 700;
 
 const PART_CLUE: Record<BusinessSourceKind, string> = {
-  anlagenverzeichnis: `${REGISTER_CLUE}|anschaffung|nutzungsdauer`,
+  anlagenverzeichnis: `${REGISTER_CLUE}|${PARCEL_CLUE}|entwicklung des anlageverm(ö|oe)gens|anschaffung|nutzungsdauer|buchwert|grund und boden`,
   pachtvertrag: `${PARCEL_CLUE}|pachtzins|pachtpreis|pachtdauer|pachtzeit`,
   grundbesitz: PARCEL_CLUE,
   kauf: `${MACHINE}|gesamtbetrag|rechnungsbetrag|kaufpreis`,
@@ -164,10 +177,16 @@ const PURCHASE_FIELDS = {
 };
 const PARCEL_FIELDS = {
   gemarkung: "Gemarkung",
-  flur: "Nummer der Flur, nur wenn gedruckt",
-  flurstueck: "Nummer des Flurstücks, z. B. „123/4“",
+  flur: "Nummer der Flur, nur wenn sie neben der Nummer des Flurstücks gedruckt ist",
+  flurstueck: "Nummer des Flurstücks, auch „Flst.“, „Fl.Nr.“ oder „Flurnummer“ genannt, z. B. „123/4“",
   area: "Fläche mit Einheit wie gedruckt, z. B. „1,2345 ha“, „12.345 m²“ oder „1 ha 23 a 45 m²“",
+  area_unit: "Einheit der Fläche, wenn sie nur in der Überschrift der Spalte steht, z. B. „ha“, „qm“ oder „ha a qm“",
   usage: "Nutzung wie gedruckt, z. B. „Ackerland“, „Grünland“, „Wald“, „Gebäude- und Freifläche“",
+};
+const LAND_FIELDS = {
+  ...PARCEL_FIELDS,
+  value: "Wert dieser Fläche in Euro: die Anschaffungskosten, sonst der Buchwert; nicht der Wert je Quadratmeter oder Hektar",
+  acquired_on: "Tag der Anschaffung, nur wenn gedruckt",
 };
 const LEASE_FIELDS = {
   lessor: "Name des Verpächters",
@@ -179,19 +198,22 @@ const LEASE_FIELDS = {
 
 interface Spec {
   name: string;
-  list: { key: "assets" | "parcels"; of: string; fields: Record<string, string> };
+  lists: { key: "assets" | "parcels"; of: string; fields: Record<string, string> }[];
   head?: Record<string, string>;
 }
 
 const SPECS: Record<BusinessSourceKind, Spec> = {
-  anlagenverzeichnis: { name: "Anlagenverzeichnis eines land- und forstwirtschaftlichen Betriebs", list: { key: "assets", of: "je Wirtschaftsgut einen Eintrag, keine Summen, Zwischensummen oder Überschriften von Gruppen", fields: ASSET_FIELDS } },
-  pachtvertrag: { name: "Pachtvertrag über land- oder forstwirtschaftliche Flächen", list: { key: "parcels", of: "je verpachtetem Flurstück einen Eintrag", fields: PARCEL_FIELDS }, head: LEASE_FIELDS },
-  grundbesitz: { name: "Unterlage zu Grundstücken, z. B. Grundbuchauszug, Grundsteuerbescheid oder Flächenverzeichnis", list: { key: "parcels", of: "je Flurstück einen Eintrag", fields: PARCEL_FIELDS } },
-  kauf: { name: "Rechnung oder Kaufvertrag eines landwirtschaftlichen Betriebs", list: { key: "assets", of: "nur gekaufte Maschinen, Geräte, Fahrzeuge oder Gebäude. Reparaturen, Wartung, Ersatzteile, Öl, Miete und Arbeitslohn sind keine: dann ist die Liste leer", fields: PURCHASE_FIELDS } },
+  anlagenverzeichnis: { name: "Anlagenverzeichnis oder Einnahmenüberschussrechnung eines land- und forstwirtschaftlichen Betriebs", lists: [
+    { key: "assets", of: "je Wirtschaftsgut einen Eintrag, keine Summen, Zwischensummen oder Überschriften von Gruppen, keine laufenden Einnahmen oder Ausgaben und keine Grundstücke mit eigener Flurstücksnummer", fields: ASSET_FIELDS },
+    { key: "parcels", of: "je Grundstück mit Flurstücksnummer einen Eintrag, keine Summen", fields: LAND_FIELDS },
+  ] },
+  pachtvertrag: { name: "Pachtvertrag über land- oder forstwirtschaftliche Flächen", lists: [{ key: "parcels", of: "je verpachtetem Flurstück einen Eintrag", fields: PARCEL_FIELDS }], head: LEASE_FIELDS },
+  grundbesitz: { name: "Unterlage zu Grundstücken, z. B. Grundbuchauszug, Grundsteuerbescheid oder Flächenverzeichnis", lists: [{ key: "parcels", of: "je Flurstück einen Eintrag", fields: PARCEL_FIELDS }] },
+  kauf: { name: "Rechnung oder Kaufvertrag eines landwirtschaftlichen Betriebs", lists: [{ key: "assets", of: "nur gekaufte Maschinen, Geräte, Fahrzeuge oder Gebäude. Reparaturen, Wartung, Ersatzteile, Öl, Miete und Arbeitslohn sind keine: dann ist die Liste leer", fields: PURCHASE_FIELDS }] },
 };
 
-const MAX_ROWS = 30;
-export const FACTS_TOKENS = 3000;
+const MAX_ROWS = 40;
+export const FACTS_TOKENS = 5000;
 
 export const BUSINESS_SYSTEM =
   "Du liest Angaben zu einem land- und forstwirtschaftlichen Betrieb aus deutschen Dokumenten. Du antwortest nur mit JSON. " +
@@ -203,7 +225,7 @@ export function buildBusinessPrompt(kind: BusinessSourceKind, text: string): str
   const s = SPECS[kind];
   return (
     `Das Dokument ist: ${s.name}.\n` +
-    `Lies die Liste "${s.list.key}": ${s.list.of}. Jeder Eintrag hat:\n${lines(s.list.fields)}\n` +
+    s.lists.map((l) => `Lies die Liste "${l.key}": ${l.of}. Jeder Eintrag hat:\n${lines(l.fields)}\n`).join("") +
     (s.head ? `Lies außerdem:\n${lines(s.head)}\n` : "") +
     "\nAntworte als JSON-Objekt, jeder Wert wie gedruckt oder null. Ist nichts davon im Text, ist die Liste leer.\n\n" +
     `Dokument:\n"""\n${text}\n"""`
@@ -218,14 +240,14 @@ export function businessSchema(kind: BusinessSourceKind): Record<string, unknown
   return {
     type: "object",
     properties: {
-      [s.list.key]: {
+      ...Object.fromEntries(s.lists.map((l) => [l.key, {
         type: "array",
         maxItems: MAX_ROWS,
-        items: { type: "object", properties: nullable(s.list.fields), required: Object.keys(s.list.fields), additionalProperties: false },
-      },
+        items: { type: "object", properties: nullable(l.fields), required: Object.keys(l.fields), additionalProperties: false },
+      }])),
       ...nullable(s.head ?? {}),
     },
-    required: [s.list.key, ...Object.keys(s.head ?? {})],
+    required: [...s.lists.map((l) => l.key), ...Object.keys(s.head ?? {})],
     additionalProperties: false,
   };
 }
@@ -250,6 +272,15 @@ export function parseArea(printed: string): number | null {
   if (sum <= 0 || /\d/.test(rest)) return null;
   const m2 = Math.round(sum);
   return m2 <= 100_000_000 ? m2 : null;
+}
+
+/** An area whose unit stands in the heading of its column: "12.345" under "qm", "1 23 45" under "ha a qm". */
+export function areaUnder(printed: string, heading: string | null): number | null {
+  const own = parseArea(printed);
+  if (own !== null || !heading || /[a-zäöü²]/i.test(printed)) return own;
+  const units = heading.match(/(?<![a-zäöü])(?:ha|ar|a|m²|m2|qm)(?![a-z0-9])/gi) ?? [];
+  const numbers = printed.trim().split(/\s+/);
+  return units.length && units.length === numbers.length ? parseArea(numbers.map((n, i) => `${n} ${units[i]}`).join(" ")) : null;
 }
 
 export function usageOf(printed: string | null): ParcelUsage | null {
@@ -298,7 +329,7 @@ function reader(row: Row, text: string, haystack: string) {
     },
     /** A number of its own, not the tail of a longer one. */
     number: (k: string): string | null => {
-      const s = read(k)?.replace(/^(?:flur(?:st(?:ü|ue)ck)?|flst|nr)\.?\s*(?:nr\.?)?\s*/i, "").replace(/\s*\/\s*/g, "/") ?? null;
+      const s = read(k)?.replace(/^(?:(?:flurst(?:ü|ue)ck(?:snummer)?|flurnummer|flur|flst|fl|st|nr)[.\s-]*)+/i, "").replace(/\s*\/\s*/g, "/") ?? null;
       if (s === null || !/^\d{1,6}(?:\/\d{1,5})?$/.test(s)) return null;
       const pattern = s.replace("/", "\\s*/\\s*");
       return new RegExp(`(?<![\\d/.,])${pattern}(?!\\d|\\s*/\\s*\\d|[.,]\\d)`).test(text) ? s : null;
@@ -323,12 +354,16 @@ export function checkBusinessFacts(kind: BusinessSourceKind, raw: unknown, text:
   const answer = raw && typeof raw === "object" ? (raw as Row) : {};
   const haystack = bare(text);
   const spec = SPECS[kind];
-  const list = answer[spec.list.key];
-  const rows = (Array.isArray(list) ? list : []).filter((r): r is Row => !!r && typeof r === "object").slice(0, MAX_ROWS);
   const out: BusinessFacts = { ...NO_FACTS, assets: [], parcels: [] };
-  for (const row of rows) {
+  const rows = spec.lists.flatMap(({ key }) => {
+    const list = Array.isArray(answer[key]) ? (answer[key] as unknown[]) : [];
+    // A full list may have lost its last rows.
+    if (list.length >= MAX_ROWS) out.cut = true;
+    return list.filter((r): r is Row => !!r && typeof r === "object").slice(0, MAX_ROWS).map((row) => ({ key, row }));
+  });
+  for (const { key, row } of rows) {
     const r = reader(row, text, haystack);
-    if (spec.list.key === "assets") {
+    if (key === "assets") {
       const name = r.printed("name");
       const cost = r.amount("cost");
       const acquired = r.date("acquired_on");
@@ -343,12 +378,19 @@ export function checkBusinessFacts(kind: BusinessSourceKind, raw: unknown, text:
       const flurstueck = r.number("flurstueck");
       if (!flurstueck) continue;
       const area = r.printed("area");
+      const flur = r.number("flur");
       out.parcels.push({
-        gemarkung: r.printed("gemarkung")?.replace(/^gemarkung\s+/i, "") ?? null, flur: r.number("flur"), flurstueck,
-        area_m2: area === null ? null : parseArea(area), usage: usageOf(r.printed("usage")),
+        gemarkung: r.printed("gemarkung")?.replace(/^gemarkung\s+/i, "") ?? null,
+        // "Flurnummer 123" read twice: the same number is a Flur only where one is printed.
+        flur: flur === flurstueck && !new RegExp(`flur\\s+0*${flur}(?!\\d)`, "i").test(text) ? null : flur,
+        flurstueck,
+        area_m2: area === null ? null : areaUnder(area, r.printed("area_unit")), usage: usageOf(r.printed("usage")),
+        ...(kind === "anlagenverzeichnis" ? { value_cents: r.amount("value"), acquired_on: r.date("acquired_on") } : {}),
       });
     }
   }
+  // Land the model listed twice, as an asset and as a parcel, is the parcel.
+  out.assets = out.assets.filter((a) => a.kind !== "flaeche" || !out.parcels.some((p) => new RegExp(`(?<![\\d/])${p.flurstueck}(?![\\d/])`).test(a.name)));
   if (spec.head) {
     const r = reader(answer, text, haystack);
     const lease: LeaseFact = { lessor: r.printed("lessor"), lessee: r.printed("lessee"), from: r.date("from"), to: r.date("to"), rent_cents: r.amount("rent") };
@@ -366,7 +408,8 @@ export function mergeBusinessFacts(parts: readonly BusinessFacts[], cut: boolean
     parcels: parts.flatMap((p) => p.parcels),
     lease: leases.length ? { lessor: first("lessor"), lessee: first("lessee"), from: first("from"), to: first("to"), rent_cents: first("rent_cents") } : null,
     fiscal_year_start: printedYearStart(text),
-    cut,
+    cut: cut || parts.some((p) => p.cut),
+    version: FACTS_VERSION,
   };
 }
 

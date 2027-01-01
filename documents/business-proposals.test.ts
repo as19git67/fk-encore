@@ -5,7 +5,7 @@ import { inArray, sql } from "drizzle-orm";
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
 import { documentCategories, documents, financeBusiness, financeBusinessAsset, financeBusinessDocument, financeBusinessParcel } from "../db/schema";
-import { assetKindOf, buildBusinessPrompt, businessParts, businessSchema, businessSourceKind, checkBusinessFacts, NO_FACTS, parseArea, printedYearStart, usageOf, type AssetFact, type BusinessFacts, type ParcelFact } from "./business-facts";
+import { areaUnder, assetKindOf, buildBusinessPrompt, businessParts, businessSchema, businessSourceKind, checkBusinessFacts, NO_FACTS, parseArea, printedYearStart, usageOf, type AssetFact, type BusinessFacts, type ParcelFact } from "./business-facts";
 import { queueBusinessFacts, runBusinessFacts } from "./business-facts-job";
 import { assetProposals, parcelProposals, type BusinessReading, type KnownParcel } from "./business-proposals";
 import { dismissBusinessProposal, getBusinessProposals, readBusinessDocuments, takeBusinessProposals } from "./business-proposals-api";
@@ -67,6 +67,48 @@ describe("reading", () => {
     expect(facts.lease).toEqual({ lessor: "Max Beispiel", lessee: "Agrar Muster GbR", from: "2020-10-01", to: null, rent_cents: 60_000 });
   });
 
+  const LAND = [
+    "Einnahmenüberschussrechnung Land- und Forstwirtschaft", "Entwicklung des Anlagevermögens, Grund und Boden",
+    "Fl.Nr. Gemarkung Nutzung qm Anschaffung Buchwert",
+    "123/4 Musterfeld Ackerland 12.345 01.07.1998 20.000,00", "56 Musterfeld Wald 800 1.500,00", "Traktor Muster 500 12.03.2018 45.000,00",
+  ].join("\n");
+  const land = (r: object) => ({ gemarkung: "Musterfeld", flur: null, flurstueck: null, area: null, area_unit: "qm", usage: null, value: null, acquired_on: null, ...r });
+
+  it("reads the land of a profit statement parcel by parcel, with its value", () => {
+    expect(businessSourceKind("landwirtschaft-steuer", LAND)).toBe("anlagenverzeichnis");
+    expect(businessSourceKind(null, LAND)).toBe("anlagenverzeichnis");
+    // The form names "Land- und Forstwirtschaft" for a trade too.
+    expect(businessSourceKind(null, "Anlage Einnahmenüberschussrechnung Land- und Forstwirtschaft Photovoltaik")).toBeNull();
+    const facts = checkBusinessFacts("anlagenverzeichnis", {
+      assets: [
+        { name: "Traktor Muster 500", acquired_on: "12.03.2018", cost: "45.000,00", rate: null, useful_life: null, disposed_on: null },
+        { name: "123/4 Musterfeld Ackerland", acquired_on: "01.07.1998", cost: "20.000,00", rate: null, useful_life: null, disposed_on: null },
+      ],
+      parcels: [
+        land({ flur: "123/4", flurstueck: "Fl.Nr. 123/4", area: "12.345", usage: "Ackerland", value: "20.000,00", acquired_on: "01.07.1998" }),
+        land({ flurstueck: "56", area: "800", usage: "Wald", value: "1.500,00" }),
+        land({ flurstueck: "99", value: "1.500,00" }),
+      ],
+    }, LAND);
+    expect(facts.assets.map((a) => a.name)).toEqual(["Traktor Muster 500"]);
+    expect(facts.parcels).toEqual([
+      { gemarkung: "Musterfeld", flur: null, flurstueck: "123/4", area_m2: 12345, usage: "acker", value_cents: 2_000_000, acquired_on: "1998-07-01" },
+      { gemarkung: "Musterfeld", flur: null, flurstueck: "56", area_m2: 800, usage: "wald", value_cents: 150_000, acquired_on: null },
+    ]);
+  });
+
+  it("takes the unit of an area from the heading of its column", () => {
+    expect([areaUnder("12.345", "qm"), areaUnder("1 23 45", "ha a qm"), areaUnder("1,5", "ha"), areaUnder("1,5 ha", "qm"), areaUnder("12.345", null), areaUnder("1 23", "ha a qm")])
+      .toEqual([12345, 12345, 15000, 15000, null, null]);
+  });
+
+  it("says when an answer is full and may have lost rows", () => {
+    const text = Array.from({ length: 50 }, (_, i) => `Flurstück ${i + 1}`).join("\n");
+    const parcels = Array.from({ length: 40 }, (_, i) => ({ gemarkung: null, flur: null, flurstueck: String(i + 1), area: null, area_unit: null, usage: null }));
+    expect(checkBusinessFacts("grundbesitz", { parcels }, text).cut).toBe(true);
+    expect(checkBusinessFacts("grundbesitz", { parcels: parcels.slice(1) }, text).cut).toBe(false);
+  });
+
   it("splits a long text between its rows and says when it is not read to the end", () => {
     const row = (i: number) => `Flurstück ${i} Gemarkung Musterfeld Ackerland 1,0000 ha`;
     const text = Array.from({ length: 300 }, (_, i) => row(i)).join("\n");
@@ -75,7 +117,9 @@ describe("reading", () => {
     expect(parts.length).toBeGreaterThan(1);
     const read = parts.join("\n").split("\n").filter(Boolean);
     expect(read.filter((l) => l !== "…")).toEqual(text.split("\n"));
-    expect(businessParts("grundbesitz", `${text}\n${text}`).cut).toBe(true);
+    // A contract of many pages is read to its end.
+    expect(businessParts("grundbesitz", Array(6).fill(text).join("\n")).cut).toBe(false);
+    expect(businessParts("grundbesitz", Array(9).fill(text).join("\n")).cut).toBe(true);
     expect(buildBusinessPrompt("pachtvertrag", "x")).toContain('"lessee"');
     expect(businessSchema("kauf").required).toEqual(["assets"]);
   });
@@ -134,7 +178,7 @@ describe("assetProposals", () => {
 describe("parcelProposals", () => {
   beforeEach(() => { nextId = 1; });
   const lease = { lessor: "Max Beispiel", lessee: "Agrar Muster GbR", from: "2020-10-01", to: null, rent_cents: 60_000 };
-  const known = (k: Partial<KnownParcel>): KnownParcel => ({ id: 1, gemarkung: "Musterfeld", flur: null, flurstueck: "123/4", area_m2: null, lessee: null, lease_from: null, lease_to: null, annual_rent_cents: null, ...k });
+  const known = (k: Partial<KnownParcel>): KnownParcel => ({ id: 1, gemarkung: "Musterfeld", flur: null, flurstueck: "123/4", area_m2: null, lessee: null, lease_from: null, lease_to: null, annual_rent_cents: null, valued: false, ...k });
   const run = (readings: BusinessReading[], k: KnownParcel[] = [], household = ["Max Beispiel"]) => parcelProposals(readings, k, household, NONE, "2027-01-01");
 
   it("joins the land register with the lease", () => {
@@ -144,6 +188,17 @@ describe("parcelProposals", () => {
     ]);
     expect(proposals).toHaveLength(1);
     expect(proposals[0]).toMatchObject({ gemarkung: "Musterfeld", flur: "02", area_m2: 15000, usage: "acker", lessee: "Agrar Muster GbR", annual_rent_cents: 60_000, sure: true });
+  });
+
+  it("proposes the value of the land once, and not where one is entered", () => {
+    const readings = [
+      reading("anlagenverzeichnis", { parcels: [parcel({ value_cents: 2_000_000, acquired_on: "1998-07-01" })] }),
+      reading("anlagenverzeichnis", { parcels: [parcel({ value_cents: 2_000_000, acquired_on: null })] }),
+    ];
+    expect(run(readings).proposals).toMatchObject([{ value_cents: 2_000_000, acquisition_date: "1998-07-01", notes: [] }]);
+    expect(run(readings, [known({})]).proposals).toMatchObject([{ parcel_id: 1, value_cents: 2_000_000, acquisition_date: "1998-07-01" }]);
+    expect(run(readings, [known({ valued: true })]).proposals).toEqual([]);
+    expect(run(readings.slice(1)).proposals[0]!.notes.join(" ")).toMatch(/als Notiz/);
   });
 
   it("does not split one rent over several parcels, and says so", () => {
@@ -239,6 +294,28 @@ describe("end to end", () => {
     expect(links.map((l) => [l.document_id, l.target_kind]).sort()).toEqual([[DOCS[0], "asset"], [DOCS[0], "asset"], [DOCS[1], "parcel"]]);
 
     expect(await getBusinessProposals({ business: done.business_id })).toMatchObject({ farm: null, assets: [], parcels: [] });
+  });
+
+  it("enters the land of a register with its value, and reads again what an older version read", async () => {
+    await db.execute(sql`UPDATE documents SET extracted_text = ${"Anlagenverzeichnis Gemarkung Musterfeld Flurstück 7 01.07.1998 20.000,00 Flurstück 8 1.500,00"} WHERE id = ${DOCS[0]!}`);
+    const parcels = [
+      { gemarkung: "Musterfeld", flur: null, flurstueck: "7", area: null, area_unit: null, usage: null, value: "20.000,00", acquired_on: "01.07.1998" },
+      { gemarkung: "Musterfeld", flur: null, flurstueck: "8", area: null, area_unit: null, usage: null, value: "1.500,00", acquired_on: null },
+    ];
+    await runBusinessFacts(DOCS[0]!, { read: async () => ({ assets: [], parcels }) });
+    await runBusinessFacts(DOCS[1]!, model);
+    expect((await readBusinessDocuments()).queued).toBe(0);
+    const found = (await getBusinessProposals({})).parcels.filter((p) => p.value_cents !== null);
+    const { business_id } = await takeBusinessProposals({ business_id: null, name: "Hof", assets: [], parcels: found.map((p) => ({ key: p.key })) });
+    const [land, ...none] = await db.select().from(financeBusinessAsset).where(inArray(financeBusinessAsset.business_id, [business_id]));
+    expect(none).toEqual([]);
+    expect(land).toMatchObject({ name: "Grund und Boden Musterfeld, Flst. 7", kind: "flaeche", acquisition_date: "1998-07-01", acquisition_cost: "20000.00", afa_rate_pct: "0.000" });
+    const rows = await db.select().from(financeBusinessParcel).where(inArray(financeBusinessParcel.business_id, [business_id]));
+    expect(rows.sort((a, b) => a.flurstueck.localeCompare(b.flurstueck)).map((p) => [p.flurstueck, p.asset_id, p.notes])).toEqual([["7", land!.id, null], ["8", null, "Wert laut Anlagenverzeichnis: 1.500,00 €"]]);
+    expect((await getBusinessProposals({ business: business_id })).parcels.filter((p) => p.value_cents !== null)).toEqual([]);
+
+    await db.execute(sql`UPDATE document_business_reading SET facts = facts - 'version' WHERE document_id = ${DOCS[0]!}`);
+    expect((await readBusinessDocuments()).queued).toBe(1);
   });
 
   it("remembers what is turned down and keeps to the user's own farms and rights", async () => {
