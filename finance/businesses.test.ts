@@ -9,10 +9,12 @@ import { getAuthData } from "~encore/auth";
 import { inArray, sql } from "drizzle-orm";
 
 import db from "../db/database";
-import { financeAccount, financeAccountAccess, financeAccountType, financeBusiness, financeTag, financeTagTransaction, financeTransaction } from "../db/schema";
+import { documents, documentTaxReading, documentTaxValue, financeAccount, financeAccountAccess, financeAccountType, financeBusiness, financeTag, financeTagTransaction, financeTransaction } from "../db/schema";
 import {
-  createAsset, createBusiness, createParcel, deleteBusiness, getAssetSchedule, getBusiness, getBusinessEuer, listBusinesses, updateAsset, updateBusiness,
+  createAsset, createBusiness, getBusinessBelege, listEuerPositions, createParcel, deleteBusiness, getAssetSchedule, getBusiness, getBusinessEuer, listBusinesses, updateAsset, updateBusiness,
 } from "./businesses";
+import { buildTaxFormValues } from "../documents/tax-form-values";
+import { loadTaxInterview } from "../documents/tax-interview-api";
 import { createEuerPdf } from "./euer-pdf";
 
 const OWNER = 7310;
@@ -37,7 +39,7 @@ beforeEach(async () => {
 describe("businesses", () => {
   it("creates a farm with its barn and parcels and reports the year's AfA and totals", async () => {
     setAuth(OWNER, MANAGE);
-    const farm = await createBusiness({ name: "Hof Beispielheim", kind: "landwirtschaft" });
+    const farm = await createBusiness({ name: "Hof Beispielheim", kind: "landwirtschaft", fiscal_year_start: 1 });
     expect(farm).toMatchObject({ kind: "landwirtschaft", tax_section: "anlage-l", asset_count: 0 });
 
     const barn = await createAsset({ id: farm.id, name: "Scheune", kind: "gebaeude", acquisition_date: "2020-04-15", acquisition_cost: 120000 });
@@ -135,7 +137,7 @@ describe("EÜR", () => {
 
   it("builds the year's EÜR from the tagged bookings and the register's AfA, and serves it as a PDF", async () => {
     setAuth(OWNER, MANAGE);
-    const farm = await createBusiness({ name: "Hof Beispielheim", kind: "landwirtschaft", booking_tag: TAGS[0] });
+    const farm = await createBusiness({ name: "Hof Beispielheim", kind: "landwirtschaft", booking_tag: TAGS[0], fiscal_year_start: 1 });
     expect(farm.document_category).toBe("landwirtschaft");
     expect(farm.euer_lines.map((l) => l.name)).toContain("Pachteinnahmen");
     await updateBusiness({ id: farm.id, euer_lines: [
@@ -157,7 +159,7 @@ describe("EÜR", () => {
     expect(r.booking_count).toBe(3);
     expect(r.income.find((l) => l.name === "Pachteinnahmen")).toMatchObject({ count: 2, sum: 86000, form_line: "Zeile 14" });
     expect(r.expenses.find((l) => l.name === "Grundsteuer")).toMatchObject({ count: 1, sum: 9640 });
-    expect(r.afa).toEqual({ sum: 240000, assets: [{ asset_id: expect.any(Number), name: "Stall", afa: 240000 }] });
+    expect(r.afa).toEqual({ sum: 240000, assets: [{ asset_id: expect.any(Number), name: "Stall", kind: "gebaeude", afa: 240000 }] });
     expect(r.total_income).toBe(86000);
     expect(r.total_expenses).toBe(9640 + 240000);
     expect(r.result).toBe(86000 - 249640);
@@ -169,7 +171,7 @@ describe("EÜR", () => {
 
     setAuth(OWNER, MANAGE);
     const own = await updateBusiness({ id: farm.id, euer_lines: [{ name: "Pacht", kind: "income", tags: [TAGS[1]!] }] });
-    expect(own.euer_lines).toEqual([{ name: "Pacht", kind: "income", tags: [TAGS[1]], form_line: null }]);
+    expect(own.euer_lines).toEqual([{ name: "Pacht", kind: "income", tags: [TAGS[1]], form_line: null, position: null }]);
     const again = await getBusinessEuer({ id: farm.id, year: 2025 });
     expect(again.expenses.map((l) => l.name)).toEqual(["Sonstige Betriebsausgaben"]);
     expect(again.expenses[0]!.sum).toBe(9640);
@@ -181,6 +183,89 @@ describe("EÜR", () => {
     pdf.on("data", (c: Buffer) => chunks.push(c));
     await new Promise<void>((resolve) => { pdf.on("end", () => resolve()); pdf.end(); });
     expect(Buffer.concat(chunks).subarray(0, 5).toString()).toBe("%PDF-");
+  });
+
+  it("follows a farm's Wirtschaftsjahr from July to June and puts its shares on the Anlage L", async () => {
+    setAuth(OWNER, MANAGE);
+    const farm = await createBusiness({ name: "Hof Beispielheim", kind: "landwirtschaft", booking_tag: TAGS[0], small_business: false });
+    expect(farm).toMatchObject({ fiscal_year_start: 7, operator: "self", small_business: false });
+    await updateBusiness({ id: farm.id, euer_lines: [
+      { name: "Pacht", kind: "income", tags: [TAGS[1]!] },
+      { name: "Abgaben", kind: "expense", tags: [TAGS[2]!], position: "grundstuecke" },
+    ] });
+    const acct = await account("Giro Hof 7310");
+    await db.insert(financeAccountAccess).values({ account_id: acct, user_id: OWNER, level: "read" });
+    const [lw, pacht, grund] = await Promise.all(TAGS.map(tagId));
+    await booking(acct, "2024-10-01", "1000.00", [lw!, pacht!]);
+    await booking(acct, "2025-06-30", "-200.00", [lw!, grund!]);
+    await booking(acct, "2025-07-01", "-100.01", [lw!, grund!]);
+    await booking(acct, "2025-10-01", "1200.00", [lw!, pacht!]);
+
+    const before = await getBusinessEuer({ id: farm.id, year: 2024 });
+    expect(before).toMatchObject({ label: "2024/2025", provisional: false, booking_count: 2, result: 80000 });
+    const running = await getBusinessEuer({ id: farm.id, year: 2025 });
+    expect(running).toMatchObject({ from: "2025-07-01", to: "2026-06-30", result: 109999 });
+    expect(running.form.rows.map((r) => [r.line, r.kennzahl, r.cents])).toEqual([[16, "103", 120000], [41, "151", 10001]]);
+
+    const lines = async () => (await buildTaxFormValues(OWNER, 2025, null, { financeAdmin: false })).values
+      .filter((v) => v.anlage === "anlage-l").map((v) => [v.line, v.kennzahl, v.owner, v.cents]);
+    expect(await lines()).toEqual([[7, "10", "self", 40000], [8, "12", "self", 55000]]);
+    const values = (await buildTaxFormValues(OWNER, 2025, null, { financeAdmin: false })).values;
+    expect(values.find((v) => v.key === "l.gewinn_wj_vorjahr")!.answers[0]).toMatchObject({ origin: "business", business_id: farm.id, business_year: 2024, label: expect.stringContaining("6/12 von 800,00") });
+    // Without the right to read bookings, and for another user, there is no farm.
+    expect((await buildTaxFormValues(OWNER, 2025)).values.filter((v) => v.anlage === "anlage-l")).toEqual([]);
+    expect((await buildTaxFormValues(OTHER, 2025, null, { financeAdmin: true })).values.filter((v) => v.anlage === "anlage-l")).toEqual([]);
+
+    const walk = await loadTaxInterview(OWNER, 2025, null, { financeAdmin: false });
+    expect(walk.proposals.find((p) => p.question === "betrieb.gate")).toMatchObject({ value: true, reason: "Betrieb „Hof Beispielheim“ in der App" });
+
+    // Run by the spouse, in a return of one person: no value is moved to somebody who is not in it.
+    await updateBusiness({ id: farm.id, operator: "spouse" });
+    expect(await lines()).toEqual([]);
+    await db.execute(sql`INSERT INTO user_subject_persons (user_id, full_name, relation_tag, relation_kind) VALUES (${OWNER}, 'Erika Muster', 'ehepartner', 'spouse')`);
+    expect(await lines()).toEqual([[7, "11", "spouse", 40000], [8, "13", "spouse", 55000]]);
+    await updateBusiness({ id: farm.id, operator: "joint" });
+    expect(await lines()).toEqual([[7, "10", "self", 20000], [7, "11", "spouse", 20000], [8, "12", "self", 27500], [8, "13", "spouse", 27500]]);
+    await db.execute(sql`DELETE FROM user_subject_persons WHERE user_id = ${OWNER}`);
+  });
+
+  it("compares the farm's Belege with its bookings and guesses nothing between two farms", async () => {
+    setAuth(OWNER, [...MANAGE, "documents.view"]);
+    const farm = await createBusiness({ name: "Hof Beispielheim", kind: "landwirtschaft", booking_tag: TAGS[0] });
+    const acct = await account("Giro Hof 7310");
+    await db.insert(financeAccountAccess).values({ account_id: acct, user_id: OWNER, level: "read" });
+    const lw = await tagId(TAGS[0]!);
+    const paid = await booking(acct, "2025-08-15", "-96.40", [lw]);
+    await db.execute(sql`DELETE FROM documents WHERE id BETWEEN 7310001 AND 7310003`);
+    const doc = async (id: number, date: string, kind: string, field: string, cents: number) => {
+      await db.insert(documents).values({ id, user_id: OWNER, sha256: `sha-${id}`, original_filename: `${id}.pdf`, mime_type: "application/pdf", size_bytes: 1, disk_path: `/x/${id}`, status: "ready", doc_date: date, tax_role: "beleg", tax_relevant: true, tax_year: 2025 });
+      await db.insert(documentTaxReading).values({ document_id: id, evidence_kind: kind });
+      await db.insert(documentTaxValue).values({ document_id: id, tax_year: 2025, owner: "none", evidence_kind: kind, field_key: field, value: cents, status: "read" });
+    };
+    await doc(7310001, "2025-08-01", "grundsteuerbescheid_l", "grundsteuer", 9640);
+    await doc(7310002, "2026-03-01", "betriebsrechnung_l", "rechnungsbetrag", 50000);
+    await doc(7310003, "2025-06-01", "betriebsrechnung_l", "rechnungsbetrag", 700);
+
+    const view = await getBusinessBelege({ id: farm.id, year: 2025 });
+    expect(view.belege.map((b) => [b.document_id, b.state, b.booking_ids])).toEqual([[7310001, "booked", [paid]], [7310002, "open", []]]);
+    // The Belege are compared, never entered.
+    expect((await buildTaxFormValues(OWNER, 2025, null, { financeAdmin: false })).values.every((v) => v.contributions.length === 0)).toBe(true);
+
+    await createBusiness({ name: "Zweiter Hof", kind: "landwirtschaft" });
+    expect(await getBusinessBelege({ id: farm.id, year: 2025 })).toEqual({ year: 2025, belege: [], unassigned: 2 });
+    setAuth(OWNER, MANAGE);
+    expect((await getBusinessBelege({ id: farm.id, year: 2025 })).unassigned).toBe(0);
+    await db.execute(sql`DELETE FROM documents WHERE id BETWEEN 7310001 AND 7310003`);
+  });
+
+  it("takes only a year, a position and an operator the forms know", async () => {
+    setAuth(OWNER, MANAGE);
+    await expect(createBusiness({ name: "Hof", kind: "landwirtschaft", fiscal_year_start: 3 })).rejects.toThrow("fiscal_year_start must be one of");
+    await expect(createBusiness({ name: "PV", kind: "photovoltaik", fiscal_year_start: 7 })).rejects.toThrow("only a farm");
+    await expect(createBusiness({ name: "Hof", kind: "landwirtschaft", euer_lines: [{ name: "Pacht", kind: "income", tags: [], position: "uebrige" }] })).rejects.toThrow("no income position");
+    const farm = await createBusiness({ name: "Hof", kind: "landwirtschaft" });
+    expect((await updateBusiness({ id: farm.id, kind: "gewerbe" })).fiscal_year_start).toBe(1);
+    expect((await listEuerPositions({ year: 2025 })).items.find((p) => p.key === "einnahmen_steuerfrei")).toMatchObject({ line: 16, kennzahl: "103" });
   });
 });
 

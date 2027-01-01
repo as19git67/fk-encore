@@ -18,13 +18,14 @@ import { api, APIError, Query } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
 import { documentTaxValue, documents, financeSaverAllowance, financeTransaction, taxReturnAnswer, userSubjectPersons } from "../db/schema";
-import { readableFinanceAccountIds } from "../finance/account-acl";
+import { hasFinanceAdmin, readableFinanceAccountIds } from "../finance/account-acl";
 import { allowanceFor } from "../finance/exemption-summary";
 import { requirePermission } from "../user/auth-handler";
-import { buildTaxFormValues, isJointReturn, type TaxFormValuesResponse } from "./tax-form-values";
+import { buildTaxFormValues, isJointReturn, type FinanceReader, type TaxFormValuesResponse } from "./tax-form-values";
 import { INTERVIEW_BLOCKS, findQuestion, itemsOf, itemsSum, scopeOf, type AnswerItem, type InterviewBlock } from "./tax-interview/questions";
 import { answerKey, nextStep, walkSteps, type AnswerValue, type WalkStep } from "./tax-interview/walk";
 import { worthHints, type InterviewWorth } from "./tax-interview/worth";
+import { ownFarms } from "./tax-business-profit";
 import { householdNames, personLabel } from "./tax-person-names";
 import { loadUserGroupIds, visibleDocumentsWhere } from "./visibility";
 
@@ -79,6 +80,17 @@ export interface InterviewStep extends WalkStep {
   items?: AnswerItem[];
   /** For a question with `shows`: the year's Belege of that field for this person. */
   documents?: InterviewDocument[];
+  /** For a question with `showsBusinesses`: what each farm adds to this year's return. */
+  businesses?: InterviewBusiness[];
+}
+
+/** One share of a farm's profit: "Musterhof: 6/12 von 1.200,00 € Gewinn 2024/2025". */
+export interface InterviewBusiness {
+  business_id: number;
+  /** The Wirtschaftsjahr by its first year. */
+  year: number;
+  label: string;
+  cents: number;
 }
 
 /** One Beleg a step lists: "Lohnsteuerbescheinigung 2025 Beispiel GmbH · Bruttoarbeitslohn 42.000 €". */
@@ -250,6 +262,12 @@ export function documentsOf(form: Pick<TaxFormValuesResponse, "values">, key: st
   return [...out.values()];
 }
 
+/** The farms' shares in the year's form values, one line per share. */
+export function businessesOf(form: Pick<TaxFormValuesResponse, "values">): InterviewBusiness[] {
+  return form.values.flatMap((v) => v.answers).flatMap((a) =>
+    a.origin === "business" ? [{ business_id: a.business_id!, year: a.business_year!, label: a.label, cents: a.cents }] : []);
+}
+
 /** What pays, from the year's form values and the Sparer-Pauschbetrag of the year. */
 async function worthOf(year: number, form: TaxFormValuesResponse, home: Household): Promise<InterviewWorth[]> {
   const allowances = await db.select().from(financeSaverAllowance);
@@ -263,7 +281,7 @@ async function worthOf(year: number, form: TaxFormValuesResponse, home: Househol
   });
 }
 
-export async function loadTaxInterview(userId: number, year: number, personId: number | null): Promise<TaxInterviewResponse> {
+export async function loadTaxInterview(userId: number, year: number, personId: number | null, finance: FinanceReader | null = null): Promise<TaxInterviewResponse> {
   await checkOwnPerson(userId, personId);
   const [{ answers, later }, { answers: lastYear }, kinds, home] = await Promise.all([
     loadAnswers(userId, year, personId),
@@ -271,14 +289,16 @@ export async function loadTaxInterview(userId: number, year: number, personId: n
     evidenceKindsOfYear(userId, year, personId),
     household(userId, year, personId),
   ]);
-  const form = await buildTaxFormValues(userId, year, personId);
+  const form = await buildTaxFormValues(userId, year, personId, finance);
   const worth = await worthOf(year, form, home);
   const answered = new Set(answers.map((a) => answerKey(a.question, a.scope)));
+  const farms = personId === null && finance ? await ownFarms(userId) : [];
   // This year's numbers say more than last year's answer.
   const byKey = new Map(proposalsFor(year, lastYear, kinds, home).map((p) => [answerKey(p.question, p.scope), p]));
   for (const w of worth) {
     if (w.propose !== undefined) byKey.set(answerKey(w.question, w.scope), { question: w.question, scope: w.scope, value: w.propose, reason: `Belege ${year}` });
   }
+  if (farms.length) byKey.set(answerKey("betrieb.gate", "return"), { question: "betrieb.gate", scope: "return", value: true, reason: `Betrieb „${farms[0]!.name}“ in der App` });
   const proposals = [...byKey.values()].filter((p) => !answered.has(answerKey(p.question, p.scope)));
   // A gate the app proposes "ja" for is asked in its place, not in the closing list.
   const known = new Set(proposals.filter((p) => p.value === true).flatMap((p) => {
@@ -295,11 +315,14 @@ export async function loadTaxInterview(userId: number, year: number, personId: n
   const itemsByKey = new Map(answers.flatMap((a) => (a.items ? [[answerKey(a.question, a.scope), a.items] as const] : [])));
   const withItems = (s: WalkStep): InterviewStep => {
     const items = itemsByKey.get(answerKey(s.question, s.scope));
-    const shows = findQuestion(s.question)?.question.shows;
+    const question = findQuestion(s.question)?.question;
+    const shows = question?.shows;
+    const businesses = question?.showsBusinesses ? businessesOf(form) : [];
     return {
       ...s,
       ...(items ? { items } : {}),
       ...(shows ? { documents: documentsOf(form, shows, s.scope) } : {}),
+      ...(businesses.length ? { businesses } : {}),
     };
   };
   const next = nextStep(steps);
@@ -373,6 +396,7 @@ export async function saveTaxAnswer(
   value: AnswerValue | null,
   later = false,
   items?: readonly AnswerItem[],
+  finance: FinanceReader | null = null,
 ): Promise<TaxInterviewResponse> {
   await checkOwnPerson(userId, personId);
   const found = findQuestion(questionKey);
@@ -405,7 +429,7 @@ export async function saveTaxAnswer(
       }
     });
   }
-  return loadTaxInterview(userId, year, personId);
+  return loadTaxInterview(userId, year, personId, finance);
 }
 
 /** A post may name only a Beleg and a booking its author sees. */
@@ -436,6 +460,12 @@ function caller(permission: "documents.view" | "documents.edit"): number {
   return parseInt(auth.userID, 10);
 }
 
+/** Whether the caller reads bookings: without it the walk shows what the Belege say alone. */
+function financeReader(): FinanceReader | null {
+  const auth = getAuthData()!;
+  return auth.permissions.includes("finance.view") ? { financeAdmin: hasFinanceAdmin(auth) } : null;
+}
+
 function checkYear(year: number): number {
   if (!Number.isInteger(year) || year < 2000 || year > 2100) throw APIError.invalidArgument("year must be an integer between 2000 and 2100");
   return year;
@@ -449,7 +479,7 @@ interface TaxInterviewQuery {
 export const getTaxInterview = api(
   { expose: true, method: "GET", path: "/documents/tax/interview", auth: true },
   async ({ year, tax_return_person }: TaxInterviewQuery): Promise<TaxInterviewResponse> =>
-    loadTaxInterview(caller("documents.view"), checkYear(year), tax_return_person ?? null),
+    loadTaxInterview(caller("documents.view"), checkYear(year), tax_return_person ?? null, financeReader()),
 );
 
 export interface SaveTaxAnswerRequest {
@@ -470,6 +500,6 @@ export const saveTaxInterviewAnswer = api(
   async (req: SaveTaxAnswerRequest): Promise<TaxInterviewResponse> => {
     const userId = caller("documents.edit");
     if (req.items) await checkItemSources(userId, req.items);
-    return saveTaxAnswer(userId, checkYear(req.year), req.tax_return_person ?? null, req.question, req.scope, req.items ? null : req.value, req.later ?? false, req.items ?? undefined);
+    return saveTaxAnswer(userId, checkYear(req.year), req.tax_return_person ?? null, req.question, req.scope, req.items ? null : req.value, req.later ?? false, req.items ?? undefined, financeReader());
   },
 );

@@ -48,6 +48,7 @@ import { formAnswers, type FormAnswer } from "./tax-interview/form-answers";
 import { householdNames, personLabel } from "./tax-person-names";
 import { propertyNames, propertyOwners, propertyRecords, taggedBookings, withTags, type PropertyRecord } from "./tax-properties";
 import { buildingAfa, rentFromBookings } from "./tax-property-income";
+import { farmShares } from "./tax-business-profit";
 import { loadUserGroupIds, visibleDocumentsWhere } from "./visibility";
 
 /** Corrections above this are typing errors, not tax values (10 Mio. €). */
@@ -112,9 +113,12 @@ export interface TaxFormAnswer {
   /**
    * Where it comes from when not from the guided walk: the AfA the property's
    * details give (`property`), or the rent bookings with the property's tags
-   * (`bookings`, with `tags` and `count`).
+   * (`bookings`, with `tags` and `count`), or a farm's share of its profit
+   * (`business`, with the business and its Wirtschaftsjahr).
    */
-  origin?: "property" | "bookings";
+  origin?: "property" | "bookings" | "business";
+  business_id?: number;
+  business_year?: number;
   tags?: string[];
   count?: number;
 }
@@ -637,6 +641,16 @@ export async function buildTaxFormValues(
     };
     for (const p of await propertyRecords(userId)) {
       await addPropertySources(p, year, finance, userId, values, valueFor);
+    }
+    // The farms' profit on the Anlage L, from their EÜR.
+    if (finance) {
+      for (const s of await farmShares({ userId, financeAdmin: finance.financeAdmin }, year, joint, new Date().toISOString().slice(0, 10))) {
+        const v = valueFor(s.formKey, s.owner);
+        if (!v) continue;
+        v.cents += s.cents;
+        v.answers.push({ question: "business.profit", label: s.label, cents: s.cents, origin: "business", business_id: s.business_id, business_year: s.year });
+        v.notes.push(...s.notes.filter((n) => !v.notes.includes(n)));
+      }
     }
   }
 

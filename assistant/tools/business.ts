@@ -5,6 +5,8 @@
  * service checks `finance.view` and ownership; `finance.admin` sees all.
  */
 
+import type { EuerFormView } from "../../finance/euer-form";
+import { formRows } from "../tax-worksheet";
 import { finance } from "~encore/clients";
 import { digestOf, int, table } from "../format";
 import type { ToolSpec } from "../types";
@@ -108,13 +110,13 @@ export const businessAssets: ToolSpec = {
 };
 
 interface EuerLineItem { name: string; kind: "income" | "expense"; form_line: string | null; count: number; sum: number; other: boolean; bookings: { id: number; booking_date: string; counterparty: string | null; purpose: string | null; amount: string }[] }
-interface EuerResult { year: number; business: string; tag: string | null; tax_exempt?: { exempt: boolean | null; reason: string }; income: EuerLineItem[]; expenses: EuerLineItem[]; afa: { sum: number; assets: { asset_id: number; name: string; afa: number }[] }; total_income: number; total_expenses: number; result: number; booking_count: number; unflagged: number; hints: string[] }
+interface EuerResult { year: number; from?: string; to?: string; label?: string; provisional?: boolean; form?: EuerFormView; business: string; tag: string | null; tax_exempt?: { exempt: boolean | null; reason: string }; income: EuerLineItem[]; expenses: EuerLineItem[]; afa: { sum: number; assets: { asset_id: number; name: string; afa: number }[] }; total_income: number; total_expenses: number; result: number; booking_count: number; unflagged: number; hints: string[] }
 
 const eur = (c: number) => `${(c / 100).toFixed(2)} EUR`;
 
 /** The EÜR as the model reads it: every figure printed, nothing left to add up. */
 export function euerText(r: EuerResult): string {
-  const out = [`EÜR ${r.year} of ${r.business}${r.tag ? ` (bookings tagged "${r.tag}")` : ""}: ${r.booking_count} bookings, AfA from the asset register. Amounts in EUR, each line in its own direction (income in, expenses out).`];
+  const out = [`EÜR ${r.label ?? r.year} of ${r.business}${r.tag ? ` (bookings tagged "${r.tag}")` : ""}: ${r.booking_count} bookings, AfA from the asset register. Amounts in EUR, each line in its own direction (income in, expenses out).`];
   if (r.tax_exempt?.exempt === true) out.push(`TAX-EXEMPT (§ 3 Nr. 72 EStG): ${r.tax_exempt.reason} This EÜR is for information only; nothing of it goes into Anlage G or Anlage EÜR.`);
   out.push("\n== Betriebseinnahmen ==");
   for (const l of r.income) out.push(`  ${l.form_line ? `${l.form_line} · ` : ""}${l.name}: ${eur(l.sum)} (${l.count} booking${l.count === 1 ? "" : "s"})`);
@@ -124,6 +126,11 @@ export function euerText(r: EuerResult): string {
   out.push(`  AfA: ${eur(r.afa.sum)}${r.afa.assets.length ? ` (${r.afa.assets.map((a) => `${a.name} ${eur(a.afa)}`).join(", ")})` : ""}`);
   out.push(`  Summe Betriebsausgaben: ${eur(r.total_expenses)}`);
   out.push(`\n${r.result >= 0 ? "Gewinn" : "Verlust"}: ${eur(r.result)} (= ${eur(r.total_income)} − ${eur(r.total_expenses)})`);
+  if (r.label && r.label !== String(r.year)) out.push(`Wirtschaftsjahr ${r.from} to ${r.to}${r.provisional ? " (still running: provisional)" : ""}. The Anlage L of a calendar year takes only its share of the two Wirtschaftsjahre that touch it; tax_worksheet states it.`);
+  if (r.form?.rows.length && r.tax_exempt?.exempt !== true) {
+    out.push(`\n== Lines of the Anlage EÜR (form ${r.form.year}) ==`);
+    for (const f of formRows(r.form, r)) out.push(`  Zeile ${f.line} · Kz ${f.kennzahl} · ${f.label}: ${f.amount.toFixed(2)} EUR`);
+  }
   if (r.hints.length) out.push("\nHints:\n" + r.hints.map((h) => `  - ${h}`).join("\n"));
   return out.join("\n");
 }
@@ -131,14 +138,14 @@ export function euerText(r: EuerResult): string {
 export const euerReport: ToolSpec = {
   name: "euer_report",
   kind: "read",
-  summary: "The Einnahmen-Überschuss-Rechnung (EÜR) of one business for one year: the income and expense lines of the Anlage EÜR with their sums from the tagged bookings, the AfA from the asset register, the totals and the profit or loss, all computed by the server. Use it for 'EÜR', 'Gewinn der Landwirtschaft', 'Betriebseinnahmen/-ausgaben'; for the PDF, euer_pdf.",
+  summary: "The Einnahmen-Überschuss-Rechnung (EÜR) of one business for one year: the income and expense lines of the Anlage EÜR with their sums from the tagged bookings, the AfA from the asset register, the totals and the profit or loss, all computed by the server. A farm's year is its Wirtschaftsjahr, usually July to June: year 2025 is 2025/2026. Use it for 'EÜR', 'Gewinn der Landwirtschaft', 'Betriebseinnahmen/-ausgaben'; for the PDF, euer_pdf.",
   permissions: FINANCE,
   source: "hand",
   parameters: {
     type: "object",
     properties: {
       business_id: { type: "integer", description: "id from list_businesses" },
-      year: { type: "integer", description: "the tax year (default: the current year)" },
+      year: { type: "integer", description: "the year the business's year begins in (default: the running one)" },
     },
     required: ["business_id"],
   },
@@ -154,12 +161,12 @@ export const euerReport: ToolSpec = {
     ];
     return {
       text: euerText(r),
-      digest: `[earlier result of euer_report: business ${id} "${r.business}", year ${r.year}, income ${eur(r.total_income)}, expenses ${eur(r.total_expenses)}, result ${eur(r.result)}]`,
+      digest: `[earlier result of euer_report: business ${id} "${r.business}", year ${r.label ?? r.year}, income ${eur(r.total_income)}, expenses ${eur(r.total_expenses)}, result ${eur(r.result)}]`,
       rowCount: r.income.length + r.expenses.length + 1,
       block: {
         kind: "euer",
         tool: "euer_report",
-        subtitle: `${r.business} · ${r.year} · ${r.result >= 0 ? "Gewinn" : "Verlust"} ${(r.result / 100).toFixed(2)} €`,
+        subtitle: `${r.business} · ${r.label ?? r.year} · ${r.result >= 0 ? "Gewinn" : "Verlust"} ${(r.result / 100).toFixed(2)} €`,
         rows,
         route: `/finanzen/betriebe/${id}?year=${r.year}`,
       },

@@ -20,6 +20,7 @@ const formAmount = (n: number, unit: string | undefined) => (unit === "count" ? 
 /** Where a value without a Beleg comes from, as the sheet names it. */
 function answerSource(a: { origin?: string }): string {
   if (a.origin === "bookings") return "Aus Buchungen";
+  if (a.origin === "business") return "Aus der EÜR";
   if (a.origin === "property") return "Objektangaben";
   return "Angabe im Durchgang";
 }
@@ -223,7 +224,7 @@ export function renderTaxWorksheetPdf(w: TaxWorksheet, generatedOn: string): Pro
   }
 
   for (const b of w.businesses) {
-    heading(`${b.name} – EÜR ${w.year} (${b.tax_section.replace("anlage-", "Anlage ").toUpperCase()})`);
+    heading(`${b.name} – EÜR ${b.label ?? w.year}${b.provisional ? " (vorläufig)" : ""} (${b.tax_section.replace("anlage-", "Anlage ").toUpperCase()})`);
     if (b.exempt === true) {
       row(["", "Steuerfrei nach § 3 Nr. 72 EStG – keine Angaben in Anlage G und Anlage EÜR; Zahlen nur zur Information.", ""], true);
     }
@@ -232,6 +233,10 @@ export function renderTaxWorksheetPdf(w: TaxWorksheet, generatedOn: string): Pro
     row(["", "davon AfA aus dem Anlagenverzeichnis", money(b.afa)]);
     rule();
     row(["", b.result >= 0 ? "Gewinn" : "Verlust", money(b.result)], true);
+    if (b.exempt !== true && b.form_rows?.length) {
+      row(["", `Anlage EÜR nach Zeilen${b.form_year ? ` (Vordruck ${b.form_year})` : ""}`, ""], true);
+      for (const f of b.form_rows) row(["", `Zeile ${f.line} · Kz ${f.kennzahl} · ${f.label}`, money(f.amount)]);
+    }
     for (const h of b.hints) row(["", `Hinweis: ${h}`, ""]);
   }
   if (w.depot) {

@@ -1,5 +1,5 @@
 /** German labels of the business register's enums (Finanzen › Betriebe). */
-import type { BusinessAssetKind, BusinessKind, BusinessTaxSection, ParcelUsage } from '../api/finance'
+import type { BusinessAssetKind, BusinessKind, BusinessOperator, BusinessTaxSection, ParcelUsage } from '../api/finance'
 
 export const BUSINESS_KIND_OPTIONS: { value: BusinessKind; label: string }[] = [
   { value: 'landwirtschaft', label: 'Land- und Forstwirtschaft (verpachtet)' },
@@ -29,6 +29,26 @@ export const PARCEL_USAGE_OPTIONS: { value: ParcelUsage; label: string }[] = [
   { value: 'hof', label: 'Hof- und Gebäudefläche' },
   { value: 'sonstiges', label: 'Sonstiges' },
 ]
+
+/** The years § 4a EStG and § 8c EStDV allow a farm. */
+export const FISCAL_YEAR_OPTIONS: { value: number; label: string }[] = [
+  { value: 7, label: 'Juli bis Juni (üblich)' },
+  { value: 5, label: 'Mai bis April (Futterbau)' },
+  { value: 9, label: 'September bis August (Weinbau)' },
+  { value: 10, label: 'Oktober bis September (Forstwirtschaft)' },
+  { value: 1, label: 'Kalenderjahr' },
+]
+
+export const OPERATOR_OPTIONS: { value: BusinessOperator; label: string }[] = [
+  { value: 'self', label: 'Ich' },
+  { value: 'spouse', label: 'Mein Ehegatte' },
+  { value: 'joint', label: 'Wir beide, je zur Hälfte' },
+]
+
+/** The Wirtschaftsjahr that begins in `year`: "2025" or "2025/2026". */
+export function fiscalYearLabel(year: number, start: number): string {
+  return start === 1 ? String(year) : `${year}/${year + 1}`
+}
 
 function labelOf<T extends string>(options: { value: T; label: string }[], value: T): string {
   return options.find((o) => o.value === value)?.label ?? value

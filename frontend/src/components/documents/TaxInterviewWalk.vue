@@ -392,6 +392,12 @@ defineExpose({ reload: load })
             <span v-if="d.cents !== null" class="walk__document-amount">{{ d.label }}: {{ euro.format(d.cents / 100) }}</span>
           </li>
         </ul>
+        <ul v-else-if="step.businesses?.length" class="walk__documents" aria-label="Gewinn der Betriebe">
+          <li v-for="b in step.businesses" :key="`${b.business_id}-${b.year}-${b.label}`" class="walk__document">
+            <RouterLink :to="`/finanzen/betriebe/${b.business_id}?year=${b.year}`" class="walk__document-title">{{ b.label }}</RouterLink>
+            <span class="walk__document-amount">{{ euro.format(b.cents / 100) }}</span>
+          </li>
+        </ul>
         <p v-else-if="question.shows" class="walk__muted">Für {{ year }} ist dazu noch kein Beleg gelesen.</p>
 
         <form :id="formId" class="walk__form" @submit.prevent="onWeiter">

@@ -53,6 +53,10 @@ const HA = edition("Anlage Haushaltsnahe Aufwendungen", "035009_25");
 const AGB = edition("Anlage Außergewöhnliche Belastungen", "035007_25");
 const KIND = edition("Anlage Kind", "034025_25");
 const V = edition("Anlage V", "034032_25");
+// Read from a copy of the print on 1.1.2027; the FMS site was not reachable.
+// The copy names the two columns A and B without the Kennzahl beside each:
+// the lower number is taken for Person A, as on every other Vordruck.
+const L = "Anlage L 2025, Druck 2025AnlL071NET (Kopie der Formularsammlung), Zeilen 7–8 geprüft am 01.01.2027";
 // Lines 6 and 7 were added later, read from the print 2025AnlKind021NET
 // (September 2025) on 28.12.2026; the FMS site itself was not reachable.
 const KIND_KINDERGELD = "Anlage Kind 2025, Vordruck 034025_25, Druck 2025AnlKind021NET (September 2025), Zeilen 6–7 geprüft am 28.12.2026";
@@ -150,6 +154,12 @@ const ENTRIES: readonly (Entry & { place?: Place })[] = [
   { key: "kind.kindergeld_anspruch", anlage: "anlage-kind", label: "Anspruch auf Kindergeld oder vergleichbare Leistungen", kind: "amount", scope: "child", prefilled: false, place: at(6, "15", KIND_KINDERGELD, { formNote: "Der Anspruch für das ganze Jahr, nicht der ausgezahlte Betrag und gleich, an wen er ging. In Zeile 7 die für die Kindergeldfestsetzung zuständige Familienkasse." }) },
   { key: "kind.betreuungskosten", anlage: "anlage-kind", label: "Kinderbetreuungskosten", kind: "amount", scope: "child", prefilled: false, place: at(67, "51", KIND, { formNote: "Berücksichtigungsfähige Gesamtaufwendungen der Eltern; steuerfreier Ersatz in Zeile 68 (Kz 79)." }) },
   { key: "kind.schulgeld", anlage: "anlage-kind", label: "Schulgeld", kind: "amount", scope: "child", prefilled: false, place: at(56, "24", KIND, { formNote: "Berücksichtigungsfähige Gesamtaufwendungen der Eltern." }) },
+
+  // ── Anlage L ───────────────────────────────────────────────────────────
+  // A farm's Wirtschaftsjahr touches two calendar years; the form asks for
+  // the part of each that falls on this one (§ 4a Abs. 2 Nr. 1 EStG).
+  { key: "l.gewinn_wj_vorjahr", anlage: "anlage-l", label: "Gewinn aus dem im Vorjahr begonnenen Wirtschaftsjahr, Anteil dieses Jahres", kind: "amount", scope: "person", prefilled: false, place: at(7, "10", L, { kennzahlSpouse: "11", formNote: "Wirtschaftsjahr 2024/2025 bei Gewinnermittlung nach § 4 Abs. 1 oder 3 EStG (Zeile 4: 3 = Einnahmenüberschussrechnung, Zeile 6: Wirtschaftsjahr). Ein Verlust mit Minus." }) },
+  { key: "l.gewinn_wj_laufend", anlage: "anlage-l", label: "Gewinn aus dem in diesem Jahr begonnenen Wirtschaftsjahr, Anteil dieses Jahres", kind: "amount", scope: "person", prefilled: false, place: at(8, "12", L, { kennzahlSpouse: "13", formNote: "Wirtschaftsjahr 2025/2026; dazu gehört die Anlage EÜR 2025. Ist der Betrieb im Ganzen verpachtet, den Beginn in Zeile 69. Ein Verlust mit Minus." }) },
 
   // ── Anlage V ───────────────────────────────────────────────────────────
   // The 2025 Anlage V prints no Kennzahlen.

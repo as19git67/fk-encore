@@ -29,15 +29,16 @@ import { useConfirmAsync } from '../../composables/useConfirmAsync'
 import { useAuthStore } from '../../stores/auth'
 import { parseLocalDate, toLocalIsoDate } from '../../utils/dateFormat'
 import {
-  createBusinessAsset, createBusinessParcel, deleteBusiness, deleteBusinessAsset, deleteBusinessParcel, downloadBusinessEuerPdf,
+  createBusinessAsset, createBusinessParcel, deleteBusiness, deleteBusinessAsset, deleteBusinessParcel, downloadBusinessEuerPdf, getBusinessBelege, listEuerPositions,
   getBusiness, getBusinessAssetSchedule, getBusinessEuer, linkBusinessDocument, listBusinessDocuments, unlinkBusinessDocument, updateBusiness, updateBusinessAsset, updateBusinessParcel,
+  type BusinessBeleg, type BusinessBelege, type BusinessOperator, type EuerPosition,
   type BusinessDocumentLink, type BusinessDocumentTarget,
   type BusinessAsset, type BusinessAssetKind, type BusinessDetail, type BusinessKind, type BusinessParcel,
   type BusinessTaxSection, type DepreciationYear, type EuerLine, type EuerLineKind, type EuerReport, type ParcelUsage, type PvTaxOverride,
 } from '../../api/finance'
 import {
-  ASSET_KIND_OPTIONS, BUSINESS_KIND_OPTIONS, PARCEL_USAGE_OPTIONS, TAX_SECTION_OPTIONS,
-  assetKindLabel, businessKindLabel, parcelUsageLabel, taxSectionLabel,
+  ASSET_KIND_OPTIONS, BUSINESS_KIND_OPTIONS, FISCAL_YEAR_OPTIONS, OPERATOR_OPTIONS, PARCEL_USAGE_OPTIONS, TAX_SECTION_OPTIONS,
+  assetKindLabel, businessKindLabel, fiscalYearLabel, parcelUsageLabel, taxSectionLabel,
 } from '../../utils/businessLabels'
 
 const route = useRoute()
@@ -49,19 +50,24 @@ const canWrite = computed(() => authStore.hasPermission('finance.accounts.manage
 
 const id = computed(() => Number(route.params.id))
 const thisYear = new Date().getFullYear()
+/** The Wirtschaftsjahr in the URL; without one the server takes the running one. */
+const askedYear = computed(() => {
+  const y = Number(route.query.year)
+  return Number.isInteger(y) && y >= 1990 && y <= 2100 ? y : undefined
+})
 const year = computed({
-  get: () => {
-    const y = Number(route.query.year)
-    return Number.isInteger(y) && y >= 1990 && y <= 2100 ? y : thisYear
-  },
+  get: () => askedYear.value ?? data.value?.year ?? thisYear,
   set: (y: number) => {
-    void router.replace({ query: { ...route.query, year: y === thisYear ? undefined : String(y) } })
+    void router.replace({ query: { ...route.query, year: String(y) } })
   },
 })
+const yearStart = computed(() => data.value?.business.fiscal_year_start ?? 1)
+/** "2025" or "2025/2026", as every heading names the year. */
+const yearLabel = computed(() => fiscalYearLabel(year.value, yearStart.value))
 const yearOptions = computed(() => {
   const first = Math.min(thisYear - 5, ...(data.value?.assets.map((a) => Number(a.acquisition_date.slice(0, 4))) ?? []))
-  const out: number[] = []
-  for (let y = thisYear + 1; y >= first; y--) out.push(y)
+  const out: { value: number; label: string }[] = []
+  for (let y = thisYear + 1; y >= first; y--) out.push({ value: y, label: fiscalYearLabel(y, yearStart.value) })
   return out
 })
 
@@ -74,7 +80,7 @@ async function load() {
   loading.value = true
   error.value = null
   try {
-    data.value = await getBusiness(id.value, year.value)
+    data.value = await getBusiness(id.value, askedYear.value)
   } catch (e: unknown) {
     error.value = e instanceof Error ? e.message : 'Betrieb konnte nicht geladen werden'
   } finally {
@@ -82,7 +88,7 @@ async function load() {
   }
 }
 
-watch([id, year], load, { immediate: true })
+watch([id, askedYear], load, { immediate: true })
 
 const title = computed(() => data.value?.business.name ?? 'Betrieb')
 const hint = computed(() => data.value ? `${businessKindLabel(data.value.business.kind)} · ${taxSectionLabel(data.value.business.tax_section)}` : undefined)
@@ -129,9 +135,18 @@ interface BusinessForm {
   pv_capacity_kwp: number | null
   pv_commissioned_on: Date | null
   pv_tax_override: PvTaxOverride | 'auto'
+  fiscal_year_start: number
+  operator: BusinessOperator
+  small_business: 'yes' | 'no' | 'unknown'
 }
 
-const businessForm = ref<BusinessForm>({ name: '', kind: 'landwirtschaft', tax_section: 'anlage-l', notes: '', booking_tag: '', document_category: '', pv_capacity_kwp: null, pv_commissioned_on: null, pv_tax_override: 'auto' })
+const SMALL_BUSINESS_OPTIONS: { value: BusinessForm['small_business']; label: string }[] = [
+  { value: 'unknown', label: 'Noch nicht angegeben' },
+  { value: 'yes', label: 'Ja, Kleinunternehmer' },
+  { value: 'no', label: 'Nein' },
+]
+
+const businessForm = ref<BusinessForm>({ name: '', kind: 'landwirtschaft', tax_section: 'anlage-l', notes: '', booking_tag: '', document_category: '', pv_capacity_kwp: null, pv_commissioned_on: null, pv_tax_override: 'auto', fiscal_year_start: 7, operator: 'self', small_business: 'unknown' })
 
 const PV_TAX_OPTIONS: { value: PvTaxOverride | 'auto'; label: string }[] = [
   { value: 'auto', label: 'Aus Leistung und Jahr ableiten (§ 3 Nr. 72 EStG)' },
@@ -144,6 +159,7 @@ function openBusinessEdit() {
   businessForm.value = {
     name: b.name, kind: b.kind, tax_section: b.tax_section, notes: b.notes ?? '', booking_tag: b.booking_tag ?? '', document_category: b.document_category ?? '',
     pv_capacity_kwp: b.pv_capacity_kwp === null ? null : Number(b.pv_capacity_kwp), pv_commissioned_on: toDate(b.pv_commissioned_on), pv_tax_override: b.pv_tax_override ?? 'auto',
+    fiscal_year_start: b.kind === 'landwirtschaft' ? b.fiscal_year_start : 7, operator: b.operator, small_business: b.small_business === null ? 'unknown' : b.small_business ? 'yes' : 'no',
   }
   businessError.value = null
   businessDialog.value = true
@@ -158,10 +174,11 @@ async function saveBusiness() {
       name: f.name, kind: f.kind, tax_section: f.tax_section, notes: f.notes || null,
       booking_tag: f.booking_tag.trim() || null, document_category: f.document_category.trim() || null,
       pv_capacity_kwp: f.pv_capacity_kwp, pv_commissioned_on: fromDate(f.pv_commissioned_on), pv_tax_override: f.pv_tax_override === 'auto' ? null : f.pv_tax_override,
+      fiscal_year_start: f.kind === 'landwirtschaft' ? f.fiscal_year_start : 1, operator: f.operator, small_business: f.small_business === 'unknown' ? null : f.small_business === 'yes',
     })
     businessDialog.value = false
     await load()
-    await loadEuer()
+    await Promise.all([loadEuer(), loadBelege()])
   } catch (e: unknown) {
     businessError.value = fail(e, 'Speichern fehlgeschlagen')
   } finally {
@@ -198,7 +215,7 @@ async function loadEuer() {
   euerLoading.value = true
   euerError.value = null
   try {
-    euer.value = await getBusinessEuer(id.value, year.value)
+    euer.value = await getBusinessEuer(id.value, askedYear.value)
   } catch (e: unknown) {
     euerError.value = fail(e, 'EÜR konnte nicht geladen werden')
   } finally {
@@ -206,7 +223,7 @@ async function loadEuer() {
   }
 }
 
-watch([id, year], loadEuer, { immediate: true })
+watch([id, askedYear], loadEuer, { immediate: true })
 
 function lineKey(l: EuerLine): string {
   return `${l.kind}-${l.name}`
@@ -235,12 +252,43 @@ async function downloadPdf() {
 
 const documentsRoute = computed(() => {
   const slug = data.value?.business.document_category
-  return slug ? { name: 'dokumente-list', query: { category: slug, dateFrom: `${year.value}-01-01`, dateTo: `${year.value}-12-31` } } : null
+  return slug ? { name: 'dokumente-list', query: { category: slug, dateFrom: data.value!.period.from, dateTo: data.value!.period.to } } : null
 })
+
+/** "Zeile 41" of a line on the year's form, or the free text it still carries. */
+function placeOf(l: EuerLine): string {
+  const row = euer.value?.form.rows.find((f) => f.position === l.position)
+  return row && l.count ? `Zeile ${row.line}` : l.form_line ?? ''
+}
+
+const formIncome = computed(() => euer.value?.form.rows.filter((f) => f.kind === 'income') ?? [])
+const formExpenses = computed(() => euer.value?.form.rows.filter((f) => f.kind === 'expense') ?? [])
+
+// ── Belege against the bookings (farms) ─────────────────────────────────
+
+const belege = ref<BusinessBelege | null>(null)
+const belegeError = ref<string | null>(null)
+
+async function loadBelege() {
+  belegeError.value = null
+  try {
+    belege.value = await getBusinessBelege(id.value, askedYear.value)
+  } catch (e: unknown) {
+    belegeError.value = fail(e, 'Belege konnten nicht geladen werden')
+  }
+}
+
+watch([id, askedYear], loadBelege, { immediate: true })
+
+const BELEG_STATE: Record<BusinessBeleg['state'], { icon: string; label: string }> = {
+  booked: { icon: 'pi-check-circle', label: 'gebucht' },
+  partly: { icon: 'pi-exclamation-circle', label: 'teilweise gebucht' },
+  open: { icon: 'pi-question-circle', label: 'keine Buchung gefunden' },
+}
 
 // ── EÜR lines editor ────────────────────────────────────────────────────
 
-interface LineForm { name: string; kind: EuerLineKind; tags: string; form_line: string }
+interface LineForm { name: string; kind: EuerLineKind; tags: string; form_line: string | null; position: string }
 
 const linesDialog = ref(false)
 const linesSaving = ref(false)
@@ -251,14 +299,35 @@ const LINE_KIND_OPTIONS: { value: EuerLineKind; label: string }[] = [
   { value: 'expense', label: 'Ausgabe' },
 ]
 
-function openLinesEdit() {
-  lineForms.value = (data.value?.business.euer_lines ?? []).map((l) => ({ name: l.name, kind: l.kind, tags: l.tags.join(', '), form_line: l.form_line ?? '' }))
+const positions = ref<EuerPosition[]>([])
+
+/** A line whose position the app suggests; the Select shows no label for `null`. */
+const AUTO_POSITION = 'auto'
+
+/** The positions of the line's direction, first the app's own suggestion. */
+function positionOptions(l: LineForm): { value: string; label: string }[] {
+  const suggested = [...(euer.value?.income ?? []), ...(euer.value?.expenses ?? [])].find((e) => e.name === l.name && e.kind === l.kind && e.position_suggested)?.position
+  const hit = positions.value.find((p) => p.key === suggested)
+  return [
+    { value: AUTO_POSITION, label: hit ? `Vorschlag: Zeile ${hit.line} · ${hit.label}` : 'Noch keine Zeile' },
+    ...positions.value.filter((p) => p.kind === l.kind).map((p) => ({ value: p.key, label: `Zeile ${p.line} · ${p.label}` })),
+  ]
+}
+
+async function openLinesEdit() {
+  lineForms.value = (data.value?.business.euer_lines ?? []).map((l) => ({ name: l.name, kind: l.kind, tags: l.tags.join(', '), form_line: l.form_line ?? null, position: l.position ?? AUTO_POSITION }))
   linesError.value = null
   linesDialog.value = true
+  if (positions.value.length) return
+  try {
+    positions.value = (await listEuerPositions()).items
+  } catch (e: unknown) {
+    linesError.value = fail(e, 'Zeilen der Anlage EÜR konnten nicht geladen werden')
+  }
 }
 
 function addLine(kind: EuerLineKind) {
-  lineForms.value.push({ name: '', kind, tags: '', form_line: '' })
+  lineForms.value.push({ name: '', kind, tags: '', form_line: null, position: AUTO_POSITION })
 }
 
 function removeLine(i: number) {
@@ -274,7 +343,7 @@ function moveLine(i: number, dir: -1 | 1) {
 
 async function saveLines() {
   const lines = lineForms.value
-    .map((l) => ({ name: l.name.trim(), kind: l.kind, tags: l.tags.split(',').map((t) => t.trim()).filter(Boolean), form_line: l.form_line.trim() || null }))
+    .map((l) => ({ name: l.name.trim(), kind: l.kind, tags: l.tags.split(',').map((t) => t.trim()).filter(Boolean), form_line: l.form_line, position: l.position === AUTO_POSITION ? null : l.position }))
     .filter((l) => l.name)
   linesSaving.value = true
   linesError.value = null
@@ -617,7 +686,7 @@ async function removeParcel(p: BusinessParcel) {
     </template>
 
     <template #actions>
-      <Select v-model="year" :options="yearOptions" size="small" aria-label="Steuerjahr" class="year-select" />
+      <Select v-model="year" :options="yearOptions" option-label="label" option-value="value" size="small" :aria-label="yearStart === 1 ? 'Steuerjahr' : 'Wirtschaftsjahr'" class="year-select" />
       <Button v-if="canWrite && data" icon="pi pi-pencil" text rounded aria-label="Betrieb bearbeiten" @click="openBusinessEdit" />
       <Button v-if="canWrite && data" icon="pi pi-trash" text rounded severity="danger" aria-label="Betrieb löschen" @click="removeBusiness" />
     </template>
@@ -634,7 +703,7 @@ async function removeParcel(p: BusinessParcel) {
 
       <section class="section">
         <header class="section-head">
-          <h2>Anlagegüter {{ data.year }}</h2>
+          <h2>Anlagegüter {{ data.period.label }}</h2>
           <Button v-if="canWrite" label="Anlagegut" icon="pi pi-plus" size="small" severity="secondary" outlined @click="openAssetCreate" />
         </header>
 
@@ -661,13 +730,13 @@ async function removeParcel(p: BusinessParcel) {
             <Column header="AfA-Satz" class="col-num">
               <template #body="{ data: a }">{{ pct(a.afa_rate_pct) }}</template>
             </Column>
-            <Column :header="`AfA ${data.year}`" class="col-num">
+            <Column :header="`AfA ${data.period.label}`" class="col-num">
               <template #body="{ data: a }">
                 <span class="cell-name">{{ money(a.depreciation.afa) }}</span>
                 <span v-if="a.depreciation.months > 0 && a.depreciation.months < 12" class="cell-sub">{{ a.depreciation.months }} Monate</span>
               </template>
             </Column>
-            <Column :header="`Buchwert ${data.year}`" class="col-num">
+            <Column :header="`Buchwert ${data.period.label}`" class="col-num">
               <template #body="{ data: a }">
                 <span class="cell-name">{{ money(a.depreciation.book_value) }}</span>
                 <span v-if="a.depreciation.disposal_result !== null" class="cell-sub">Veräußerung {{ money(a.depreciation.disposal_result) }}</span>
@@ -683,8 +752,8 @@ async function removeParcel(p: BusinessParcel) {
             <template #footer>
               <div class="totals">
                 <span>Anschaffungskosten {{ money(data.totals.acquisition_cost) }}</span>
-                <span>AfA {{ data.year }}: <strong>{{ money(data.totals.afa) }}</strong></span>
-                <span>Buchwert Ende {{ data.year }}: <strong>{{ money(data.totals.book_value) }}</strong></span>
+                <span>AfA {{ data.period.label }}: <strong>{{ money(data.totals.afa) }}</strong></span>
+                <span>Buchwert am {{ fmtDate(data.period.to) }}: <strong>{{ money(data.totals.book_value) }}</strong></span>
               </div>
             </template>
           </DataTable>
@@ -733,7 +802,7 @@ async function removeParcel(p: BusinessParcel) {
 
       <section class="section">
         <header class="section-head">
-          <h2>Einnahmen-Überschuss-Rechnung {{ year }}</h2>
+          <h2>Einnahmen-Überschuss-Rechnung {{ yearLabel }}</h2>
           <span class="section-actions">
             <Button v-if="canWrite" label="Zeilen" icon="pi pi-sliders-h" size="small" severity="secondary" outlined @click="openLinesEdit" />
             <Button label="PDF" icon="pi pi-file-pdf" size="small" severity="secondary" outlined :loading="pdfBusy" :disabled="!euer" @click="downloadPdf" />
@@ -747,9 +816,9 @@ async function removeParcel(p: BusinessParcel) {
             Steuerfrei nach § 3 Nr. 72 EStG: diese Aufstellung dient nur der Information, nichts davon gehört in die Anlage G oder die Anlage EÜR.
           </Message>
           <p class="euer-intro">
-            <template v-if="euer.tag">Buchungen mit dem Tag „{{ euer.tag }}“ ({{ euer.booking_count }} in {{ euer.year }}), nach ihren weiteren Tags den Zeilen zugeordnet; die AfA kommt aus dem Anlagenverzeichnis.</template>
+            <template v-if="euer.tag">Buchungen mit dem Tag „{{ euer.tag }}“ ({{ euer.booking_count }} vom {{ fmtDate(euer.from) }} bis {{ fmtDate(euer.to) }}), nach ihren weiteren Tags den Zeilen zugeordnet; die AfA kommt aus dem Anlagenverzeichnis.</template>
             <template v-else>Der Betrieb hat noch keinen Buchungs-Tag. Trage ihn unter „Betrieb bearbeiten“ ein, damit seine Buchungen hier erscheinen.</template>
-            <RouterLink v-if="documentsRoute" :to="documentsRoute" class="euer-docs-link">Belege {{ year }} in den Dokumenten</RouterLink>
+            <RouterLink v-if="documentsRoute" :to="documentsRoute" class="euer-docs-link">Belege {{ yearLabel }} in den Dokumenten</RouterLink>
           </p>
 
           <ScrollX>
@@ -758,7 +827,7 @@ async function removeParcel(p: BusinessParcel) {
                 <tr class="euer-head"><th colspan="3">Betriebseinnahmen</th></tr>
                 <template v-for="l in euer.income" :key="lineKey(l)">
                   <tr :class="['euer-line', { 'euer-line--other': l.other }]">
-                    <td class="euer-form">{{ l.form_line ?? '' }}</td>
+                    <td class="euer-form">{{ placeOf(l) }}</td>
                     <td>
                       <button v-if="l.count" type="button" class="euer-toggle" :aria-expanded="euerOpen.has(lineKey(l))" @click="toggleLine(l)">
                         <i :class="['pi', euerOpen.has(lineKey(l)) ? 'pi-chevron-down' : 'pi-chevron-right']" aria-hidden="true" />
@@ -779,7 +848,7 @@ async function removeParcel(p: BusinessParcel) {
                 <tr class="euer-head"><th colspan="3">Betriebsausgaben</th></tr>
                 <template v-for="l in euer.expenses" :key="lineKey(l)">
                   <tr :class="['euer-line', { 'euer-line--other': l.other }]">
-                    <td class="euer-form">{{ l.form_line ?? '' }}</td>
+                    <td class="euer-form">{{ placeOf(l) }}</td>
                     <td>
                       <button v-if="l.count" type="button" class="euer-toggle" :aria-expanded="euerOpen.has(lineKey(l))" @click="toggleLine(l)">
                         <i :class="['pi', euerOpen.has(lineKey(l)) ? 'pi-chevron-down' : 'pi-chevron-right']" aria-hidden="true" />
@@ -807,9 +876,54 @@ async function removeParcel(p: BusinessParcel) {
             </table>
           </ScrollX>
 
+          <template v-if="euer.form.rows.length && euer.tax_exempt?.exempt !== true">
+            <h3 class="doc-group-title euer-form-title">Anlage EÜR nach Zeilen (Vordruck {{ euer.form.year }})</h3>
+            <p v-if="!euer.form.exact" class="euer-intro">Für {{ euer.label }} ist noch kein eigener Vordruck hinterlegt; die Zeilen sind die von {{ euer.form.year }}.</p>
+            <ScrollX>
+              <table class="euer-table">
+                <tbody>
+                  <tr v-for="f in formIncome" :key="f.position" class="euer-line"><td class="euer-form">Zeile {{ f.line }} · Kz {{ f.kennzahl }}</td><td>{{ f.label }}<span class="cell-sub-inline"> ({{ f.parts.join(', ') }})</span></td><td class="col-num">{{ cents(f.cents) }}</td></tr>
+                  <tr class="euer-sum"><td class="euer-form">Zeile {{ euer.form.total_income.line }} · Kz {{ euer.form.total_income.kennzahl }}</td><td>Summe Betriebseinnahmen</td><td class="col-num">{{ cents(euer.total_income) }}</td></tr>
+                  <tr v-for="f in formExpenses" :key="f.position" class="euer-line"><td class="euer-form">Zeile {{ f.line }} · Kz {{ f.kennzahl }}</td><td>{{ f.label }}<span class="cell-sub-inline"> ({{ f.parts.join(', ') }})</span></td><td class="col-num">{{ cents(f.cents) }}</td></tr>
+                  <tr class="euer-sum"><td class="euer-form">Zeile {{ euer.form.total_expenses.line }} · Kz {{ euer.form.total_expenses.kennzahl }}</td><td>Summe Betriebsausgaben</td><td class="col-num">{{ cents(euer.total_expenses) }}</td></tr>
+                  <tr class="euer-result"><td class="euer-form">Zeile {{ euer.form.result.line }} · Kz {{ euer.form.result.kennzahl }}</td><td>{{ euer.result >= 0 ? 'Gewinn' : 'Verlust' }}</td><td class="col-num">{{ cents(euer.result) }}</td></tr>
+                </tbody>
+              </table>
+            </ScrollX>
+          </template>
+
           <ul v-if="euer.hints.length" class="euer-hints">
             <li v-for="h in euer.hints" :key="h">{{ h }}</li>
           </ul>
+        </template>
+      </section>
+
+      <section v-if="data.business.kind === 'landwirtschaft'" class="section">
+        <header class="section-head">
+          <h2>Belege {{ yearLabel }}</h2>
+        </header>
+        <ErrorBanner v-if="belegeError" :message="belegeError" closable @retry="loadBelege" @close="belegeError = null" />
+        <template v-else-if="belege">
+          <p class="euer-intro">Der Gewinn kommt aus den Buchungen. Hier steht, ob zu jedem gelesenen Beleg eine Zahlung im Wirtschaftsjahr gebucht ist.</p>
+          <p v-if="!belege.belege.length" class="euer-empty">Für dieses Wirtschaftsjahr ist noch kein Beleg des Betriebs gelesen.</p>
+          <ul v-else class="doc-list">
+            <li v-for="b in belege.belege" :key="b.document_id" class="doc-row">
+              <RouterLink :to="`/dokumente/${b.document_id}`" class="doc-main">
+                <span class="cell-name">{{ b.title }}</span>
+                <span class="cell-sub">{{ [b.kind_name, b.doc_date ? fmtDate(b.doc_date) : null].filter(Boolean).join(' · ') }}</span>
+              </RouterLink>
+              <span class="beleg-state">
+                <span class="cell-name">{{ cents(b.cents) }}</span>
+                <span :class="['cell-sub', `beleg-state--${b.state}`]">
+                  <i :class="['pi', BELEG_STATE[b.state].icon]" aria-hidden="true" />
+                  <RouterLink v-if="b.booking_ids.length === 1" :to="{ name: 'finance-transaction-detail', params: { id: b.booking_ids[0] } }">{{ BELEG_STATE[b.state].label }}</RouterLink>
+                  <template v-else>{{ BELEG_STATE[b.state].label }}</template>
+                  <template v-if="b.state === 'partly'">: {{ cents(b.booked_cents) }}</template>
+                </span>
+              </span>
+            </li>
+          </ul>
+          <p v-if="belege.unassigned" class="euer-intro">{{ belege.unassigned === 1 ? 'Ein Beleg gehört' : `${belege.unassigned} Belege gehören` }} zu keinem bestimmten Betrieb. Verknüpfe {{ belege.unassigned === 1 ? 'ihn' : 'sie' }} unten unter „Dokumente“.</p>
         </template>
       </section>
 
@@ -950,6 +1064,23 @@ async function removeParcel(p: BusinessParcel) {
           <small class="field-hint">Kategorie-Slug, in den die Belege einsortiert werden.</small>
         </div>
       </div>
+      <div class="field-row">
+        <div v-if="businessForm.kind === 'landwirtschaft'" class="field">
+          <label for="b-fiscal">Wirtschaftsjahr</label>
+          <Select id="b-fiscal" v-model="businessForm.fiscal_year_start" :options="FISCAL_YEAR_OPTIONS" option-label="label" option-value="value" />
+          <small class="field-hint">Der Gewinn wird nach Monaten auf die beiden Kalenderjahre verteilt (§ 4a EStG).</small>
+        </div>
+        <div class="field">
+          <label for="b-operator">Betreiber</label>
+          <Select id="b-operator" v-model="businessForm.operator" :options="OPERATOR_OPTIONS" option-label="label" option-value="value" />
+          <small class="field-hint">Bei dieser Person steht der Gewinn in der Steuererklärung.</small>
+        </div>
+      </div>
+      <div class="field">
+        <label for="b-small">Kleinunternehmer (§ 19 UStG)</label>
+        <Select id="b-small" v-model="businessForm.small_business" :options="SMALL_BUSINESS_OPTIONS" option-label="label" option-value="value" />
+        <small class="field-hint">Ein Kleinunternehmer trägt alle Einnahmen in Zeile 12 der Anlage EÜR ein.</small>
+      </div>
       <template v-if="businessForm.kind === 'photovoltaik'">
         <div class="field-row">
           <div class="field">
@@ -978,12 +1109,12 @@ async function removeParcel(p: BusinessParcel) {
     <!-- EÜR lines -->
     <Dialog v-model:visible="linesDialog" modal header="Zeilen der Anlage EÜR" class="dialog-lg">
       <Message v-if="linesError" severity="error" :closable="false">{{ linesError }}</Message>
-      <p class="lines-intro">Eine Buchung landet in der ersten Zeile, die einen ihrer Tags nennt. Was keine Zeile nennt, steht unter „Sonstige“. Die Formularzeile ist frei wählbar und erscheint im PDF.</p>
+      <p class="lines-intro">Eine Buchung landet in der ersten Zeile, die einen ihrer Tags nennt. Was keine Zeile nennt, steht unter „Sonstige“. Die Zeile der Anlage EÜR schlägt die App vor; wähle eine andere, wenn sie nicht passt.</p>
       <div v-for="(l, i) in lineForms" :key="i" class="line-row">
         <InputText v-model="l.name" placeholder="Bezeichnung" :aria-label="`Zeile ${i + 1}: Bezeichnung`" class="line-name" />
-        <Select v-model="l.kind" :options="LINE_KIND_OPTIONS" option-label="label" option-value="value" :aria-label="`Zeile ${i + 1}: Art`" class="line-kind" />
+        <Select v-model="l.kind" @update:model-value="l.position = AUTO_POSITION" :options="LINE_KIND_OPTIONS" option-label="label" option-value="value" :aria-label="`Zeile ${i + 1}: Art`" class="line-kind" />
         <InputText v-model="l.tags" placeholder="Tags, durch Komma getrennt" :aria-label="`Zeile ${i + 1}: Tags`" class="line-tags" />
-        <InputText v-model="l.form_line" placeholder="Formularzeile" :aria-label="`Zeile ${i + 1}: Formularzeile`" class="line-form" />
+        <Select v-model="l.position" :options="positionOptions(l)" option-label="label" option-value="value" :aria-label="`Zeile ${i + 1}: Zeile der Anlage EÜR`" class="line-form" />
         <span class="line-actions">
           <Button icon="pi pi-arrow-up" text rounded size="small" :disabled="i === 0" aria-label="Zeile nach oben" @click="moveLine(i, -1)" />
           <Button icon="pi pi-arrow-down" text rounded size="small" :disabled="i === lineForms.length - 1" aria-label="Zeile nach unten" @click="moveLine(i, 1)" />
@@ -1042,7 +1173,7 @@ async function removeParcel(p: BusinessParcel) {
       </p>
       <PageSkeleton v-if="scheduleLoading" variant="list" :count="4" />
       <DataTable v-else :value="scheduleRows" size="small" data-key="year" scrollable scroll-height="50vh">
-        <Column field="year" header="Jahr" />
+        <Column header="Jahr"><template #body="{ data: r }">{{ fiscalYearLabel(r.year, yearStart) }}</template></Column>
         <Column header="Monate" class="col-num"><template #body="{ data: r }">{{ r.months }}</template></Column>
         <Column header="AfA" class="col-num"><template #body="{ data: r }">{{ money(r.afa) }}</template></Column>
         <Column header="kumuliert" class="col-num"><template #body="{ data: r }">{{ money(r.accumulated) }}</template></Column>
@@ -1188,6 +1319,7 @@ async function removeParcel(p: BusinessParcel) {
 .doc-main {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
   color: inherit;
   text-decoration: none;
 }
@@ -1269,6 +1401,23 @@ a.doc-main:focus-visible {
 
 .euer-docs-link {
   margin-left: var(--space-2);
+}
+
+.beleg-state {
+  text-align: right;
+}
+
+.beleg-state .pi {
+  margin-right: var(--space-1);
+  font-size: inherit;
+}
+
+.euer-form-title {
+  margin-top: var(--space-4);
+}
+
+.euer-table .col-num {
+  text-align: right;
 }
 
 .euer-table {
@@ -1366,7 +1515,7 @@ a.doc-main:focus-visible {
 
 .line-row {
   display: grid;
-  grid-template-columns: minmax(8rem, 2fr) 8rem minmax(8rem, 3fr) 7rem auto;
+  grid-template-columns: minmax(7rem, 2fr) 8.5rem minmax(7rem, 2fr) minmax(8rem, 3fr) auto;
   gap: var(--space-2);
   align-items: center;
   margin-bottom: var(--space-2);

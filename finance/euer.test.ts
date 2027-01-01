@@ -43,8 +43,8 @@ describe("buildEuer", () => {
     expect(r.income.map((l) => [l.name, l.sum, l.other])).toEqual([["Pachteinnahmen", 0, false], [OTHER_INCOME, 8000, true]]);
     expect(r.expenses.map((l) => [l.name, l.sum, l.other])).toEqual([["Grundsteuer", 0, false], ["Versicherungen", 0, false], [OTHER_EXPENSES, 4500, true]]);
     expect(r.unflagged).toBe(1);
-    expect(r.hints.join(" ")).toContain(`1 booking(s) went to "${OTHER_INCOME}"`);
-    expect(r.hints.join(" ")).toContain("1 booking(s) of the business are not flagged tax-relevant");
+    expect(r.hints.join(" ")).toContain(`1 Buchung unter „${OTHER_INCOME}“`);
+    expect(r.hints.join(" ")).toContain("1 Buchung des Betriebs ist nicht als steuerrelevant markiert");
   });
 
   it("the first line in order wins when a booking carries tags of two lines", () => {
@@ -58,11 +58,11 @@ describe("buildEuer", () => {
   });
 
   it("hints when there is no tag or no booking, and when a line runs negative", () => {
-    expect(buildEuer({ year: 2025, business: "Hof", tag: null, lines: [], bookings: [], afa: [] }).hints[0]).toContain("no booking tag");
-    expect(buildEuer({ year: 2025, business: "Hof", tag: "LW", lines: [], bookings: [], afa: [] }).hints[0]).toContain('No booking of 2025 carries the tag "LW"');
+    expect(buildEuer({ year: 2025, business: "Hof", tag: null, lines: [], bookings: [], afa: [] }).hints[0]).toContain("keinen Buchungs-Tag");
+    expect(buildEuer({ year: 2025, business: "Hof", tag: "LW", lines: [], bookings: [], afa: [] }).hints[0]).toContain("Keine Buchung 2025 trägt den Tag „LW“");
     const r = buildEuer({ year: 2025, business: "Hof", tag: "LW", lines: [LINES[0]!], bookings: [booking(1, "2025-01-01", "-5.00", ["Pacht"])], afa: [] });
     expect(r.income[0]!.sum).toBe(-500);
-    expect(r.hints.join(" ")).toContain('"Pachteinnahmen" sums to a negative amount');
+    expect(r.hints.join(" ")).toContain("„Pachteinnahmen“ ergibt einen negativen Betrag");
   });
 
   it("every kind starts with lines of both directions", () => {

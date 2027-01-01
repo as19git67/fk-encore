@@ -85,6 +85,10 @@ documents module is not changed.
    exemption check, the PV asset from the meter's investment figures.
 4. **Documents**: links from leases and invoices to parcels and assets.
 
+A farm follows its Wirtschaftsjahr (July to June by default), and its EÜR
+goes by the lines of the form and into the Anlage L: see
+`steuer-landwirtschaft.md`.
+
 ## Open questions
 
 - The PV system's capacity and commissioning date decide whether it files

@@ -82,6 +82,8 @@ describe("catalogue 2025", () => {
     ["werbungskosten.entfernung_km", 30, "111", null],
     ["werbungskosten.homeoffice_tage", 58, "335", null],
     ["agb.grad_der_behinderung", 4, "105", "155"],
+    ["l.gewinn_wj_vorjahr", 7, "10", "11"],
+    ["l.gewinn_wj_laufend", 8, "12", "13"],
     ["so.unterhalt", 5, "146", "147"],
     ["so.grundstueck_gewinn", 43, "110", "111"],
     ["so.wirtschaftsgut_gewinn", 58, "114", "115"],

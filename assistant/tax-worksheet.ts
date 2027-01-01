@@ -13,6 +13,7 @@
  * A document never carries one amount of its own.
  */
 
+import type { EuerFormView } from "../finance/euer-form";
 import { documents, finance } from "~encore/clients";
 import type { TaxFormValuesResponse } from "../documents/tax-form-values";
 
@@ -51,6 +52,13 @@ export interface WorksheetBusiness {
   hints: string[];
   /** PV: true when § 3 Nr. 72 EStG exempts the income, so nothing of it goes into the forms. */
   exempt: boolean | null;
+  /** The Wirtschaftsjahr: "2025" or "2025/2026"; the figures are its whole year, the Anlage L takes the shares. */
+  label?: string;
+  provisional?: boolean;
+  /** The lines of the Anlage EÜR, amounts in EUR. */
+  form_rows?: { line: number; kennzahl: string; label: string; amount: number }[];
+  /** The Vordruck the lines are from, where it is not the Wirtschaftsjahr's own. */
+  form_year?: number | null;
 }
 
 /** The documents' values by form field, as the documents service sums them (amounts in cents). */
@@ -132,11 +140,13 @@ export async function buildTaxWorksheet(input: { year: number; personId?: number
     try {
       const list = (await finance.listBusinesses()) as unknown as { items: { id: number; name: string; kind: string; tax_section: string }[] };
       for (const b of list.items ?? []) {
-        const r = (await finance.getBusinessEuer({ id: b.id, year })) as unknown as { total_income: number; total_expenses: number; result: number; afa: { sum: number }; booking_count: number; hints: string[]; tax_exempt?: { exempt: boolean | null; reason: string } };
+        const r = (await finance.getBusinessEuer({ id: b.id, year })) as unknown as { total_income: number; total_expenses: number; result: number; afa: { sum: number }; booking_count: number; hints: string[]; label?: string; provisional?: boolean; form?: EuerFormView; tax_exempt?: { exempt: boolean | null; reason: string } };
         businesses.push({
           id: b.id, name: b.name, kind: b.kind, tax_section: b.tax_section,
           income: r.total_income / 100, expenses: r.total_expenses / 100, afa: r.afa.sum / 100, result: r.result / 100,
           bookings: r.booking_count, hints: r.hints, exempt: r.tax_exempt ? r.tax_exempt.exempt : null,
+          ...(r.label ? { label: r.label, provisional: r.provisional ?? false } : {}),
+          ...(r.form ? { form_rows: formRows(r.form, r), form_year: r.form.exact ? null : r.form.year } : {}),
         });
       }
     } catch {
@@ -182,6 +192,18 @@ export async function buildTaxWorksheet(input: { year: number; personId?: number
   };
 }
 
+/** The EÜR as the form asks for it: each line, the two totals and the profit. */
+export function formRows(form: EuerFormView, r: { total_income: number; total_expenses: number; result: number }): NonNullable<WorksheetBusiness["form_rows"]> {
+  const row = (place: { line: number; kennzahl: string }, label: string, cents: number) => ({ line: place.line, kennzahl: place.kennzahl, label, amount: cents / 100 });
+  return [
+    ...form.rows.filter((x) => x.kind === "income").map((x) => row(x, x.label, x.cents)),
+    row(form.total_income, "Summe Betriebseinnahmen", r.total_income),
+    ...form.rows.filter((x) => x.kind === "expense").map((x) => row(x, x.label, x.cents)),
+    row(form.total_expenses, "Summe Betriebsausgaben", r.total_expenses),
+    row(form.result, r.result >= 0 ? "Gewinn" : "Verlust", r.result),
+  ];
+}
+
 /** What the user should know about the values by form field. */
 export function formHints(form: WorksheetForm | null, year: number, documentCount: number): string[] {
   if (!form) return documentCount ? [NO_FORM_HINT] : [];
@@ -225,9 +247,13 @@ export function worksheetText(w: TaxWorksheet): string {
     out.push(`\n${w.bookingCount} booking(s) of ${w.year} are marked tax-relevant. A form value comes from the evidence above, never from a sum of bookings; for such a sum call transaction_totals with tax_relevant true and the year's dates.`);
   }
   for (const b of w.businesses) {
-    out.push(`\n== ${b.name} (${b.tax_section}, EÜR ${w.year}) ==`);
+    out.push(`\n== ${b.name} (${b.tax_section}, EÜR ${b.label ?? w.year}${b.provisional ? ", still running" : ""}) ==`);
     if (b.exempt === true) out.push(`  TAX-EXEMPT under § 3 Nr. 72 EStG: nothing of this business goes into ${b.tax_section} or Anlage EÜR. For information: income ${eur(b.income)}, expenses ${eur(b.expenses)}.`);
     else out.push(`  Betriebseinnahmen ${eur(b.income)}; Betriebsausgaben ${eur(b.expenses)} (AfA ${eur(b.afa)} included); ${b.result >= 0 ? "Gewinn" : "Verlust"} ${eur(b.result)} from ${b.bookings} booking(s). Details: euer_report(business_id = ${b.id}).`);
+    if (b.exempt !== true && b.form_rows?.length) {
+      out.push(`  Anlage EÜR${b.form_year ? ` (lines of the ${b.form_year} form)` : ""}:`);
+      for (const f of b.form_rows) out.push(`    Zeile ${f.line} · Kz ${f.kennzahl} | ${f.label} | ${eur(f.amount)}`);
+    }
     for (const h of b.hints) out.push(`  - ${h}`);
   }
   if (w.depot) {
@@ -269,7 +295,7 @@ export function formText(w: TaxWorksheet): string[] {
       for (const c of v.contributions) {
         out.push(`      from document ${c.document_id} (${c.document_title}, ${c.evidence_kind_name}): ${c.field_label} ${centsEur(c.cents)}${c.basis ? ` (year's value from the linked bookings: ${c.basis})` : c.cents !== c.value_cents ? ` (share of ${centsEur(c.value_cents)})` : ""}, ${c.status === "read" && c.app_check?.accepted ? "accepted by the app's check" : STATUS_TEXT[c.status] ?? c.status}${c.page ? `, page ${c.page}` : ""}`);
       }
-      for (const a of v.answers ?? []) out.push(`      ${a.origin === "bookings" ? "from the bookings (no Beleg)" : a.origin === "property" ? "from the property's details (no Beleg)" : "from the guided walk (no Beleg)"}: ${a.label} ${formAmount(a.cents, v.unit)}`);
+      for (const a of v.answers ?? []) out.push(`      ${a.origin === "bookings" ? "from the bookings (no Beleg)" : a.origin === "business" ? "from the business's EÜR" : a.origin === "property" ? "from the property's details (no Beleg)" : "from the guided walk (no Beleg)"}: ${a.label} ${formAmount(a.cents, v.unit)}`);
       if (v.form_note) out.push(`      form: ${v.form_note}`);
       for (const n of v.notes) out.push(`      note: ${n}`);
     }

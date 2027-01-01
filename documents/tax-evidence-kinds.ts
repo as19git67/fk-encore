@@ -441,6 +441,72 @@ export const EVIDENCE_KINDS: readonly EvidenceKind[] = [
     recognise: "Beitragsrechnung einer Wohngebäude- oder Haus- und Grundbesitzerhaftpflichtversicherung für das vermietete Objekt. Nicht, wenn die Eigentümergemeinschaft das Gebäude versichert: dann steht der Beitrag in der WEG-Abrechnung.",
     fields: [{ key: "jahresbeitrag", label: "Jahresbeitrag", hint: "der Beitrag für ein Jahr, mit Versicherungsteuer", kind: "amount", formKey: "werbungskosten_v.versicherungen" }],
   },
+  // ── Land- und Forstwirtschaft ─────────────────────────────────────────
+  // The profit comes from the bookings (finance/euer.ts): no field here feeds
+  // the form, or every payment would count twice. Each kind's first field is
+  // the amount a booking should show (finance/business-belege.ts).
+  {
+    key: "pachtvertrag_flaechen",
+    name: "Pachtvertrag über land- oder forstwirtschaftliche Flächen",
+    sections: ["anlage-l"],
+    documentTypes: ["vertrag"],
+    recognise: "Landpachtvertrag oder Jagdpachtvertrag, in dem der Haushalt Flächen oder den Betrieb verpachtet, mit dem Pachtpreis.",
+    fields: [
+      { key: "jahrespacht", label: "Pachtzins für ein Jahr", hint: "der Betrag für die ganze Fläche im Jahr, nicht der Preis je Hektar", kind: "amount", formKey: null, help: "Nur zum Abgleich: in die EÜR zählt die Pacht, die auf dem Konto eingegangen ist." },
+    ],
+  },
+  {
+    key: "pachtabrechnung",
+    name: "Pachtabrechnung oder Jagdpacht-Auszahlung",
+    sections: ["anlage-l"],
+    documentTypes: ["abrechnung", "gutschrift", "rechnung"],
+    recognise: "Abrechnung oder Gutschrift eines Pächters oder einer Jagdgenossenschaft über die ausgezahlte Pacht eines Jahres.",
+    fields: [
+      { key: "pachtbetrag", label: "Ausgezahlte Pacht", kind: "amount", formKey: null, help: "Nur zum Abgleich: in die EÜR zählt der Eingang auf dem Konto." },
+    ],
+  },
+  {
+    key: "grundsteuerbescheid_l",
+    name: "Grundsteuerbescheid Land- und Forstwirtschaft",
+    sections: ["betriebsausgaben-l"],
+    documentTypes: ["bescheid"],
+    recognise: "Grundsteuer- oder Grundbesitzabgabenbescheid der Gemeinde für land- und forstwirtschaftliche Flächen (Grundsteuer A).",
+    fields: [
+      { key: "grundsteuer", label: "Grundsteuer für das Jahr", hint: "Grundsteuer A, der Jahresbetrag, nicht die einzelne Fälligkeit", kind: "amount", formKey: null, help: "Nur zum Abgleich: in die EÜR zählen die Zahlungen des Wirtschaftsjahres." },
+    ],
+  },
+  {
+    key: "berufsgenossenschaft_l",
+    name: "Beitragsbescheid der landwirtschaftlichen Sozialversicherung (SVLFG)",
+    sections: ["betriebsausgaben-l"],
+    documentTypes: ["bescheid", "rechnung", "abrechnung"],
+    recognise: "Beitragsbescheid der Sozialversicherung für Landwirtschaft, Forsten und Gartenbau (SVLFG).",
+    fields: [
+      { key: "berufsgenossenschaft", label: "Beitrag zur landwirtschaftlichen Berufsgenossenschaft", hint: "nur der Beitrag der Unfallversicherung", kind: "amount", formKey: null, help: "Betriebsausgabe ist nur die Berufsgenossenschaft. Nur zum Abgleich: in die EÜR zählen die Zahlungen." },
+      { key: "alterskasse", label: "Beitrag zur landwirtschaftlichen Alterskasse", kind: "amount", formKey: null, help: "Keine Betriebsausgabe, sondern Vorsorgeaufwand." },
+      { key: "krankenkasse", label: "Beitrag zur landwirtschaftlichen Kranken- und Pflegekasse", kind: "amount", formKey: null, help: "Keine Betriebsausgabe, sondern Vorsorgeaufwand." },
+    ],
+  },
+  {
+    key: "betriebsversicherung_l",
+    name: "Versicherung des land- oder forstwirtschaftlichen Betriebs",
+    sections: ["betriebsausgaben-l"],
+    documentTypes: ["rechnung", "vertrag", "abrechnung"],
+    recognise: "Beitragsrechnung oder Versicherungsschein für den Betrieb: Betriebshaftpflicht, Gebäude wie Stall und Scheune, Maschinen, Wald oder Ernte. Nicht die private Haftpflicht oder das Wohnhaus.",
+    fields: [
+      { key: "jahresbeitrag", label: "Jahresbeitrag", hint: "der Beitrag für ein Jahr, mit Versicherungsteuer", kind: "amount", formKey: null, help: "Nur zum Abgleich: in die EÜR zählen die Abbuchungen." },
+    ],
+  },
+  {
+    key: "betriebsrechnung_l",
+    name: "Rechnung für den land- oder forstwirtschaftlichen Betrieb",
+    sections: ["betriebsausgaben-l"],
+    documentTypes: ["rechnung", "beleg"],
+    recognise: "Rechnung oder Quittung für den Betrieb: Reparatur an Gebäuden oder Maschinen, Material, Betriebsmittel, Steuerberatung für die Gewinnermittlung.",
+    fields: [
+      { key: "rechnungsbetrag", label: "Rechnungsbetrag brutto", kind: "amount", formKey: null, help: "Nur zum Abgleich: in die EÜR zählt die Zahlung. Eine Anschaffung gehört stattdessen ins Anlagenverzeichnis." },
+    ],
+  },
 ];
 
 /** The kinds a document may be, given its sections and its document type. */

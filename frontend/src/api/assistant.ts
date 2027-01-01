@@ -560,6 +560,13 @@ export interface TaxWorksheetBusiness {
   bookings: number
   hints: string[]
   exempt: boolean | null
+  /** The Wirtschaftsjahr: "2025" or "2025/2026". */
+  label?: string
+  provisional?: boolean
+  /** The lines of the Anlage EÜR, amounts in EUR. */
+  form_rows?: { line: number; kennzahl: string; label: string; amount: number }[]
+  /** The year of the Vordruck where it is not the Wirtschaftsjahr's own. */
+  form_year?: number | null
 }
 
 export interface TaxWorksheetDepot {
@@ -658,8 +665,11 @@ export interface TaxFormAnswer {
   /** A post of a list answer: the Beleg or booking it names. */
   document_id?: number | null
   transaction_id?: number | null
-  /** Not from the guided walk: the property's details (AfA) or its tagged rent bookings. */
-  origin?: 'property' | 'bookings'
+  /** Not from the guided walk: the property's details (AfA), its tagged rent bookings, or a farm's share of its profit. */
+  origin?: 'property' | 'bookings' | 'business'
+  business_id?: number
+  /** The Wirtschaftsjahr by its first year. */
+  business_year?: number
   tag?: string
   count?: number
 }

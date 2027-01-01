@@ -1974,6 +1974,8 @@ export interface InterviewQuestion {
   formKey?: string
   /** The form field whose Belege the step lists, one per document. */
   shows?: string
+  /** The step lists the farms' profit with its share of the year. */
+  showsBusinesses?: boolean
   /** Said under the question once "Nein" is picked: what to do then. */
   onNo?: string
 }
@@ -2026,6 +2028,8 @@ export interface InterviewStep {
   items?: InterviewItem[]
   /** For a question with `shows`: the year's Belege of that field for this person. */
   documents?: InterviewDocument[]
+  /** For a question with `showsBusinesses`: what each farm adds to this year's return. */
+  businesses?: { business_id: number; year: number; label: string; cents: number }[]
 }
 
 export interface InterviewDocument {

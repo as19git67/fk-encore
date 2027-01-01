@@ -151,9 +151,9 @@ export const euerPdf: WriteToolDefinition = {
   },
   async prepare(args) {
     const { id, r } = await euerOf(args);
-    if (!r.booking_count && !r.afa.sum) throw new Error(`the EÜR ${r.year} of ${r.business} is empty: no booking of ${r.year} carries its tag and no asset is depreciated`);
+    if (!r.booking_count && !r.afa.sum) throw new Error(`the EÜR ${r.label} of ${r.business} is empty: no booking of ${r.label} carries its tag and no asset is depreciated`);
     return {
-      summary: `EÜR ${r.year} ${r.business} als PDF: ${r.booking_count} Buchungen, Einnahmen ${(r.total_income / 100).toFixed(2)} €, Ausgaben ${(r.total_expenses / 100).toFixed(2)} €, ${r.result >= 0 ? "Gewinn" : "Verlust"} ${(r.result / 100).toFixed(2)} €`,
+      summary: `EÜR ${r.label} ${r.business} als PDF: ${r.booking_count} Buchungen, Einnahmen ${(r.total_income / 100).toFixed(2)} €, Ausgaben ${(r.total_expenses / 100).toFixed(2)} €, ${r.result >= 0 ? "Gewinn" : "Verlust"} ${(r.result / 100).toFixed(2)} €`,
       arguments: { business_id: id, year: r.year },
       count: r.booking_count,
       note: `${r.hints.length ? `Hints in the PDF: ${r.hints.join(" ")} ` : ""}The PDF is stored as a document.`,
@@ -170,13 +170,13 @@ export const euerPdf: WriteToolDefinition = {
       pdf.end();
     });
     const stored = (await documents.storeGeneratedDocument({
-      filename: `EÜR ${r.business} ${r.year}.pdf`,
-      title: `Einnahmen-Überschuss-Rechnung ${r.year} ${r.business}`,
+      filename: `EÜR ${r.business} ${r.label.replace("/", "-")}.pdf`,
+      title: `Einnahmen-Überschuss-Rechnung ${r.label} ${r.business}`,
       pdf_base64: buffer.toString("base64"),
       linked_document_ids: [],
     })) as unknown as { id: number };
     return {
-      summary: `EÜR ${r.year} ${r.business} als Dokument abgelegt (${r.result >= 0 ? "Gewinn" : "Verlust"} ${(r.result / 100).toFixed(2)} €)`,
+      summary: `EÜR ${r.label} ${r.business} als Dokument abgelegt (${r.result >= 0 ? "Gewinn" : "Verlust"} ${(r.result / 100).toFixed(2)} €)`,
       route: `/dokumente/${stored.id}`,
       details: { document_id: stored.id, business_id: id, year: r.year, result: r.result },
     };

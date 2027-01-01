@@ -468,10 +468,14 @@ watch(() => [props.year, props.personId] as const, () => void load(), { immediat
                     </li>
                     <li v-for="(a, n) in v.answers ?? []" :key="`${a.question}-${n}`">
                       <div class="contrib-head">
-                        <span>{{ a.origin === 'bookings' ? 'Aus Buchungen' : a.origin === 'property' ? 'Objektangaben' : 'Angabe im Durchgang' }}</span>
+                        <span>{{ a.origin === 'business' ? 'Aus der EÜR' : a.origin === 'bookings' ? 'Aus Buchungen' : a.origin === 'property' ? 'Objektangaben' : 'Angabe im Durchgang' }}</span>
                         <span class="amount">{{ formAmount(a.cents, v.unit) }}</span>
                       </div>
-                      <span v-if="a.origin" class="sub">
+                      <span v-if="a.origin === 'business'" class="sub">
+                        {{ a.label }} ·
+                        <RouterLink :to="`/finanzen/betriebe/${a.business_id}?year=${a.business_year}`">Betrieb öffnen</RouterLink>
+                      </span>
+                      <span v-else-if="a.origin" class="sub">
                         {{ a.label }} ·
                         <RouterLink :to="{ name: 'finance-tax-properties' }">Objekt bearbeiten</RouterLink>
                       </span>
@@ -589,12 +593,16 @@ watch(() => [props.year, props.personId] as const, () => void load(), { immediat
       </section>
 
       <section v-if="worksheet.businesses.length" class="part">
-        <h3>Betriebe (EÜR {{ worksheet.year }})</h3>
+        <h3>Betriebe (EÜR)</h3>
         <ul class="plain">
           <li v-for="b in worksheet.businesses" :key="b.id">
-            <RouterLink :to="`/finanzen/betriebe/${b.id}`">{{ b.name }}</RouterLink> ({{ b.tax_section }}):
+            <RouterLink :to="`/finanzen/betriebe/${b.id}`">{{ b.name }}</RouterLink> ({{ b.tax_section.replace('anlage-', 'Anlage ').replace(/.$/, (c) => c.toUpperCase()) }}, {{ b.label ?? worksheet.year }}{{ b.provisional ? ', vorläufig' : '' }}):
             <template v-if="b.exempt === true">steuerfrei nach § 3 Nr. 72 EStG, nur zur Information Einnahmen {{ eur(b.income) }}, Ausgaben {{ eur(b.expenses) }}</template>
             <template v-else>Einnahmen {{ eur(b.income) }}, Ausgaben {{ eur(b.expenses) }} (davon AfA {{ eur(b.afa) }}), {{ b.result >= 0 ? 'Gewinn' : 'Verlust' }} {{ eur(b.result) }}</template>
+            <ul v-if="b.exempt !== true && b.form_rows?.length" class="plain sub" :aria-label="`Zeilen der Anlage EÜR von ${b.name}`">
+              <li v-if="b.form_year">Zeilen nach dem Vordruck {{ b.form_year }}:</li>
+              <li v-for="f in b.form_rows" :key="f.kennzahl">Zeile {{ f.line }} · Kz {{ f.kennzahl }} · {{ f.label }}: {{ eur(f.amount) }}</li>
+            </ul>
             <ul v-if="b.hints.length" class="plain sub"><li v-for="h in b.hints" :key="h">{{ h }}</li></ul>
           </li>
         </ul>
