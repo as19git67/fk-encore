@@ -2437,6 +2437,13 @@
       "when": 1793380000000,
       "tag": "0348_property_facts",
       "breakpoints": true
+    },
+    {
+      "idx": 349,
+      "version": "7",
+      "when": 1793390000000,
+      "tag": "0349_tax_property_booking_tags",
+      "breakpoints": true
     }
   ]
 }

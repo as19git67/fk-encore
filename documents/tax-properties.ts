@@ -30,8 +30,8 @@ export interface TaxPropertyDetails {
   building_cost_cents: number | null;
   /** A rate of the user's own; null takes the one of § 7 Abs. 4 EStG by `completed_year`. */
   afa_rate_bp: number | null;
-  /** The tag of the incoming rent bookings. */
-  booking_tag: string | null;
+  /** The tags of the incoming rent bookings: a booking counts when it carries all of them. */
+  booking_tags: string[];
   /** The lease's monthly Kaltmiete and Nebenkosten-Vorauszahlung, to split the payments. */
   rent_cold_cents: number | null;
   rent_utilities_cents: number | null;
@@ -53,7 +53,7 @@ const DETAILS = {
   completed_year: taxProperty.completed_year,
   building_cost_cents: taxProperty.building_cost_cents,
   afa_rate_bp: taxProperty.afa_rate_bp,
-  booking_tag: taxProperty.booking_tag,
+  booking_tags: taxProperty.booking_tags,
   rent_cold_cents: taxProperty.rent_cold_cents,
   rent_utilities_cents: taxProperty.rent_utilities_cents,
   relatives: taxProperty.relatives,
@@ -140,23 +140,27 @@ export async function propertyOwners(userId: number, documentIds: readonly numbe
 }
 
 /**
- * The bookings of the year on accounts the viewer may read that carry the
- * tag, in cents: the incoming rent of a property (stage 2).
+ * The bookings of the year on accounts the viewer may read that carry all
+ * of the tags, in cents: the incoming rent of a property (stage 2).
  */
 export async function taggedBookings(
   viewer: { userId: number; financeAdmin: boolean },
-  tag: string,
+  tags: readonly string[],
   year: number,
 ): Promise<{ id: number; cents: number }[]> {
+  const names = [...new Set(tags.map((t) => t.toLowerCase()))];
+  if (!names.length) return [];
   const access = viewer.financeAdmin
     ? sql`TRUE`
     : sql`EXISTS (SELECT 1 FROM finance_account_access aa WHERE aa.account_id = t.account_id AND aa.user_id = ${viewer.userId})`;
   const res = await db.execute<{ id: string; cents: string }>(sql`
-    SELECT DISTINCT t.id, ROUND(t.amount * 100)::bigint AS cents
+    SELECT t.id, ROUND(t.amount * 100)::bigint AS cents
       FROM finance_transaction t
-      JOIN finance_tag_transaction tt ON tt.transaction_id = t.id
-      JOIN finance_tag g ON g.id = tt.tag_id
-     WHERE lower(g.name) = lower(${tag})
+     WHERE (SELECT count(DISTINCT lower(g.name))
+              FROM finance_tag_transaction tt
+              JOIN finance_tag g ON g.id = tt.tag_id
+             WHERE tt.transaction_id = t.id
+               AND lower(g.name) IN (${sql.join(names.map((n) => sql`${n}`), sql`, `)})) = ${names.length}
        AND t.booking_date >= ${`${year}-01-01`} AND t.booking_date < ${`${year + 1}-01-01`}
        AND ${access}`);
   return res.rows.map((r) => ({ id: Number(r.id), cents: Number(r.cents) }));
@@ -219,6 +223,22 @@ export interface UpdateTaxPropertyRequest extends Partial<TaxPropertyDetails> {
   name?: string;
 }
 
+const MAX_TAGS = 5;
+
+/** Without blanks and repeats, whatever the case. */
+function cleanTags(tags: readonly (string | null)[]): string[] {
+  const out = new Map<string, string>();
+  for (const t of tags) if (t && !out.has(t.toLowerCase())) out.set(t.toLowerCase(), t);
+  if (out.size > MAX_TAGS) throw APIError.invalidArgument(`Höchstens ${MAX_TAGS} Tags`);
+  return [...out.values()];
+}
+
+/** "dem Tag „A“" or "den Tags „A“ und „B“", for the labels of the worksheet. */
+export function withTags(tags: readonly string[]): string {
+  const quoted = tags.map((t) => `„${t}“`);
+  return quoted.length === 1 ? `dem Tag ${quoted[0]}` : `den Tags ${quoted.slice(0, -1).join(", ")} und ${quoted.at(-1)}`;
+}
+
 /** Only the fields given change; null clears one. */
 export function propertyChanges(req: Omit<UpdateTaxPropertyRequest, "id">): Partial<typeof taxProperty.$inferInsert> {
   const out: Partial<typeof taxProperty.$inferInsert> = {};
@@ -235,7 +255,7 @@ export function propertyChanges(req: Omit<UpdateTaxPropertyRequest, "id">): Part
   if (req.name !== undefined) out.name = cleanName(req.name);
   if (req.street !== undefined) out.street = text(req.street, "Straße");
   if (req.postal_city !== undefined) out.postal_city = text(req.postal_city, "Ort");
-  if (req.booking_tag !== undefined) out.booking_tag = text(req.booking_tag, "Tag");
+  if (req.booking_tags !== undefined) out.booking_tags = cleanTags(req.booking_tags.map((t) => text(t, "Tag")));
   if (req.acquired_on !== undefined) {
     if (req.acquired_on !== null && !/^\d{4}-\d{2}-\d{2}$/.test(req.acquired_on)) throw APIError.invalidArgument("Anschaffungsdatum ist ungültig");
     out.acquired_on = req.acquired_on;

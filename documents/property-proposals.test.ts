@@ -23,7 +23,7 @@ import {
 } from "../db/schema";
 import { checkFacts, parsePrintedDate, propertySourceKind, propertyWindows, type PropertyFacts } from "./property-facts";
 import { runPropertyFacts } from "./property-facts-job";
-import { addressKey, proposalsFor, readingsFor, relativeTenant, rentAmounts, rentTags, type Reading } from "./property-proposals";
+import { addressKey, proposalsFor, readingsFor, relativeTenant, rentAmounts, rentTags, tagsValue, type Reading } from "./property-proposals";
 import { batchSetAttributes } from "./batch-ops";
 import { answerPropertyProposals, getPropertyProposals, readPropertyDocuments } from "./property-proposals-api";
 import { createTaxProperty, getTaxProperties } from "./tax-properties";
@@ -42,7 +42,7 @@ const NONE: PropertyFacts = {
 };
 const EMPTY = {
   street: null, postal_city: null, acquired_on: null, completed_year: null, building_cost_cents: null, afa_rate_bp: null,
-  booking_tag: null, rent_cold_cents: null, rent_utilities_cents: null, relatives: false,
+  booking_tags: [], rent_cold_cents: null, rent_utilities_cents: null, relatives: false,
 };
 let nextId = 1;
 const reading = (facts: Partial<PropertyFacts>, r: Partial<Reading> = {}): Reading => ({
@@ -172,27 +172,47 @@ describe("rentTags", () => {
 
   it("finds the rent by amount, tenant or street and needs three months", () => {
     expect(rentTags(months(2, ["Einnahme A"]), clues)).toEqual({ options: [], suggested: null, months: 0 });
-    expect(rentTags(months(4, ["Einnahme A"]), clues)).toMatchObject({ suggested: "Einnahme A", months: 4 });
-    expect(rentTags(months(4, ["Einnahme A"], { cents: 1, text: "BEISPIEL, MIA Dauerauftrag" }), clues).suggested).toBe("Einnahme A");
-    expect(rentTags(months(4, ["Einnahme A"], { cents: 1, text: "Beispielstr. 1 Januar" }), clues).suggested).toBe("Einnahme A");
+    expect(rentTags(months(4, ["Einnahme A"]), clues)).toMatchObject({ suggested: tagsValue(["Einnahme A"]), months: 4 });
+    expect(rentTags(months(4, ["Einnahme A"], { cents: 1, text: "BEISPIEL, MIA Dauerauftrag" }), clues).suggested).toBe(tagsValue(["Einnahme A"]));
+    expect(rentTags(months(4, ["Einnahme A"], { cents: 1, text: "Beispielstr. 1 Januar" }), clues).suggested).toBe(tagsValue(["Einnahme A"]));
     expect(rentTags(months(4, ["Einnahme A"], { cents: 1, text: "Gehalt" }), clues).options).toEqual([]);
     expect(rentTags(months(4, []), clues)).toEqual({ options: [], suggested: null, months: 4 });
   });
 
-  it("prefers the tag only the rent carries, and asks where two fit equally", () => {
+  it("prefers the tag only the rent carries, and both where they fit equally", () => {
     const rent = months(4, ["Einnahmen", "Objekt A"]);
-    expect(rentTags(rent, clues)).toMatchObject({ suggested: null });
-    expect(rentTags(rent, clues).options).toHaveLength(2);
+    expect(rentTags(rent, clues).suggested).toBe(tagsValue(["Einnahmen", "Objekt A"]));
+    expect(rentTags(rent, clues).options.map((o) => o.value)).toEqual([
+      tagsValue(["Einnahmen", "Objekt A"]), tagsValue(["Einnahmen"]), tagsValue(["Objekt A"]),
+    ]);
     const salary = months(6, ["Einnahmen"], { cents: 1, text: "Gehalt" });
-    expect(rentTags([...rent, ...salary], clues).suggested).toBe("Objekt A");
+    expect(rentTags([...rent, ...salary], clues).suggested).toBe(tagsValue(["Objekt A"]));
+    // Three equal tags: which two is not ours to say.
+    expect(rentTags(months(4, ["X", "Y", "Z"]), clues).suggested).toBeNull();
+  });
+
+  it("combines two tags when each alone lets in other income", () => {
+    const list = [
+      ...months(6, ["Miete", "Objekt A"]),
+      ...months(6, ["Miete", "Objekt B"], { cents: 55_000 }),
+      ...months(3, ["Hausgeld", "Objekt A"], { cents: 1_200, text: "Erstattung" }),
+    ];
+    expect(rentTags(list, clues).suggested).toBe(tagsValue(["Miete", "Objekt A"]));
+    // Without a lease the tag naming the property and "Miete" are enough.
+    const byName = { ...clues, amounts: new Set<number>(), tenants: [], street: null, name: "Wohnung Musterweg" };
+    const named = list.map((b) => ({ ...b, tags: b.tags.map((t) => t.replace("Objekt A", "Musterweg")) }));
+    expect(rentTags(named, byName).suggested).toBe(tagsValue(["Miete", "Musterweg"]));
+    // A set in use elsewhere, or turned down, is not proposed.
+    const free = (tags: readonly string[]) => tags.length === 1;
+    expect(rentTags(list, { ...clues, free }).options.every((o) => (JSON.parse(o.value) as string[]).length === 1)).toBe(true);
   });
 
   it("takes a tag named after the property, and a plain rent tag only for the only property", () => {
     const other = { ...clues, amounts: new Set<number>(), tenants: [] };
     const by = (tag: string, c = other) => rentTags(months(4, [tag], { text: "Dauerauftrag" }), c).suggested;
-    expect(by("Miete Beispielstr.")).toBe("Miete Beispielstr.");
+    expect(by("Miete Beispielstr.")).toBe(tagsValue(["Miete Beispielstr."]));
     expect(by("Miete")).toBeNull();
-    expect(by("Miete", { ...other, only: true })).toBe("Miete");
+    expect(by("Miete", { ...other, only: true })).toBe(tagsValue(["Miete"]));
     expect(by("Urlaub", { ...other, only: true })).toBeNull();
   });
 
@@ -339,10 +359,10 @@ describe("proposals end to end", () => {
         await db.insert(financeTagTransaction).values({ tag_id: t!.id, transaction_id: b!.id });
       }
     }
-    const tags = (await getPropertyProposals({})).properties.map((p) => [p.name, p.proposals.find((x) => x.field === "booking_tag")]);
+    const tags = (await getPropertyProposals({})).properties.map((p) => [p.name, p.proposals.find((x) => x.field === "booking_tags")]);
     expect(tags).toEqual([
       ["Wohnung Beispielstraße", undefined],
-      ["Wohnung Musterweg", { field: "booking_tag", suggested: "Mieteinnahme Eins", options: [expect.objectContaining({ value: "Mieteinnahme Eins" })] }],
+      ["Wohnung Musterweg", { field: "booking_tags", suggested: tagsValue(["Mieteinnahme Eins"]), options: [expect.objectContaining({ value: tagsValue(["Mieteinnahme Eins"]) })] }],
     ]);
   });
 

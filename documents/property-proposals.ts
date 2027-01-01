@@ -13,7 +13,7 @@ import type { TaxPropertyDetails } from "./tax-properties";
 import { afaRateBp } from "./tax-property-income";
 
 export type ProposalField = "street" | "postal_city" | "acquired_on" | "completed_year" | "building_cost_cents"
-  | "afa_rate_bp" | "rent_cold_cents" | "rent_utilities_cents" | "booking_tag" | "relatives";
+  | "afa_rate_bp" | "rent_cold_cents" | "rent_utilities_cents" | "booking_tags" | "relatives";
 
 export interface Reading {
   document_id: number;
@@ -268,7 +268,7 @@ export function proposalsFor(
 }
 
 // -----------------------------------------------------------------------
-// The tag of the incoming rent
+// The tags of the incoming rent
 // -----------------------------------------------------------------------
 
 export interface IncomingBooking {
@@ -289,7 +289,13 @@ export interface RentClues {
   name: string;
   /** The user's only property: "Miete" in a booking or a tag can mean no other. */
   only: boolean;
+  /** Whether a set of tags may be proposed: not another property's, not turned down. */
+  free?: (tags: readonly string[]) => boolean;
 }
+
+/** A set of tags as a proposal's value. */
+export const tagsValue = (tags: readonly string[]): string => JSON.stringify([...tags].sort((a, b) => a.localeCompare(b, "de")));
+
 
 export interface RentTags {
   options: ProposalOption[];
@@ -318,50 +324,92 @@ function propertyWords(clues: RentClues): string[] {
 const monthsOf = (list: readonly IncomingBooking[]) => new Set(list.map((b) => b.month)).size;
 const inMonths = (n: number) => `in ${n} Monaten`;
 
+/** One tag, or two that say it together: what it is ("Miete") and what for (the property). */
+interface TagSet {
+  tags: string[];
+  covered: number;
+  purity: number;
+  named: boolean;
+  rank: number;
+  note: string;
+}
+
+/** Below this two shares count as equal. */
+const EVEN = 0.05;
+
 /**
- * The tag of a property's rent, found by what the bookings say: the amount
- * of a lease, the tenant's name, the property's street — or a tag that names
- * the property itself. A tag that nearly all of the rent and little else
- * carries is suggested; where two fit equally the user chooses.
+ * The tags of a property's rent, found by what the bookings say: the amount
+ * of a lease, the tenant's name, the property's street — or tags that name
+ * the property itself. The set that nearly all of the rent and little else
+ * carries is suggested. Two tags together win where they leave out other
+ * income a single one lets in, or where both fit equally; else the user
+ * chooses between equals.
  */
 export function rentTags(bookings: readonly IncomingBooking[], clues: RentClues): RentTags {
   const words = propertyWords(clues);
   const names = clues.tenants.map((t) => [...personKey(t)]).filter((n) => n.length >= 2);
   const namesProperty = (v: string) => words.some((w) => squash(v).includes(w));
   const isRent = (b: IncomingBooking): boolean => {
-    if (clues.amounts.has(b.cents) || namesProperty(b.text)) return true;
+    if (clues.amounts.has(b.cents)) return true;
+    // "Miete" with a tag or text that names the property; alone only where there is one property.
+    const saysRent = RENT_WORD.test(b.text) || b.tags.some((t) => RENT_WORD.test(t));
+    if (saysRent && (clues.only || b.tags.some(namesProperty))) return true;
+    if (namesProperty(b.text)) return true;
     const said = personKey(b.text);
-    return names.some((n) => n.every((w) => said.has(w))) || (clues.only && RENT_WORD.test(b.text));
+    return names.some((n) => n.every((w) => said.has(w)));
   };
   const found = bookings.filter(isRent);
-  const rent = monthsOf(found) >= MIN_RENT_MONTHS ? found : [];
+  const rent = new Set(monthsOf(found) >= MIN_RENT_MONTHS ? found : []);
   const byTag = new Map<string, IncomingBooking[]>();
   for (const b of bookings) for (const t of new Set(b.tags)) byTag.set(t, [...(byTag.get(t) ?? []), b]);
 
-  const rows = [...byTag.entries()].flatMap(([tag, all]) => {
-    if (monthsOf(all) < MIN_RENT_MONTHS) return [];
-    const mine = all.filter((b) => rent.includes(b));
-    const covered = rent.length ? mine.length / rent.length : 0;
+  const measure = (tags: string[], all: readonly IncomingBooking[]): TagSet | null => {
+    if (monthsOf(all) < MIN_RENT_MONTHS) return null;
+    const mine = all.filter((b) => rent.has(b));
+    const covered = rent.size ? mine.length / rent.size : 0;
     // A tag named after the property is its own proof; "Miete" only where there is one property.
-    const named = namesProperty(tag) || (clues.only && RENT_WORD.test(tag));
-    if (!named && (covered < 0.5 || monthsOf(mine) < MIN_RENT_MONTHS)) return [];
+    const named = tags.some((t) => namesProperty(t) || (clues.only && RENT_WORD.test(t)));
+    if (!named && (covered < 0.5 || monthsOf(mine) < MIN_RENT_MONTHS)) return null;
     const purity = mine.length / all.length;
-    return [{
-      tag,
-      sure: named || (covered >= COVERED && purity >= 0.5),
-      // Of two tags on the same rent, the one other income carries too is the wider one.
+    const these = tags.length === 1 ? "diesen Tag" : "beide Tags";
+    return {
+      tags, covered, purity, named,
       rank: (named ? 1 : 0) + purity,
       note: mine.length
-        ? `Mieteingänge ${inMonths(monthsOf(mine))} tragen diesen Tag`
-        : `Eingänge ${inMonths(monthsOf(all))} tragen diesen Tag`,
-    }];
-  }).sort((a, b) => b.rank - a.rank || a.tag.localeCompare(b.tag, "de"));
+        ? `Mieteingänge ${inMonths(monthsOf(mine))} tragen ${these}`
+        : `Eingänge ${inMonths(monthsOf(all))} tragen ${these}`,
+    };
+  };
+  const single = (tag: string) => measure([tag], byTag.get(tag)!);
 
-  const [first, second] = rows;
+  const onRent = [...byTag.entries()]
+    .map(([tag, all]) => ({ tag, n: all.filter((b) => rent.has(b)).length }))
+    .filter((t) => rent.size && t.n / rent.size >= 0.5)
+    .sort((a, b) => b.n - a.n)
+    .slice(0, 6)
+    .map((t) => t.tag);
+  const pairs = onRent.flatMap((a, i) => onRent.slice(i + 1).flatMap((b): TagSet[] => {
+    const pair = measure([a, b], byTag.get(a)!.filter((x) => x.tags.includes(b)));
+    if (!pair) return [];
+    const [one, two] = [single(a)?.rank ?? 0, single(b)?.rank ?? 0];
+    // One of them alone says as much: the pair stays an option behind it.
+    const needless = pair.rank - Math.max(one, two) <= EVEN && Math.abs(one - two) > EVEN;
+    return [{ ...pair, rank: pair.rank + (needless ? -EVEN / 2 : EVEN / 2) }];
+  }));
+  const rows = [...[...byTag.keys()].flatMap((t) => single(t) ?? []), ...pairs]
+    .filter((r) => clues.free?.(r.tags) ?? true)
+    .sort((a, b) => b.rank - a.rank || tagsValue(a.tags).localeCompare(tagsValue(b.tags), "de"));
+
+  const first = rows[0];
+  // A pair and its parts say the same thing more or less narrowly; only a different set is a rival.
+  const rival = first && rows.slice(1).find((r) =>
+    !r.tags.every((t) => first.tags.includes(t)) && !first.tags.every((t) => r.tags.includes(t)));
+  const sure = !!first && (first.named || (first.covered >= COVERED && first.purity >= 0.5))
+    && (!rival || first.rank - rival.rank > EVEN);
   return {
-    options: rows.slice(0, 4).map((r) => ({ value: r.tag, sources: [], note: r.note })),
-    suggested: first?.sure && (!second || first.rank - second.rank > 0.05) ? first.tag : null,
-    months: monthsOf(rent),
+    options: rows.slice(0, 4).map((r) => ({ value: tagsValue(r.tags), sources: [], note: r.note })),
+    suggested: sure ? tagsValue(first.tags) : null,
+    months: monthsOf([...rent]),
   };
 }
 

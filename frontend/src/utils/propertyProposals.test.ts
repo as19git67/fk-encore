@@ -19,6 +19,7 @@ describe('propertyProposals', () => {
   it('shows values the way a person writes them', () => {
     expect(proposalValue('acquired_on', '2010-04-15')).toBe('15.04.2010')
     expect(proposalValue('afa_rate_bp', '250')).toBe('2,5 %')
+    expect(proposalValue('booking_tags', '["Miete","Objekt A"]')).toBe('Miete + Objekt A')
   })
 
   it('words the bar', () => {

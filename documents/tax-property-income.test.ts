@@ -90,6 +90,7 @@ const OTHER = 991701;
 const MIETE = 991702;
 const YEAR = 2025;
 const TAG = "Miete Beispielwohnung";
+const SECOND_TAG = "Testobjekt Vermietung";
 
 function auth(userID = USER) {
   vi.mocked(getAuthData).mockReturnValue({ userID: String(userID), permissions: ["module.documents", "documents.view", "documents.edit", "finance.view"] } as never);
@@ -124,7 +125,7 @@ async function cleanup() {
   const accounts = sql`SELECT id FROM finance_account WHERE label LIKE 'Testkonto Vermietung%'`;
   await db.execute(sql`DELETE FROM finance_transaction WHERE account_id IN (${accounts})`);
   await db.delete(financeAccount).where(sql`${financeAccount.label} LIKE 'Testkonto Vermietung%'`);
-  await db.delete(financeTag).where(eq(financeTag.name, TAG));
+  await db.delete(financeTag).where(inArray(financeTag.name, [TAG, SECOND_TAG]));
 }
 
 describe("a rented property on the form", () => {
@@ -150,7 +151,7 @@ describe("a rented property on the form", () => {
     await updateTaxProperty({
       id: p.id, street: "Beispielstraße 1", postal_city: "12345 Musterstadt",
       acquired_on: "2020-04-15", completed_year: 1995, building_cost_cents: 24_000_000,
-      booking_tag: TAG, rent_cold_cents: 80_000, rent_utilities_cents: 20_000,
+      booking_tags: [TAG], rent_cold_cents: 80_000, rent_utilities_cents: 20_000,
     });
     const r = await buildTaxFormValues(USER, YEAR, null, { financeAdmin: false });
     const owner = `property:${p.id}`;
@@ -161,7 +162,7 @@ describe("a rented property on the form", () => {
     expect(r.values.find((v) => v.key === "v.mieteinnahmen")).toMatchObject({ cents: 1_040_000, line: 13 });
     const umlagen = r.values.find((v) => v.key === "v.umlagen")!;
     expect(umlagen).toMatchObject({ cents: 260_000, line: 20 });
-    expect(umlagen.answers[0]).toMatchObject({ origin: "bookings", tag: TAG, count: 13 });
+    expect(umlagen.answers[0]).toMatchObject({ origin: "bookings", tags: [TAG], count: 13 });
     // Without finance.view the bookings stay out; the AfA does not need them.
     const blind = await buildTaxFormValues(USER, YEAR, null, null);
     expect(blind.values.find((v) => v.key === "v.mieteinnahmen")).toBeUndefined();
@@ -171,7 +172,7 @@ describe("a rented property on the form", () => {
   it("lets the statement of the Mietverwaltung win, and moves rent to Zeile 19 for relatives", async () => {
     auth();
     const p = await createTaxProperty({ name: "Wohnung Beispielstraße" });
-    await updateTaxProperty({ id: p.id, booking_tag: TAG, relatives: true });
+    await updateTaxProperty({ id: p.id, booking_tags: [TAG], relatives: true });
     await db.execute(sql`
       INSERT INTO documents (id, user_id, sha256, original_filename, mime_type, size_bytes, disk_path,
         status, extracted_text, tax_role, tax_relevant, tax_year, document_type, title)
@@ -190,10 +191,25 @@ describe("a rented property on the form", () => {
     expect(rel.notes.join(" ")).toContain("Mietabrechnung");
   });
 
+  it("counts a booking only when it carries every tag", async () => {
+    auth();
+    const p = await createTaxProperty({ name: "Wohnung Beispielstraße" });
+    const { properties } = await updateTaxProperty({ id: p.id, booking_tags: [TAG, ` ${TAG.toUpperCase()} `, "", SECOND_TAG] });
+    expect(properties[0]!.booking_tags).toEqual([TAG, SECOND_TAG]);
+    const cents = async () => (await buildTaxFormValues(USER, YEAR, null, { financeAdmin: false })).values.find((v) => v.key === "v.mieteinnahmen");
+    expect(await cents()).toBeUndefined();
+    const [second] = await db.insert(financeTag).values({ name: SECOND_TAG }).returning({ id: financeTag.id });
+    const own = await db.select({ id: financeTransaction.id }).from(financeTransaction).where(eq(financeTransaction.account_id, accountId)).orderBy(financeTransaction.id).limit(3);
+    await db.insert(financeTagTransaction).values(own.map((t) => ({ tag_id: second!.id, transaction_id: t.id })));
+    const rent = (await cents())!;
+    expect(rent.cents).toBe(300_000);
+    expect(rent.answers[0]!.label).toBe(`3 Buchungen mit den Tags „${TAG}“ und „${SECOND_TAG}“`);
+  });
+
   it("reads only bookings on accounts the caller may read", async () => {
     auth(OTHER);
     const p = await createTaxProperty({ name: "Wohnung Beispielstraße" });
-    await updateTaxProperty({ id: p.id, booking_tag: TAG });
+    await updateTaxProperty({ id: p.id, booking_tags: [TAG] });
     const r = await buildTaxFormValues(OTHER, YEAR, null, { financeAdmin: false });
     // Only the one booking on OTHER's own account.
     expect(r.values.find((v) => v.key === "v.mieteinnahmen")!.cents).toBe(100_000);

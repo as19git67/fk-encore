@@ -93,6 +93,6 @@ export function rentFromBookings(bookings: readonly RentBooking[], lease: { rent
   let utilities = 0;
   if (cold > 0 && util > 0) utilities = Math.round((total * util) / (cold + util));
   else if (total > 0) notes.push("Kaltmiete und Nebenkosten-Vorauszahlung des Objekts fehlen: alles als Miete gezählt, die Umlagen (Zeile 20) nicht getrennt.");
-  if (outgoing) notes.push(`${outgoing === 1 ? "Eine Auszahlung" : `${outgoing} Auszahlungen`} mit dem Tag nicht abgezogen; Erstattungen an den Mieter gehören in Zeile 21.`);
+  if (outgoing) notes.push(`${outgoing === 1 ? "Eine Auszahlung" : `${outgoing} Auszahlungen`} unter den Mieteingängen nicht abgezogen; Erstattungen an den Mieter gehören in Zeile 21.`);
   return { cold: total - utilities, utilities, count: incoming.length, outgoing, notes };
 }

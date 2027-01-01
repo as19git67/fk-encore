@@ -1390,8 +1390,8 @@ export interface TaxPropertyDetails {
   building_cost_cents: number | null
   /** A rate of one's own in basis points; null takes § 7 Abs. 4 EStG by the year of completion. */
   afa_rate_bp: number | null
-  /** The tag of the incoming rent bookings. */
-  booking_tag: string | null
+  /** The tags of the incoming rent bookings: a booking counts when it carries all of them. */
+  booking_tags: string[]
   rent_cold_cents: number | null
   rent_utilities_cents: number | null
   /** Let to relatives: Zeilen 19/22. */
@@ -1426,7 +1426,7 @@ export function deleteTaxProperty(id: number): Promise<{ properties: TaxProperty
 /** Details of a property the user's old tax returns and contracts name (steuer-vermietung, stage 4). */
 export type PropertyProposalField =
   | 'street' | 'postal_city' | 'acquired_on' | 'completed_year' | 'building_cost_cents'
-  | 'afa_rate_bp' | 'rent_cold_cents' | 'rent_utilities_cents' | 'booking_tag' | 'relatives'
+  | 'afa_rate_bp' | 'rent_cold_cents' | 'rent_utilities_cents' | 'booking_tags' | 'relatives'
 
 export interface PropertyProposalOption {
   value: string

@@ -168,7 +168,7 @@ const sourceText = (s: { title: string; tax_year: number | null }) =>
 
         <fieldset v-for="p in entry.proposals" :key="p.field" class="field-group" :class="{ open: radio(p) === 'open' }">
           <legend>{{ PROPOSAL_LABEL[p.field] }}</legend>
-          <p v-if="p.suggested === null && p.options.length > 1" class="hint">{{ p.field === 'booking_tag' ? 'Mehrere Tags passen.' : 'Die Dokumente nennen Verschiedenes.' }} Bitte wähle.</p>
+          <p v-if="p.suggested === null && p.options.length > 1" class="hint">{{ p.field === 'booking_tags' ? 'Mehrere Tags passen.' : 'Die Dokumente nennen Verschiedenes.' }} Bitte wähle.</p>
           <div v-for="(o, i) in p.options" :key="o.value" class="option">
             <RadioButton
               :input-id="`${p.field}-${i}`"
