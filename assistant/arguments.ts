@@ -92,7 +92,7 @@ function checkValue(name: string, schema: Record<string, unknown>, value: unknow
       if (!Array.isArray(value)) return `${name} must be an array; got ${show(value)}`;
       return checkItems(name, schema, value);
     case "object":
-      if (value && typeof value === "object" && !Array.isArray(value)) return null;
+      if (value && typeof value === "object" && !Array.isArray(value)) return checkObjectKeys(name, schema, value as Record<string, unknown>);
       return `${name} must be an object; got ${show(value)}`;
     case "string":
       if (typeof value !== "string" && typeof value !== "number") return `${name} must be a string; got ${show(value)}`;
@@ -100,6 +100,28 @@ function checkValue(name: string, schema: Record<string, unknown>, value: unknow
     default:
       return null;
   }
+}
+
+/** Arguments that pick among rows: in a filter object they were dropped, and the filter took every match. */
+const PICK_KEYS = new Set(["rank_by", "direction", "order", "limit", "distinct", "group_by", "then_by", "per_group", "per_group_percent"]);
+
+/**
+ * Keys an object argument with its own properties does not know. The filter
+ * of create_album got `limit`, `rank_by` and `distinct` for "die N
+ * besten, nicht zu ähnlich" (feedback-23); they were dropped and the card
+ * took every photo of the year.
+ */
+function checkObjectKeys(name: string, schema: Record<string, unknown>, value: Record<string, unknown>): string | null {
+  const properties = schema.properties as Record<string, unknown> | undefined;
+  if (!properties || schema.additionalProperties === true) return null;
+  const known = Object.keys(properties);
+  const unknown = Object.keys(value).filter((k) => !(k in properties));
+  if (!unknown.length) return null;
+  const pick = unknown.filter((k) => PICK_KEYS.has(k));
+  const why = pick.length
+    ? `: ${name} is a filter and takes every row it matches. To keep only some, call the list tool with ${pick.join(", ")} first, then this tool with from_previous_result = true`
+    : `; the keys of ${name} are ${known.join(", ")}`;
+  return `unknown ${unknown.length === 1 ? "key" : "keys"} ${unknown.map((k) => `${name}.${k}`).join(", ")} in ${name}${why}`;
 }
 
 function checkItems(name: string, schema: Record<string, unknown>, value: unknown[]): string | null {

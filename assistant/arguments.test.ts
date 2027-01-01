@@ -36,6 +36,17 @@ describe("checkArguments", () => {
     expect(checkArguments(tool, { q: 100, to: null })).toEqual([]);
   });
 
+  it("refuses a pick written into a filter object, which would take every match", () => {
+    const albumTool = { parameters: { type: "object", properties: { name: { type: "string" }, photos: { type: "object", properties: { date_from: { type: "string" }, date_to: { type: "string" } } } } } as JsonSchema };
+    const problems = checkArguments(albumTool, { name: "Best of 2024", photos: { date_from: "2024-01-01", date_to: "2024-12-31", rank_by: "quality", limit: 80, distinct: true } });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain("photos.rank_by, photos.limit, photos.distinct");
+    expect(problems[0]).toContain("from_previous_result = true");
+    expect(checkArguments(albumTool, { name: "x", photos: { date_from: "2024-01-01", favourite: true } })[0]).toContain("the keys of photos are date_from, date_to");
+    // An object without its own properties takes any keys.
+    expect(checkArguments(tool, { q: "x", yield: { a: 1 } })).toEqual([]);
+  });
+
   it("names an unknown argument and the one most likely meant", () => {
     expect(checkArguments(tool, { q: "x", acount_id: 3 })).toEqual(["unknown argument acount_id; did you mean account_id?"]);
     expect(checkArguments(tool, { q: "x", account: 3 })).toEqual(["unknown argument account; did you mean account_id?"]);

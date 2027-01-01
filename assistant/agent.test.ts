@@ -5,7 +5,7 @@ vi.mock("../trip-planner/plan-store", () => ({ listPlans: vi.fn() }));
 
 import { calledEndpoints, clients, resetClients } from "./clients.test-helper";
 import { listPlans } from "../trip-planner/plan-store";
-import { __resetCalibrationForTests, albumChooserKey, albumSubsetGuard, personPickGuard, budgetForWindow, calibrateEstimate, buildSystemPrompt, cleanAnswer, NO_ROWS_MARKER, wantsNoRows, DATA_QUESTION_NUDGE, EMPTY_REPLY_NUDGE, EMPTY_RESULT_HINT, FAKE_CALL_NUDGE, FINAL_ANSWER_NUDGE, fitContext, givesUp, GROUNDING_NUDGE, groupGuard, groupsAsked, shareAsked, shareGuard, distinctAsked, distinctGuard, personsTogetherGuard, isBareYes, isDataQuestion, looksLikeFakeToolCall, looksLikeUserData, loosenGuard, openQuestion, NO_ANSWER, OUT_OF_ROUNDS, parsePlan, planNudge, planStatus, planText, runTurn, timeGrounding, unbound, withHint, WRITE_PLAN_NAME, writePlanDefinition } from "./agent";
+import { __resetCalibrationForTests, albumChooserKey, albumSubsetGuard, personPickGuard, budgetForWindow, calibrateEstimate, buildSystemPrompt, cleanAnswer, NO_ROWS_MARKER, wantsNoRows, DATA_QUESTION_NUDGE, EMPTY_REPLY_NUDGE, EMPTY_RESULT_HINT, FAKE_CALL_NUDGE, FINAL_ANSWER_NUDGE, fitContext, givesUp, GROUNDING_NUDGE, groupGuard, groupsAsked, shareAsked, shareGuard, distinctAsked, distinctGuard, pickAsked, pickCountAsked, unpickedWriteGuard, personsTogetherGuard, isBareYes, isDataQuestion, looksLikeFakeToolCall, looksLikeUserData, loosenGuard, openQuestion, NO_ANSWER, OUT_OF_ROUNDS, parsePlan, planNudge, planStatus, planText, runTurn, timeGrounding, unbound, withHint, WRITE_PLAN_NAME, writePlanDefinition } from "./agent";
 import { catalogFor, HAND_TOOLS } from "./catalog";
 import { checkArguments } from "./arguments";
 import { MalformedReplyError, type ChatRequest, type ChatReply } from "./llm-client";
@@ -1623,6 +1623,34 @@ describe("what the GPU run of 2026-12-15 showed: the call that finds the albums,
     // Finding the albums ranks nothing.
     expect(distinctGuard(chain, listPhotos, { person_ids: [42], albums_from_previous_result: true })).toBeNull();
     expect(distinctGuard("die 5 besten Bilder", listPhotos, { rank_by: "quality" })).toBeNull();
+  });
+
+  it("refuses a write that takes every photo of a filter where the question asks for the best", () => {
+    const createAlbum = {
+      name: "create_album",
+      parameters: { type: "object", properties: { name: {}, photos: {}, photo_ids: {}, from_previous_result: {}, from_collected: {} } },
+    };
+    const q = "Leg ein Album mit den 80 besten, nicht zu ähnlichen Fotos aus 2024 an";
+    expect(pickCountAsked(q)).toBe(80);
+    expect(pickCountAsked("die Top 20 Fotos")).toBe(20);
+    expect(pickCountAsked("die besten 30 Bilder")).toBe(30);
+    expect(pickCountAsked("die besten 5 % je Album")).toBeNull();
+    expect(pickAsked(q)).toBe(true);
+    expect(pickAsked("Leg alle Fotos aus 2024 ins Album Best of 2024")).toBe(false);
+    const year = { photos: { date_from: "2024-01-01", date_to: "2024-12-31" } };
+    const err = unpickedWriteGuard(q, createAlbum, { name: "Best of 2024", ...year }, undefined, false);
+    expect(err).toContain("limit = 80");
+    expect(err).toContain("distinct = true");
+    expect(err).toContain("from_previous_result = true");
+    // The list of this turn kept every match.
+    expect(unpickedWriteGuard(q, createAlbum, { name: "x", from_previous_result: true }, undefined, true)).toContain("kept every match");
+    // A pick of this turn, an earlier answer's list, explicit ids and the collection go through.
+    expect(unpickedWriteGuard(q, createAlbum, { name: "x", from_previous_result: true }, 80, true)).toBeNull();
+    expect(unpickedWriteGuard(q, createAlbum, { name: "x", from_previous_result: true }, undefined, false)).toBeNull();
+    expect(unpickedWriteGuard(q, createAlbum, { name: "x", photo_ids: [1, 2] }, undefined, false)).toBeNull();
+    expect(unpickedWriteGuard(q, createAlbum, { name: "x", from_collected: true }, undefined, false)).toBeNull();
+    // A question that keeps every photo of the filter.
+    expect(unpickedWriteGuard("Leg alle Fotos aus 2024 ins Album Best of 2024", createAlbum, { name: "Best of 2024", ...year }, undefined, false)).toBeNull();
   });
 
   it("refuses a pick per group with several persons kept together, unless the question says so", () => {
