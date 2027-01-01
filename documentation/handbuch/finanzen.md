@@ -1748,6 +1748,27 @@ Steuerakte ein Knopf. Die Ausfüllhilfe zeigt die Werte nach Kennzahl.
   auf der Steuerseite als eigene Zeile „Vom Vorjahr“.
 - **Test:** –
 
+### FIN-STR-10 Tarifermäßigung nach § 32c beantragen
+
+- **Wo:** Durchgang, Abschnitt „Betriebe und Verpachtung“
+- **Recht:** `documents.view`, zum Antworten `documents.edit`; den Gewinn
+  der drei Jahre zeigt die App nur mit `finance.view`
+- **Vorbedingung:** ein landwirtschaftlicher Betrieb in der App oder ein
+  gelesener Beleg dazu; Steuerjahr 2025 oder 2028 (letztes Jahr eines
+  Dreijahreszeitraums), „Ja“ auf die erste Frage des Abschnitts
+- **Schritte:**
+  1. Hinweis mit dem Gewinn der drei Jahre lesen; darunter stehen Dokumente,
+     in denen § 32c oder die Anlage 32c vorkommt.
+  2. „Ja“ wählen und „Weiter“.
+- **Ergebnis:** In der Ausfüllhilfe steht unter Anlage L „Antrag auf
+  Tarifermäßigung nach § 32c EStG (eigene Anlage 32c)“ mit dem Wert 1 und dem
+  Hinweis, ihn auf der Anlage 32c in Zeile 4 einzutragen.
+- **Fehler und Grenzfälle:** Die App nennt keinen Erstattungsbetrag, den
+  rechnet das Finanzamt aus. Gab es in einem der drei Jahre einen Verlust,
+  schlägt die App nichts vor, weil ein Verlustrücktrag in den vorigen
+  Zeitraum den Antrag ausschließt.
+- **Test:** –
+
 ## BET: Betriebe (`/finanzen/betriebe`)
 
 Liste der Betriebe im steuerlichen Sinn (verpachtete Landwirtschaft,
@@ -2360,6 +2381,7 @@ fertig, fehlgeschlagen).
 | FIN-STR-07 | Zahlungsnachweise prüfen | view | – |
 | FIN-STR-08 | Umsatznachweis zu einem Formularwert | view | – |
 | FIN-STR-09 | Werte von der App prüfen lassen | write | – |
+| FIN-STR-10 | Tarifermäßigung nach § 32c beantragen | documents.edit | – |
 | FIN-BET-01 | Betrieb anlegen | view | – |
 | FIN-BET-02 | Betrieb öffnen | view | – |
 | FIN-BET-03 | Landwirtschaft aus Dokumenten anlegen | accounts.manage | – |

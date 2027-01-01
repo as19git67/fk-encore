@@ -10,6 +10,8 @@
  * - Further insurances (question per person): only below the Höchstbetrag
  *   of § 10 Abs. 4 EStG, which the Basis-KV/PV usually uses up.
  * - Illness costs: only above the zumutbare Belastung of § 33 Abs. 3 EStG.
+ * - Tarifermäßigung § 32c EStG: the farm's income of the three years; only
+ *   swings between them lower the tax, and the application never raises it.
  *
  * Pure: the caller loads the values. Where the values say nothing (no Beleg
  * read yet), there is no hint — the app never guesses that something does
@@ -35,6 +37,8 @@ export interface WorthInput {
   values: readonly WorthValue[];
   /** Sparer-Pauschbetrag of the year in cents; null when the table has no row for it. */
   allowance: { single: number; joint: number } | null;
+  /** The farm's income of the three years of § 32c EStG, null for a year the app has no profit for; only in the period's last year. */
+  farmYears?: readonly { year: number; cents: number | null }[];
 }
 
 export interface InterviewWorth {
@@ -154,7 +158,29 @@ function illness(input: WorthInput): InterviewWorth[] {
   return [{ question: "agb.krankheit", scope: "return", pays: true, reason: `Die Krankheitskosten von ${euro(costs)} (nach Erstattungen) liegen ${euro(costs - burden)} über der ${base}.` }];
 }
 
+/**
+ * The application under § 32c EStG. What it saves depends on the whole
+ * taxable income of three years, which the app does not know: it names the
+ * farm's income and lets the Finanzamt compute. Proposed as "ja" when no
+ * year is a loss; with a loss the user decides, as the application rules
+ * out carrying it back into the period before.
+ */
+function averaging(input: WorthInput): InterviewWorth[] {
+  const years = input.farmYears ?? [];
+  const known = years.flatMap((y) => (y.cents === null ? [] : [{ year: y.year, cents: y.cents }]));
+  if (!known.length) return [];
+  const put = (reason: string, propose?: boolean): InterviewWorth[] =>
+    [{ question: "b.tarifermaessigung_32c", scope: "return", pays: null, reason, ...(propose === undefined ? {} : { propose }) }];
+  const listed = `Gewinn aus Land- und Forstwirtschaft laut App: ${known.map((y) => `${y.year} ${euro(y.cents)}`).join(", ")}.`;
+  const gaps = years.filter((y) => y.cents === null).map((y) => y.year);
+  const missing = gaps.length ? ` Für ${gaps.join(" und ")} ist in der App nichts gebucht; diese Gewinne stehen in den alten Steuerbescheiden.` : "";
+  if (known.some((y) => y.cents < 0)) {
+    return put(`${listed}${missing} Mit dem Antrag darf ein Verlust aus der Landwirtschaft nicht in den vorigen Dreijahreszeitraum zurückgetragen werden; wurde das schon gemacht, geht der Antrag nicht.`);
+  }
+  return put(`${listed}${missing} Je stärker der Gewinn zwischen den drei Jahren schwankt, desto eher gibt es Geld zurück; höher wird die Steuer durch den Antrag nie.`, true);
+}
+
 /** What pays, per question and scope, from the year's form values. */
 export function worthHints(input: WorthInput): InterviewWorth[] {
-  return [...capitalIncome(input), ...furtherInsurance(input), ...illness(input)];
+  return [...capitalIncome(input), ...furtherInsurance(input), ...illness(input), ...averaging(input)];
 }

@@ -72,7 +72,7 @@ describe("catalogue 2025", () => {
   const kz = (key: string) => findFormField(2025, key)!;
 
   it("names the Vordruck every field was checked against", () => {
-    for (const f of fields) expect(f.source, f.key).toMatch(/^Anlage .+ 2025, (?:Vordruck \d{6}[a-z]?_25, )?(?:FMS-Ausgabe 2025\/4\.1\.1\.0|Druck 2025Anl[\w-]+NET)/);
+    for (const f of fields) expect(f.source, f.key).toMatch(/^Anlage .+ 2025, (?:Vordruck \d{6}[a-z]?_25, )?(?:FMS-Ausgabe 2025\/4\.1\.1\.0|Druck 2025Anl[\w-]+NET|Zeilen 4–12 nach der Beschreibung)/);
   });
 
   // Pinned as read off the official 2025 Vordrucke: a change here is a change of the form, not of the code.

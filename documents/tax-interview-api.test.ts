@@ -7,7 +7,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq, inArray, sql } from "drizzle-orm";
 import db from "../db/database";
-import { documentTaxValue, documents, taxReturnAnswer, userSubjectPersons } from "../db/schema";
+import { documentTaxValue, documents, financeBusiness, taxReturnAnswer, userSubjectPersons } from "../db/schema";
 import { buildTaxFormValues } from "./tax-form-values";
 import { documentsOf, loadTaxInterview, proposalsFor, saveTaxAnswer } from "./tax-interview-api";
 
@@ -16,6 +16,7 @@ const FAMILY = 991771;
 const USERS = [SINGLE, FAMILY];
 const YEAR = 2034;
 const BESCHEINIGUNG = 991772;
+const AVERAGING_DOCS = [991773, 991774, 991775];
 
 async function reset() {
   for (const id of USERS) {
@@ -24,7 +25,8 @@ async function reset() {
   }
   await db.delete(taxReturnAnswer).where(inArray(taxReturnAnswer.user_id, USERS));
   await db.delete(userSubjectPersons).where(inArray(userSubjectPersons.user_id, USERS));
-  await db.delete(documents).where(eq(documents.id, BESCHEINIGUNG));
+  await db.delete(documents).where(inArray(documents.id, [BESCHEINIGUNG, ...AVERAGING_DOCS]));
+  await db.delete(financeBusiness).where(inArray(financeBusiness.owner_user_id, USERS));
 }
 
 /** A synthetic Jahressteuerbescheinigung of the single user, values in cents. */
@@ -69,6 +71,36 @@ describe("tax interview", () => {
     expect(r.answers).toEqual([{ question: "haushalt.familienstand", scope: "return", value: "geschieden" }]);
     r = await saveTaxAnswer(SINGLE, YEAR, null, "haushalt.familienstand", "return", null);
     expect(r.answers).toEqual([]);
+  });
+
+  it("asks a farm for the Tarifermäßigung § 32c, lists the papers about it and enters the application", async () => {
+    const question = "b.tarifermaessigung_32c";
+    const key = "l.tarifermaessigung_32c";
+    await db.insert(financeBusiness).values({ owner_user_id: SINGLE, name: "Musterhof", kind: "landwirtschaft", tax_section: "anlage-l", fiscal_year_start: 7 });
+    for (const [i, [owner, text]] of ([
+      [SINGLE, "Die Tarifermäßigung nach § 32 c EStG beträgt 100,00 €."],
+      [SINGLE, "Tarifermäßigung nach § 34 EStG, Seite 32 c1"],
+      [FAMILY, "Anlage 32c"],
+    ] as const).entries()) {
+      const id = AVERAGING_DOCS[i]!;
+      await db.execute(sql`INSERT INTO documents (id, user_id, sha256, original_filename, mime_type, size_bytes, disk_path, status, extracted_text, title)
+        VALUES (${id}, ${owner}, ${`sha-${id}`}, 'd.pdf', 'application/pdf', 1, ${`/tmp/d-${id}.pdf`}, 'ready', ${text}, ${`Unterlage ${i}`})`);
+    }
+    const finance = { financeAdmin: false };
+    await saveTaxAnswer(SINGLE, 2025, null, "betrieb.gate", "return", true);
+    const r = await loadTaxInterview(SINGLE, 2025, null, finance);
+    expect(r.steps.find((s) => s.question === question)?.documents).toEqual([{ document_id: AVERAGING_DOCS[0], title: "Unterlage 0", label: "", cents: null }]);
+    await saveTaxAnswer(SINGLE, 2024, null, "betrieb.gate", "return", true);
+    expect((await loadTaxInterview(SINGLE, 2024, null, finance)).steps.some((s) => s.question === question)).toBe(false);
+
+    await saveTaxAnswer(SINGLE, 2025, null, question, "return", false);
+    expect((await buildTaxFormValues(SINGLE, 2025)).values.some((v) => v.key === key)).toBe(false);
+    await saveTaxAnswer(SINGLE, 2025, null, question, "return", true);
+    const value = (await buildTaxFormValues(SINGLE, 2025)).values.find((v) => v.key === key);
+    expect(value).toMatchObject({ cents: 1, unit: "count", place: "siehe Hinweis zum Vordruck", anlage: "anlage-l" });
+    // The year after does not miss it: the application is not due again before 2028.
+    const after = await buildTaxFormValues(SINGLE, 2026);
+    expect(after.previous?.missing.some((m) => m.key === key) ?? false).toBe(false);
   });
 
   it("puts a question off for later: the walk goes on, an answer takes it back", async () => {
