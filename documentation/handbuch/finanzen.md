@@ -1823,6 +1823,8 @@ Photovoltaik) mit Art, Buchungs-Tag und Jahresergebnis.
   der Fläche.
 - **Fehler und Grenzfälle:** Was in keinem Dokument steht, bleibt leer. Das
   Kreuz an einer Zeile heißt „Nicht mehr vorschlagen“.
+  „Konnte nicht gelesen werden“ nennt Dokumente, deren Lesung gescheitert
+  ist; beim nächsten Öffnen versucht die App es noch einmal.
 - **Test:** –
 
 ---

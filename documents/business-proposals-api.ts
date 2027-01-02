@@ -27,8 +27,8 @@ import { DEFAULT_RATE } from "../finance/depreciation";
 import { defaultBookingTag, defaultDocumentCategory, defaultEuerLines } from "../finance/euer";
 import { FARM_YEAR_STARTS } from "../finance/fiscal-year";
 import { requirePermission } from "../user/auth-handler";
-import { businessSourceKind, isFarmCategory } from "./business-facts";
-import { farmCategoryWhere, pendingBusinessDocuments, queueUnreadBusinessDocuments } from "./business-facts-job";
+import { businessSourceKind, FACTS_VERSION, isFarmCategory } from "./business-facts";
+import { farmCategoryWhere, queueUnreadBusinessDocuments, unreadBusinessDocuments } from "./business-facts-job";
 import {
   assetProposals,
   parcelProposals,
@@ -126,7 +126,7 @@ export async function loadBusinessProposals(viewer: Viewer, businessId: number |
   const farm = businessId === null ? null : farms.find((f) => f.id === businessId);
   if (farm === undefined) throw APIError.notFound("Betrieb nicht gefunden");
   const ids = farms.map((f) => f.id);
-  const [all, assets, parcels, dismissals, people, self, pending, links] = await Promise.all([
+  const [all, assets, parcels, dismissals, people, self, unread, links] = await Promise.all([
     loadReadings(userId),
     ids.length ? db.select().from(financeBusinessAsset).where(inArray(financeBusinessAsset.business_id, ids)) : [],
     ids.length ? db.select().from(financeBusinessParcel).where(inArray(financeBusinessParcel.business_id, ids)) : [],
@@ -134,7 +134,7 @@ export async function loadBusinessProposals(viewer: Viewer, businessId: number |
     db.select({ name: userSubjectPersons.full_name }).from(userSubjectPersons)
       .where(and(eq(userSubjectPersons.user_id, userId), inArray(userSubjectPersons.relation_kind, ["self", "spouse"]))),
     db.select({ name: users.name }).from(users).where(eq(users.id, userId)),
-    pendingBusinessDocuments(userId),
+    unreadBusinessDocuments(userId),
     ids.length
       ? db.select({ document_id: financeBusinessDocument.document_id, business_id: financeBusinessDocument.business_id }).from(financeBusinessDocument).where(inArray(financeBusinessDocument.business_id, ids))
       : [],
@@ -157,8 +157,10 @@ export async function loadBusinessProposals(viewer: Viewer, businessId: number |
   const own = new Set(parcels.filter((p) => p.business_id === businessId).map((p) => p.id));
   const notes: string[] = [];
   if (found.rentedIn.length) notes.push(`Nicht vorgeschlagen, weil du dort selbst Pächter bist: ${found.rentedIn.map((s) => `„${s.title}“`).join(", ")}.`);
-  const cut = readings.filter((r) => r.facts.cut);
+  // An older reading is done again: what it says about its length no longer holds.
+  const cut = readings.filter((r) => r.facts.cut && r.facts.version === FACTS_VERSION);
   if (cut.length) notes.push(`Zu lang, um ganz gelesen zu werden: ${cut.map((r) => `„${r.title}“`).join(", ")}. Dort kann etwas fehlen.`);
+  if (unread.failed.length) notes.push(`Konnte nicht gelesen werden: ${unread.failed.map((d) => `„${d.title}“`).join(", ")}. Beim nächsten Öffnen versucht die App es noch einmal.`);
   if (businessId === null && farms.length) notes.push("Du hast schon einen landwirtschaftlichen Betrieb. Öffne ihn, um Vorschläge dort zu übernehmen.");
   return {
     farm: farms.length ? null : await farmProposal(userId, readings),
@@ -170,7 +172,7 @@ export async function loadBusinessProposals(viewer: Viewer, businessId: number |
     ),
     parcels: found.proposals.filter((p) => p.parcel_id === null || own.has(p.parcel_id)),
     notes,
-    pending,
+    pending: unread.pending,
   };
 }
 

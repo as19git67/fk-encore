@@ -82,7 +82,9 @@ over (Finanzen › Betriebe, or "Aus Dokumenten" on the farm's page).
   invoices of the farm. The model reads, the rules keep only what the text
   prints. Documents are read when the user opens the dialog, later ones right
   after their classification. A long document is read in parts to its end (up
-  to 40). `FACTS_VERSION` makes older readings due again.
+  to 40); a part whose answer does not fit into the 4096 tokens the
+  llm-service allows is read again in halves. `FACTS_VERSION` makes older
+  readings due again; the dialog names documents whose reading failed.
 - **Land in a register or Einnahmenüberschussrechnung**: read parcel by parcel
   ("Flurstück", "Flst.", "Fl.Nr.", "Flurnummer") with its value. With a date the
   value becomes a fixed asset "Grund und Boden" linked to the parcel; without
