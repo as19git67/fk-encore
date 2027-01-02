@@ -106,7 +106,7 @@ function assetFacts(a: BusinessAssetProposal): string {
   return [
     assetKindLabel(a.kind),
     a.acquisition_date ? `angeschafft ${day(a.acquisition_date)}` : 'Anschaffungsdatum fehlt',
-    a.cost_cents !== null ? money(a.cost_cents) : 'Anschaffungskosten fehlen',
+    a.cost_cents !== null ? `${money(a.cost_cents)}${a.cost_derived ? ' (berechnet)' : ''}` : 'Anschaffungskosten fehlen',
     a.rate_bp !== null && `AfA ${num.format(a.rate_bp / 100)} %`,
     a.disposal_date && `abgegangen ${day(a.disposal_date)}`,
   ].filter(Boolean).join(' · ')

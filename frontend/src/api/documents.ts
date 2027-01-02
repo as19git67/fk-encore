@@ -1502,6 +1502,8 @@ export interface BusinessAssetProposal {
   /** Null: no document prints it, the user adds it. */
   acquisition_date: string | null
   cost_cents: number | null
+  /** Worked out from write-off and book value, not printed. */
+  cost_derived: boolean
   /** Null: not printed, the usual rate of the kind is entered. */
   rate_bp: number | null
   disposal_date: string | null

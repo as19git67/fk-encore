@@ -8,13 +8,17 @@ export const BUSINESS_PROPOSALS: BusinessProposalsResponse = {
   pending: 1,
   notes: ['Nicht vorgeschlagen, weil du dort selbst Pächter bist: „Pachtvertrag Beispielau“.'],
   assets: [
-    { key: 'a1', name: 'Scheune', kind: 'gebaeude', acquisition_date: null, cost_cents: 5_000_000, rate_bp: 300, disposal_date: null, sure: false, notes: [], sources: [REGISTER] },
+    { key: 'a1', name: 'Scheune', kind: 'gebaeude', acquisition_date: null, cost_cents: 5_000_000, cost_derived: false, rate_bp: 300, disposal_date: null, sure: false, notes: [], sources: [REGISTER] },
     {
-      key: 'a2', name: 'Traktor Muster 500', kind: 'maschine', acquisition_date: '2018-03-12', cost_cents: 4_500_000, rate_bp: 1000, disposal_date: null, sure: true, notes: [],
+      key: 'a2', name: 'Traktor Muster 500', kind: 'maschine', acquisition_date: '2018-03-12', cost_cents: 4_500_000, cost_derived: false, rate_bp: 1000, disposal_date: null, sure: true, notes: [],
       sources: [REGISTER, { document_id: 22, title: 'Rechnung_Beispiel_Landtechnik_ohne_Leerzeichen_im_Dateinamen_2018.pdf' }],
     },
     {
-      key: 'a3', name: 'Anhänger', kind: 'maschine', acquisition_date: '2021-05-04', cost_cents: 1_190_000, rate_bp: null, disposal_date: null, sure: true,
+      key: 'a4', name: 'Maschinenhalle', kind: 'gebaeude', acquisition_date: '2010-07-01', cost_cents: 6_000_000, cost_derived: true, rate_bp: 300, disposal_date: null, sure: false,
+      notes: ['Anschaffungskosten berechnet: AfA 1.800,00 € im Jahr bei 3 %. Bitte prüfe den Betrag.'], sources: [REGISTER],
+    },
+    {
+      key: 'a3', name: 'Anhänger', kind: 'maschine', acquisition_date: '2021-05-04', cost_cents: 1_190_000, cost_derived: false, rate_bp: null, disposal_date: null, sure: true,
       notes: ['Preis mit Umsatzsteuer, ohne sind es 10.000,00 €. Mit Vorsteuerabzug zählt der Preis ohne.', 'Kein AfA-Satz im Dokument: eingetragen wird der übliche Satz der Art, bitte prüfe ihn.'],
       sources: [{ document_id: 23, title: 'Rechnung Anhänger' }],
     },

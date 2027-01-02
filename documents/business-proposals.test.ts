@@ -7,7 +7,7 @@ import db from "../db/database";
 import { documentCategories, documents, financeBusiness, financeBusinessAsset, financeBusinessDocument, financeBusinessParcel } from "../db/schema";
 import { areaUnder, assetKindOf, buildBusinessPrompt, businessParts, businessSchema, businessSourceKind, checkBusinessFacts, NO_FACTS, parseArea, printedYearStart, usageOf, type AssetFact, type BusinessFacts, type ParcelFact } from "./business-facts";
 import { queueBusinessFacts, runBusinessFacts } from "./business-facts-job";
-import { assetProposals, parcelProposals, type BusinessReading, type KnownParcel } from "./business-proposals";
+import { assetProposals, derivedCost, parcelProposals, type BusinessReading, type KnownParcel } from "./business-proposals";
 import { dismissBusinessProposal, getBusinessProposals, readBusinessDocuments, takeBusinessProposals } from "./business-proposals-api";
 
 describe("businessSourceKind", () => {
@@ -37,20 +37,22 @@ describe("reading", () => {
   });
 
   it("keeps of a register only rows and values the text prints", () => {
-    const text = "Anlagenverzeichnis\nTraktor Muster 500 12.03.2018 45.000,00 12,5 % 20.000,00\nMaschinenhalle 01.07.2005 60.000,00 33 Jahre\nSumme 105.000,00";
+    const text = "Anlagenverzeichnis zum 30.06.2024\nTraktor Muster 500 12.03.2018 45.000,00 12,5 % 20.000,00\nMaschinenhalle 01.07.2005 60.000,00 33 Jahre 1.800,00\nSumme 105.000,00";
     const row = (r: object) => ({ name: null, acquired_on: null, cost: null, rate: null, useful_life: null, disposed_on: null, ...r });
     const facts = checkBusinessFacts("anlagenverzeichnis", {
       assets: [
-        row({ name: "Traktor Muster 500", acquired_on: "12.03.2018", cost: "45.000,00", rate: "12,5 %" }),
-        row({ name: "Maschinenhalle", acquired_on: "01.07.2005", cost: "60.000,00", useful_life: "33 Jahre" }),
-        row({ name: "Summe" }),
+        row({ name: "Traktor Muster 500", acquired_on: "12.03.2018", cost: "45.000,00", rate: "12,5 %", book_value: "20.000,00" }),
+        row({ name: "Maschinenhalle", acquired_on: "01.07.2005", cost: "60.000,00", useful_life: "33 Jahre", afa: "1.800,00" }),
+        row({ name: "Summe", cost: "105.000,00" }),
         row({ name: "Mähdrescher", cost: "45.000,00" }),
         row({ name: "Traktor Muster 500", cost: "99.000,00", acquired_on: "1.1.2001" }),
       ],
+      period_end: "30.06.2024",
     }, text);
+    expect(facts.period_end).toBe("2024-06-30");
     expect(facts.assets).toEqual([
-      { name: "Traktor Muster 500", kind: "maschine", acquired_on: "2018-03-12", cost_cents: 4_500_000, net_cents: null, rate_bp: 1250, disposed_on: null },
-      { name: "Maschinenhalle", kind: "gebaeude", acquired_on: "2005-07-01", cost_cents: 6_000_000, net_cents: null, rate_bp: 303, disposed_on: null },
+      { name: "Traktor Muster 500", kind: "maschine", acquired_on: "2018-03-12", cost_cents: 4_500_000, net_cents: null, rate_bp: 1250, disposed_on: null, afa_cents: null, book_cents: 2_000_000 },
+      { name: "Maschinenhalle", kind: "gebaeude", acquired_on: "2005-07-01", cost_cents: 6_000_000, net_cents: null, rate_bp: 303, disposed_on: null, afa_cents: 180_000, book_cents: null },
     ]);
   });
 
@@ -146,6 +148,33 @@ describe("assetProposals", () => {
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ acquisition_date: "2018-03-12", cost_cents: 4_500_000, rate_bp: 1000, disposal_date: "2022-05-01", sure: true, notes: [] });
     expect(list[0]!.sources).toHaveLength(3);
+  });
+
+  it("works the cost out from write-off and book value where a register prints none", () => {
+    const row = (f: Partial<AssetFact>) => asset({ name: "Maschinenhalle", kind: "gebaeude", acquired_on: "2010-07-01", cost_cents: null, rate_bp: null, ...f });
+    const at = (end: string | null, f: Partial<AssetFact>) => ({ fact: row(f), end });
+    // 60.000 € at 3 %: 14 full years by 30.06.2024.
+    const year = { afa_cents: 180_000, book_cents: 3_480_000 };
+    expect(derivedCost([at("2024-06-30", { ...year, rate_bp: 300 })], "2010-07-01")).toMatchObject({ cents: 6_000_000, rate_bp: 300, confirmed: true });
+    expect(derivedCost([at("2024-06-30", year)], "2010-07-01")).toMatchObject({ cents: 6_000_000, rate_bp: 300, confirmed: false });
+    // A book value that does not fit, e.g. after a Sonderabschreibung.
+    const odd = derivedCost([at("2024-06-30", { ...year, book_cents: 2_000_000, rate_bp: 300 })], "2010-07-01")!;
+    expect(odd.confirmed).toBe(false);
+    expect(odd.note).toContain("Sonderabschreibung");
+    // The first year holds only its months; a written-off asset and a lone write-off say nothing.
+    expect(derivedCost([at("2010-12-31", { afa_cents: 90_000, book_cents: 5_910_000, rate_bp: 300 })], "2010-07-01")).toBeNull();
+    expect(derivedCost([at("2024-06-30", { afa_cents: null, book_cents: 100, rate_bp: 300 })], "2010-07-01")).toBeNull();
+    expect(derivedCost([at(null, { afa_cents: 180_000 })], null)).toBeNull();
+
+    const register = (end: string, f: Partial<AssetFact>) => reading("anlagenverzeichnis", { period_end: end, assets: [row(f)] });
+    const list = assetProposals([register("2023-06-30", { ...year, book_cents: 3_660_000, rate_bp: 300 }), register("2024-06-30", { ...year, rate_bp: 300 })], [], NONE, null);
+    expect(list).toMatchObject([{ cost_cents: 6_000_000, cost_derived: true, rate_bp: 300, sure: true }]);
+    // Without a date the years still join, and the date stays for the user.
+    const undated = [2023, 2024].map((y) => register(`${y}-06-30`, { ...year, acquired_on: null, rate_bp: 300 }));
+    expect(assetProposals(undated, [], NONE, null)).toMatchObject([{ cost_cents: 6_000_000, acquisition_date: null, sure: false }]);
+    expect(assetProposals(undated, [{ name: "Maschinenhalle", acquisition_date: "2010-07-01", cost_cents: 6_010_000 }], NONE, null)).toEqual([]);
+    // A printed cost always wins.
+    expect(assetProposals([register("2024-06-30", { ...year, cost_cents: 5_500_000, rate_bp: 300 })], [], NONE, null)).toMatchObject([{ cost_cents: 5_500_000, cost_derived: false }]);
   });
 
   it("keeps two equal rows of one register apart, and one of them once the other is entered", () => {

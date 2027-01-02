@@ -1816,6 +1816,8 @@ Photovoltaik) mit Art, Buchungs-Tag und Jahresergebnis.
   3. „Betrieb anlegen“.
 - **Ergebnis:** Der Betrieb mit den gewählten Anlagegütern und Flächen, jeder
   Eintrag mit seinen Dokumenten verknüpft. Vorher wird nichts eingetragen.
+  Fehlen die Anschaffungskosten, berechnet die App sie aus AfA, Satz und
+  Buchwert und schreibt „(berechnet)“ dahinter.
   Nennt ein Dokument den Wert einer Fläche mit Anschaffungsdatum, entsteht
   dazu das Anlagegut „Grund und Boden“; ohne Datum steht der Wert als Notiz an
   der Fläche.

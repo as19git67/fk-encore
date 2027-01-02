@@ -31,6 +31,8 @@ export interface AssetProposal {
   /** Null: no document prints it, the user has to add it. */
   acquisition_date: string | null;
   cost_cents: number | null;
+  /** The cost is worked out from write-off and book value, not printed. */
+  cost_derived: boolean;
   /** Null: not printed; the usual rate of the kind is entered. */
   rate_bp: number | null;
   disposal_date: string | null;
@@ -106,7 +108,49 @@ function sameAsset(a: AssetFact, b: AssetFact): boolean {
   const samePrice = prices(a).some((c) => prices(b).some((d) => Math.abs(c - d) <= 100));
   const alike = similar(a.name, b.name);
   if (a.acquired_on && b.acquired_on) return near(a.acquired_on, b.acquired_on) && (alike || samePrice);
-  return samePrice && alike;
+  // Registers that print no cost: the same write-off every year.
+  const sameAfa = a.afa_cents != null && a.afa_cents === b.afa_cents && a.rate_bp === b.rate_bp;
+  return alike && (samePrice || sameAfa);
+}
+
+/** Months from the acquisition to the end of the register's year, both counted. */
+const monthsUntil = (from: string, end: string) => (Number(end.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(end.slice(5, 7)) - Number(from.slice(5, 7)) + 1;
+
+export interface DerivedCost {
+  cents: number;
+  rate_bp: number;
+  /** Two ways of working it out gave the same. */
+  confirmed: boolean;
+  note: string;
+}
+
+/**
+ * The cost of an asset whose register prints only the write-off and the book
+ * value, as linear AfA: a full year's write-off over the rate, or the book
+ * value plus all write-offs since the acquisition. Null when neither works;
+ * a fully written-off asset says nothing about its cost.
+ */
+export function derivedCost(rows: readonly { fact: AssetFact; end: string | null }[], date: string | null): DerivedCost | null {
+  const months = (end: string | null) => (date && end ? monthsUntil(date, end) : null);
+  // The year of the acquisition has only its months; the other years are full ones and the highest is not a last rest.
+  const full = rows.filter((x) => x.fact.afa_cents && (months(x.end) ?? 12) >= 12).sort((a, b) => b.fact.afa_cents! - a.fact.afa_cents!);
+  const rate = rows.find((x) => x.fact.rate_bp)?.fact.rate_bp ?? null;
+  const byRate = rate && full.length ? Math.round((full[0]!.fact.afa_cents! * 100) / rate) * 100 : null;
+  const last = full.find((x) => x.fact.book_cents && months(x.end) !== null);
+  const byBook = last ? last.fact.book_cents! + Math.round((last.fact.afa_cents! * months(last.end)!) / 12) : null;
+  if (byRate !== null) {
+    const agree = byBook !== null && Math.abs(byBook - byRate) <= byRate / 50;
+    return {
+      cents: byRate, rate_bp: rate!, confirmed: agree,
+      note: `Anschaffungskosten berechnet: AfA ${euro(full[0]!.fact.afa_cents!)} im Jahr bei ${(rate! / 100).toLocaleString("de-DE")} %.`
+        + (byBook !== null && !agree ? ` Aus Buchwert und Anschaffungsdatum ergeben sich ${euro(byBook)}. Vielleicht gab es eine Sonderabschreibung, bitte prüfe den Betrag.` : agree ? " Der Buchwert passt dazu." : " Bitte prüfe den Betrag."),
+    };
+  }
+  if (byBook === null) return null;
+  return {
+    cents: byBook, rate_bp: Math.round((last!.fact.afa_cents! * 10_000) / byBook), confirmed: false,
+    note: `Anschaffungskosten berechnet: Buchwert ${euro(last!.fact.book_cents!)} plus die AfA von ${euro(last!.fact.afa_cents!)} im Jahr seit der Anschaffung. Bitte prüfe den Betrag.`,
+  };
 }
 
 /** The value most documents print; `split` when two are printed equally often. */
@@ -142,11 +186,15 @@ export function assetProposals(readings: readonly BusinessReading[], known: read
     const best = registered.length ? registered : g;
     const date = best.find((x) => x.fact.acquired_on)?.fact.acquired_on ?? g.find((x) => x.fact.acquired_on)?.fact.acquired_on ?? null;
     const cost = majority(best.map((x) => (!registered.length && small === false ? x.fact.net_cents : null) ?? x.fact.cost_cents));
-    const value = cost.value ?? majority(g.map((x) => x.fact.cost_cents)).value;
+    const printed = cost.value ?? majority(g.map((x) => x.fact.cost_cents)).value;
+    const derived = printed === null && best[0]!.fact.kind !== "flaeche" ? derivedCost(registered.map((x) => ({ fact: x.fact, end: x.reading.facts.period_end ?? null })), date) : null;
+    const value = printed ?? derived?.cents ?? null;
     const name = best[0]!.fact.name;
     const fact: AssetFact = { ...best[0]!.fact, acquired_on: date, cost_cents: value, net_cents: null };
     if (!registered.length && value !== null && (g[0]!.fact.net_cents ?? value) <= SMALL_ASSET_CENTS) continue;
-    const hit = free.findIndex((k) => sameAsset({ ...fact, name: k.name, acquired_on: k.acquisition_date, cost_cents: k.cost_cents }, { ...fact, net_cents: g[0]!.fact.net_cents }));
+    const hit = free.findIndex((k) => sameAsset({ ...fact, name: k.name, acquired_on: k.acquisition_date, cost_cents: k.cost_cents }, { ...fact, net_cents: g[0]!.fact.net_cents })
+      // A worked-out cost is off by the rounding of its write-off.
+      || (derived !== null && date === null && similar(k.name, name) && Math.abs(k.cost_cents - derived.cents) <= derived.cents / 50));
     if (hit >= 0) {
       free.splice(hit, 1);
       continue;
@@ -161,12 +209,13 @@ export function assetProposals(readings: readonly BusinessReading[], known: read
     if (!registered.length && g[0]!.fact.net_cents !== null && value !== null) {
       notes.push(value === g[0]!.fact.net_cents ? "Preis ohne Umsatzsteuer." : `Preis mit Umsatzsteuer, ohne sind es ${euro(g[0]!.fact.net_cents)}. Mit Vorsteuerabzug zählt der Preis ohne.`);
     }
-    const rate = g.find((x) => x.fact.rate_bp !== null)?.fact.rate_bp ?? null;
+    if (derived) notes.push(derived.note);
+    const rate = g.find((x) => x.fact.rate_bp !== null)?.fact.rate_bp ?? derived?.rate_bp ?? null;
     if (rate === null && fact.kind !== "flaeche") notes.push("Kein AfA-Satz im Dokument: eingetragen wird der übliche Satz der Art, bitte prüfe ihn.");
     out.push({
-      key, name, kind: fact.kind, acquisition_date: date, cost_cents: value, rate_bp: fact.kind === "flaeche" ? null : rate,
+      key, name, kind: fact.kind, acquisition_date: date, cost_cents: value, cost_derived: derived !== null, rate_bp: fact.kind === "flaeche" ? null : rate,
       disposal_date: g.find((x) => x.fact.disposed_on && (!date || x.fact.disposed_on >= date))?.fact.disposed_on ?? null,
-      sure: date !== null && value !== null && cost.all.length <= 1, notes, sources: sourcesOf(g.map((x) => x.reading)),
+      sure: date !== null && value !== null && cost.all.length <= 1 && (!derived || derived.confirmed), notes, sources: sourcesOf(g.map((x) => x.reading)),
     });
   }
   return out.sort((a, b) => (a.acquisition_date ?? "9999").localeCompare(b.acquisition_date ?? "9999") || a.name.localeCompare(b.name, "de"));
