@@ -4,7 +4,10 @@
  * rata by month in the year of acquisition (§ 7 Abs. 1 Satz 4 EStG: the
  * month of acquisition counts) and in the year of disposal, down to a
  * residual value of 1 € while the asset is still held. Land has a rate of
- * 0 and is never written off. Everything in cents, so the sums are exact.
+ * 0 and is never written off. Each year's AfA is rounded up to whole euros,
+ * as tax advisers keep their registers; the last year takes what is left, so
+ * no more than the cost is written off. Everything in cents, so the sums are
+ * exact.
  */
 
 import type { BusinessAssetKind } from "../db/schema";
@@ -69,6 +72,20 @@ export function monthsHeld(year: number, start: string, disposal: string | null 
 }
 
 /**
+ * AfA of `months` months in cents, rounded up to whole euros. A rate like
+ * 16.67 stands for six years: counted by the years, so that the rounding of
+ * the rate itself does not cost a euro.
+ */
+function afaOf(cost: number, rate: number, months: number): number {
+  if (rate <= 0 || months <= 0) return 0;
+  const years = Math.round(100 / rate);
+  const byYears = years > 0 && [2, 3].some((d) => Number((100 / years).toFixed(d)) === rate);
+  // Whole numbers up to the one division: 2 % of 50 € is 1 €, not a hair more.
+  const euros = byYears ? (cost * months) / (years * 1200) : (cost * Math.round(rate * 1000) * months) / 120_000_000;
+  return Math.ceil(euros) * 100;
+}
+
+/**
  * The schedule from the first year of depreciation to `untilYear` (or to
  * the year it ends: full depreciation or disposal), one row per year.
  */
@@ -79,20 +96,17 @@ export function depreciationSchedule(asset: DepreciableAsset, untilYear: number)
   const disposal = asset.disposal_date || null;
   const firstYear = yearOf(start);
   const lastYear = disposal ? Math.min(yearOf(disposal), untilYear) : untilYear;
-  const yearly = Math.round((cost * rate) / 100);
   const depreciable = Math.max(0, cost - RESIDUAL_CENTS);
 
   const rows: DepreciationYear[] = [];
   let accumulated = 0;
   for (let year = firstYear; year <= lastYear; year++) {
     const months = monthsHeld(year, start, disposal);
-    let afa = rate > 0 && months > 0 ? Math.round((yearly * months) / 12) : 0;
+    let afa = afaOf(cost, rate, months);
     const disposedThisYear = disposal !== null && year === yearOf(disposal);
-    // Down to the residual value, never below; in the year of disposal the
-    // residual value is not kept, the book value is settled against the
-    // proceeds instead.
-    const floor = disposedThisYear ? cost : depreciable;
-    if (accumulated + afa > floor) afa = Math.max(0, floor - accumulated);
+    // Down to the residual value, never below. In the year of disposal it is
+    // no AfA either: the book value is settled against the proceeds.
+    if (accumulated + afa > depreciable) afa = Math.max(0, depreciable - accumulated);
     accumulated += afa;
     const bookValue = cost - accumulated;
     const disposalResult = disposedThisYear ? cents(asset.disposal_proceeds) - bookValue : null;

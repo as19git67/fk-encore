@@ -61,7 +61,7 @@ async function open(businessId: number | null) {
     await settle()
   }
   const primary = () => [...host.querySelectorAll('button')].find((b) => /übernehmen|anlegen/i.test(b.textContent ?? ''))!
-  return { taken, set, primary }
+  return { host, taken, set, primary }
 }
 
 describe('BusinessProposalsDialog', () => {
@@ -95,6 +95,19 @@ describe('BusinessProposalsDialog', () => {
       parcels: [{ key: 'p1' }],
     })
     expect(taken).toHaveBeenCalledWith(7)
+  })
+
+  it('enters one Gemarkung for all parcels that name none', async () => {
+    const bare = BUSINESS_PROPOSALS.parcels.find((p) => p.gemarkung === null)!
+    api.getBusinessProposals.mockResolvedValue({ ...BUSINESS_PROPOSALS, pending: 0, assets: [], parcels: [bare, { ...bare, key: 'p9', flurstueck: '78' }] })
+    const { host, set, primary } = await open(3)
+    await set('gemarkung-alle', ' Musterfeld ')
+    host.querySelector('form.shared')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+    primary().click()
+    expect(api.takeBusinessProposals).toHaveBeenCalledWith({
+      business_id: 3, assets: [], parcels: [{ key: bare.key, gemarkung: 'Musterfeld' }, { key: 'p9', gemarkung: 'Musterfeld' }],
+    })
   })
 
   it('creates the proposed farm with its name and Wirtschaftsjahr', async () => {

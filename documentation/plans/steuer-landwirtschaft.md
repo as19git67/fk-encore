@@ -85,6 +85,17 @@ over (Finanzen › Betriebe, or "Aus Dokumenten" on the farm's page).
   to 40); a part whose answer does not fit into the 4096 tokens the
   llm-service allows is read again in halves. `FACTS_VERSION` makes older
   readings due again; the dialog names documents whose reading failed.
+- **Scanned registers**: read line by line from the stored word positions
+  (`printedLines` in `page-words.ts`), as the text of a scan may print a row's
+  amounts before its name. Parts are cut where a row begins. "04/13" is the
+  first of that month, also where the scan lost the slash; "150" under
+  "Art ND" is AfA kind 1 and 50 years; "A" and "HF" name the land's use; the
+  sum of a group and the book value at the start of the year are not a cost.
+  A register that never says "Gemarkung" proposes none: the dialog takes one
+  entry for all such parcels.
+- **Land entered by hand** as a fixed asset is linked to its parcel
+  (`matchLand`: by the number in its name, else by a value only it has), not
+  entered a second time; where several fit, the value becomes a note.
 - **Land in a register or Einnahmenüberschussrechnung**: read parcel by parcel
   ("Flurstück", "Flst.", "Fl.Nr.", "Flurnummer") with its value. With a date the
   value becomes a fixed asset "Grund und Boden" linked to the parcel; without

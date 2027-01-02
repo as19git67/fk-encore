@@ -141,7 +141,8 @@ export function derivedCost(rows: readonly { fact: AssetFact; end: string | null
   if (byRate !== null) {
     const agree = byBook !== null && Math.abs(byBook - byRate) <= byRate / 50;
     return {
-      cents: byRate, rate_bp: rate!, confirmed: agree,
+      // Registers round the write-off up to whole euros: where both fit, the book value leads back to the exact cost.
+      cents: agree ? byBook! : byRate, rate_bp: rate!, confirmed: agree,
       note: `Anschaffungskosten berechnet: AfA ${euro(full[0]!.fact.afa_cents!)} im Jahr bei ${(rate! / 100).toLocaleString("de-DE")} %.`
         + (byBook !== null && !agree ? ` Aus Buchwert und Anschaffungsdatum ergeben sich ${euro(byBook)}. Vielleicht gab es eine Sonderabschreibung, bitte prüfe den Betrag.` : agree ? " Der Buchwert passt dazu." : " Bitte prüfe den Betrag."),
     };
@@ -339,4 +340,32 @@ function completing(entered: readonly KnownParcel[], full: ParcelProposal): Parc
 export function yearStartOf(readings: readonly BusinessReading[]): { start: number; source: ProposalSource } | null {
   const r = [...readings].sort(newestFirst).find((x) => x.facts.fiscal_year_start !== null);
   return r ? { start: r.facts.fiscal_year_start!, source: { document_id: r.document_id, title: r.title } } : null;
+}
+
+/**
+ * Which land already entered as a fixed asset a parcel stands for: the one
+ * named after its number, else the only one with its value. "unclear" when
+ * several have that value: then none is linked, and none is entered twice.
+ */
+export function matchLand(
+  parcels: readonly { key: string; flurstueck: string; value_cents: number | null }[],
+  land: readonly { id: number; name: string; cost_cents: number }[],
+): Map<string, number | "unclear"> {
+  const out = new Map<string, number | "unclear">();
+  const free = new Map(land.map((l) => [l.id, l]));
+  for (const p of parcels) {
+    const named = [...free.values()].filter((l) => new RegExp(`(?<![\\d/.,])${p.flurstueck}(?![\\d/]|[.,]\\d)`).test(l.name));
+    const hit = named.length > 1 ? named.filter((l) => l.cost_cents === p.value_cents) : named;
+    if (hit.length === 1) {
+      out.set(p.key, hit[0]!.id);
+      free.delete(hit[0]!.id);
+    }
+  }
+  const open = parcels.filter((p) => !out.has(p.key) && p.value_cents !== null);
+  for (const p of open) {
+    const same = [...free.values()].filter((l) => Math.abs(l.cost_cents - p.value_cents!) < 100);
+    const rivals = open.filter((o) => Math.abs(o.value_cents! - p.value_cents!) < 100);
+    if (same.length) out.set(p.key, same.length === 1 && rivals.length === 1 ? same[0]!.id : "unclear");
+  }
+  return out;
 }

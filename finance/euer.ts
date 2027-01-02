@@ -179,7 +179,7 @@ export function buildEuer(input: {
   if (traits.small_business === null && totalIncome > 0 && input.kind === "landwirtschaft") {
     hints.push("Ob der Betrieb Kleinunternehmer ist (§ 19 UStG), steht noch nicht fest: dann gehören alle Einnahmen in Zeile 12 statt in die Zeilen 14 bis 16.");
   }
-  if (input.disposed?.length) hints.push(`Verkauft in diesem Jahr: ${input.disposed.join(", ")}. Erlös und Restbuchwert sind nicht enthalten; ein Veräußerungsgewinn wird nicht auf zwei Kalenderjahre verteilt.`);
+  if (input.disposed?.length) hints.push(`Abgegangen in diesem Jahr: ${input.disposed.join(", ")}. Erlös und Restbuchwert sind nicht enthalten; ein Veräußerungsgewinn wird nicht auf zwei Kalenderjahre verteilt.`);
   const edge = sorted.filter((b) => nearTurn(b.booking_date, period));
   if (period.label !== String(input.year) && edge.length) {
     hints.push(`${n(edge.length)} innerhalb von zehn Tagen nach Beginn oder vor Ende des Wirtschaftsjahres: regelmäßig wiederkehrende Zahlungen zählen in dem Jahr, zu dem sie gehören (§ 11 EStG).`);

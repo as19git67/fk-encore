@@ -1820,8 +1820,12 @@ Photovoltaik) mit Art, Buchungs-Tag und Jahresergebnis.
   Buchwert und schreibt „(berechnet)“ dahinter.
   Nennt ein Dokument den Wert einer Fläche mit Anschaffungsdatum, entsteht
   dazu das Anlagegut „Grund und Boden“; ohne Datum steht der Wert als Notiz an
-  der Fläche.
-- **Fehler und Grenzfälle:** Was in keinem Dokument steht, bleibt leer. Das
+  der Fläche. Steht nur ein Monat da, gilt der Erste des Monats.
+  Hast du den Boden schon als Anlagegut eingetragen, wird das Flurstück damit
+  verknüpft.
+- **Fehler und Grenzfälle:** Was in keinem Dokument steht, bleibt leer. Nennt
+  kein Dokument die Gemarkung, trägt „Gemarkung für … Flächen ohne Angabe“ sie
+  bei allen auf einmal ein und wählt sie aus. Das
   Kreuz an einer Zeile heißt „Nicht mehr vorschlagen“.
   „Konnte nicht gelesen werden“ nennt Dokumente, deren Lesung gescheitert
   ist; beim nächsten Öffnen versucht die App es noch einmal.
@@ -1878,7 +1882,11 @@ Juli bis Juni), alle anderen nach dem Kalenderjahr.
 - **Ergebnis:** Zeile mit Buchwert und AfA des Jahres; die EÜR übernimmt
   die AfA.
 - **Fehler und Grenzfälle:** Lineare AfA monatsgenau bis 1 €
-  Erinnerungswert; ein Abgang beendet die AfA im Abgangsmonat.
+  Erinnerungswert, je Jahr auf volle Euro aufgerundet, im letzten Jahr der
+  Rest; ein Abgang beendet die AfA im Abgangsmonat. Was schon auf 1 €
+  steht, bekommt auch im Jahr des Abgangs keine AfA; der 1 € ist dann der
+  Restbuchwert. Beim Verschenken gehört der aktuelle Wert in das Feld
+  „Erlös“.
 - **Test:** –
 
 ### FIN-BTD-04 AfA-Plan ansehen
