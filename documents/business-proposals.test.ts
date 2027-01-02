@@ -1,12 +1,14 @@
 /** A farm, its assets and parcels proposed from documents. All names, places and amounts are made up. */
 
+import { readFileSync } from "node:fs";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { inArray, sql } from "drizzle-orm";
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
 import { documentCategories, documents, financeBusiness, financeBusinessAsset, financeBusinessDocument, financeBusinessParcel } from "../db/schema";
-import { areaUnder, assetKindOf, buildBusinessPrompt, businessParts, businessSchema, businessSourceKind, checkBusinessFacts, NO_FACTS, parseArea, printedYearStart, usageOf, type AssetFact, type BusinessFacts, type ParcelFact } from "./business-facts";
-import { queueBusinessFacts, runBusinessFacts } from "./business-facts-job";
+import { areaUnder, assetKindOf, buildBusinessPrompt, businessParts, businessSchema, businessSourceKind, checkBusinessFacts, FACTS_VERSION, NO_FACTS, parseArea, printedYearStart, usageOf, type AssetFact, type BusinessFacts, type ParcelFact } from "./business-facts";
+import { modelBusinessReader, queueBusinessFacts, runBusinessFacts } from "./business-facts-job";
+import { AnswerCutOffError } from "./llm-client";
 import { assetProposals, derivedCost, parcelProposals, type BusinessReading, type KnownParcel } from "./business-proposals";
 import { dismissBusinessProposal, getBusinessProposals, readBusinessDocuments, takeBusinessProposals } from "./business-proposals-api";
 
@@ -106,7 +108,7 @@ describe("reading", () => {
 
   it("says when an answer is full and may have lost rows", () => {
     const text = Array.from({ length: 50 }, (_, i) => `Flurstück ${i + 1}`).join("\n");
-    const parcels = Array.from({ length: 40 }, (_, i) => ({ gemarkung: null, flur: null, flurstueck: String(i + 1), area: null, area_unit: null, usage: null }));
+    const parcels = Array.from({ length: 36 }, (_, i) => ({ gemarkung: null, flur: null, flurstueck: String(i + 1), area: null, area_unit: null, usage: null }));
     expect(checkBusinessFacts("grundbesitz", { parcels }, text).cut).toBe(true);
     expect(checkBusinessFacts("grundbesitz", { parcels: parcels.slice(1) }, text).cut).toBe(false);
   });
@@ -345,6 +347,53 @@ describe("end to end", () => {
 
     await db.execute(sql`UPDATE document_business_reading SET facts = facts - 'version' WHERE document_id = ${DOCS[0]!}`);
     expect((await readBusinessDocuments()).queued).toBe(1);
+  });
+
+  it("reads a passage in halves when its answer does not fit, and takes a repeating answer for what it is", async () => {
+    const numbers = Array.from({ length: 50 }, (_, i) => String(i + 101));
+    await db.execute(sql`UPDATE documents SET extracted_text = ${numbers.map((n) => `Flurstück ${n} Ackerland`).join("\n")} WHERE id = ${DOCS[1]!}`);
+    const row = (flurstueck: string) => ({ gemarkung: null, flur: null, flurstueck, area: null, area_unit: null, usage: null });
+    const rows = (text: string) => [...text.matchAll(/Flurstück (\d+)/g)].map((m) => row(m[1]!));
+    const full = await runBusinessFacts(DOCS[1]!, { read: async (_, text) => ({ parcels: rows(text).slice(0, 36) }) });
+    expect(full!.parcels.map((p) => p.flurstueck)).toEqual(numbers);
+    expect(full!.cut).toBe(false);
+    const cutOff = await runBusinessFacts(DOCS[1]!, { read: async (_, text) => {
+      if (rows(text).length > 20) throw new AnswerCutOffError("too long");
+      return { parcels: rows(text) };
+    } });
+    expect(cutOff!.parcels.map((p) => p.flurstueck)).toEqual(numbers);
+    expect(cutOff!.cut).toBe(false);
+    expect((await runBusinessFacts(DOCS[1]!, { read: async () => ({ parcels: Array(36).fill(row("101")) }) }))!.cut).toBe(false);
+  });
+
+  it("asks for no longer an answer than the llm-service allows", async () => {
+    const service = readFileSync("llm-service/main.py", "utf8");
+    const allowed = Number(/class JsonPromptRequest[\s\S]*?max_tokens: int = Field\([^)]*le=(\d+)/.exec(service)![1]);
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}"));
+    try {
+      await modelBusinessReader.read("anlagenverzeichnis", "x");
+      const sent = fetch.mock.calls.flatMap(([url, init]) => (String(url).endsWith("/json-prompt") ? [JSON.parse(String(init!.body))] : []));
+      expect(sent).toHaveLength(1);
+      expect(sent[0].max_tokens).toBeLessThanOrEqual(allowed);
+      fetch.mockImplementation(async () => new Response('{"detail":"llm output cut off at max_tokens=4096, JSON incomplete"}', { status: 422 }));
+      await expect(modelBusinessReader.read("anlagenverzeichnis", "x")).rejects.toBeInstanceOf(AnswerCutOffError);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it("names documents whose reading failed, and calls none too long by an older reading", async () => {
+    await runBusinessFacts(DOCS[1]!, model);
+    const setCut = (version: number) => db.execute(sql`UPDATE document_business_reading SET facts = facts || ${JSON.stringify({ cut: true, version })}::jsonb WHERE document_id = ${DOCS[1]!}`);
+    await setCut(FACTS_VERSION);
+    expect((await getBusinessProposals({})).notes.join(" ")).toMatch(/Zu lang.*Grundbuch/);
+    await setCut(1);
+    expect((await getBusinessProposals({})).notes).toEqual([]);
+    await readBusinessDocuments();
+    await db.execute(sql`UPDATE document_scan_queue SET status = 'failed' WHERE service = 'business_facts' AND document_id = ${DOCS[1]!}`);
+    expect((await getBusinessProposals({})).notes.join(" ")).toMatch(/Konnte nicht gelesen werden: „Grundbuch“/);
+    await readBusinessDocuments();
+    expect((await getBusinessProposals({})).notes).toEqual([]);
   });
 
   it("remembers what is turned down and keeps to the user's own farms and rights", async () => {

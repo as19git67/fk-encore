@@ -162,6 +162,18 @@ export function businessParts(kind: BusinessSourceKind, text: string): { parts: 
   return { parts: parts.slice(0, MAX_PARTS), cut: parts.length > MAX_PARTS };
 }
 
+/** A passage this short does not hold more rows than one answer does. */
+const SMALLEST_PART = 400;
+
+/** The two halves of a passage whose answer was too long, cut between two rows; null when it is too short for that. */
+export function halves(part: string): [string, string] | null {
+  if (part.length <= SMALLEST_PART) return null;
+  const middle = Math.floor(part.length / 2);
+  const nl = part.lastIndexOf("\n", middle);
+  const at = nl > part.length / 4 ? nl : middle;
+  return [part.slice(0, at), part.slice(at)];
+}
+
 // -----------------------------------------------------------------------
 // Prompt and answer
 // -----------------------------------------------------------------------
@@ -222,8 +234,9 @@ const SPECS: Record<BusinessSourceKind, Spec> = {
   kauf: { name: "Rechnung oder Kaufvertrag eines landwirtschaftlichen Betriebs", lists: [{ key: "assets", of: "nur gekaufte Maschinen, Geräte, Fahrzeuge oder Gebäude. Reparaturen, Wartung, Ersatzteile, Öl, Miete und Arbeitslohn sind keine: dann ist die Liste leer", fields: PURCHASE_FIELDS }] },
 };
 
-const MAX_ROWS = 40;
-export const FACTS_TOKENS = 5000;
+/** Rows of one answer, over all its lists: what fits into the 4096 tokens of a `/json-prompt`. */
+const MAX_ROWS = 36;
+const maxRows = (s: Spec) => Math.floor(MAX_ROWS / s.lists.length);
 
 export const BUSINESS_SYSTEM =
   "Du liest Angaben zu einem land- und forstwirtschaftlichen Betrieb aus deutschen Dokumenten. Du antwortest nur mit JSON. " +
@@ -252,7 +265,7 @@ export function businessSchema(kind: BusinessSourceKind): Record<string, unknown
     properties: {
       ...Object.fromEntries(s.lists.map((l) => [l.key, {
         type: "array",
-        maxItems: MAX_ROWS,
+        maxItems: maxRows(s),
         items: { type: "object", properties: nullable(l.fields), required: Object.keys(l.fields), additionalProperties: false },
       }])),
       ...nullable(s.head ?? {}),
@@ -368,8 +381,8 @@ export function checkBusinessFacts(kind: BusinessSourceKind, raw: unknown, text:
   const rows = spec.lists.flatMap(({ key }) => {
     const list = Array.isArray(answer[key]) ? (answer[key] as unknown[]) : [];
     // A full list may have lost its last rows.
-    if (list.length >= MAX_ROWS) out.cut = true;
-    return list.filter((r): r is Row => !!r && typeof r === "object").slice(0, MAX_ROWS).map((row) => ({ key, row }));
+    if (list.length >= maxRows(spec)) out.cut = true;
+    return list.filter((r): r is Row => !!r && typeof r === "object").slice(0, maxRows(spec)).map((row) => ({ key, row }));
   });
   for (const { key, row } of rows) {
     const r = reader(row, text, haystack);

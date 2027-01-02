@@ -17,18 +17,19 @@ import {
   businessSourceKind,
   checkBusinessFacts,
   EUER_CLUE,
-  FACTS_TOKENS,
   FACTS_VERSION,
   FARM_CATEGORY,
   FARM_LAND,
   FARM_WORD,
+  halves,
   mergeBusinessFacts,
+  NO_FACTS,
   PARCEL_CLUE,
   REGISTER_CLUE,
   type BusinessFacts,
   type BusinessSourceKind,
 } from "./business-facts";
-import { jsonPrompt } from "./llm-client";
+import { AnswerCutOffError, JSON_PROMPT_MAX_TOKENS, jsonPrompt } from "./llm-client";
 import { enqueueDocumentScan, requeueDocument } from "./scan-queue";
 import { loadUserGroupIds, visibleDocumentsWhere } from "./visibility";
 
@@ -41,7 +42,7 @@ export interface BusinessReader {
 }
 
 export const modelBusinessReader: BusinessReader = {
-  read: (kind, text) => jsonPrompt(buildBusinessPrompt(kind, text), BUSINESS_SYSTEM, FACTS_TOKENS, businessSchema(kind)),
+  read: (kind, text) => jsonPrompt(buildBusinessPrompt(kind, text), BUSINESS_SYSTEM, JSON_PROMPT_MAX_TOKENS, businessSchema(kind)),
 };
 
 async function load(documentId: number) {
@@ -51,6 +52,20 @@ async function load(documentId: number) {
     .leftJoin(documentCategories, eq(documentCategories.id, documents.category_id))
     .where(eq(documents.id, documentId));
   return row ? { ...row, kind: businessSourceKind(row.category, row.text ?? "") } : null;
+}
+
+/** Reads one passage; where the answer is full, its two halves, so no row is lost. */
+async function readPart(kind: BusinessSourceKind, part: string, reader: BusinessReader): Promise<BusinessFacts[]> {
+  const split = halves(part);
+  try {
+    const facts = checkBusinessFacts(kind, await reader.read(kind, part), part);
+    // A full answer to a few lines is the model repeating itself, not a long table.
+    if (!facts.cut || !split) return [{ ...facts, cut: false }];
+  } catch (err) {
+    if (!(err instanceof AnswerCutOffError)) throw err;
+    if (!split) return [{ ...NO_FACTS, cut: true }];
+  }
+  return [...await readPart(kind, split[0], reader), ...await readPart(kind, split[1], reader)];
 }
 
 /** Job: `business_facts`. Reads one document and stores what it says. */
@@ -63,7 +78,7 @@ export async function runBusinessFacts(documentId: number, reader: BusinessReade
   if (doc.kind) {
     const split = businessParts(doc.kind, text);
     cut = split.cut;
-    for (const part of split.parts) answers.push(checkBusinessFacts(doc.kind, await reader.read(doc.kind, part), part));
+    for (const part of split.parts) answers.push(...await readPart(doc.kind, part, reader));
   }
   const facts = mergeBusinessFacts(answers, cut, text);
   const row = { source_kind: doc.kind, facts };
@@ -143,16 +158,19 @@ export async function rereadBusinessAfterCategoryChange(documentIds: readonly nu
   )!);
 }
 
-/** Documents the user may see that still wait for their reading. */
-export async function pendingBusinessDocuments(userId: number): Promise<number> {
+/** Documents the user may see whose reading is waiting, and those whose last reading failed. */
+export async function unreadBusinessDocuments(userId: number): Promise<{ pending: number; failed: { id: number; title: string }[] }> {
   const rows = await db
-    .select({ id: documentScanQueue.document_id })
+    .select({ id: documents.id, title: documents.title, filename: documents.original_filename, status: documentScanQueue.status })
     .from(documentScanQueue)
     .innerJoin(documents, eq(documents.id, documentScanQueue.document_id))
     .where(and(
       eq(documentScanQueue.service, "business_facts"),
-      inArray(documentScanQueue.status, ["pending", "processing"]),
+      inArray(documentScanQueue.status, ["pending", "processing", "failed"]),
       visibleDocumentsWhere(userId, await loadUserGroupIds(userId)),
-    ));
-  return rows.length;
+    ))
+    .orderBy(documents.id);
+  const waiting = new Set(rows.filter((r) => r.status !== "failed").map((r) => r.id));
+  const failed = new Map(rows.filter((r) => !waiting.has(r.id)).map((r) => [r.id, { id: r.id, title: r.title || r.filename }]));
+  return { pending: waiting.size, failed: [...failed.values()] };
 }

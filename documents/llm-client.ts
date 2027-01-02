@@ -225,6 +225,17 @@ export interface EmbedResponse {
   dim: number;
 }
 
+/** The most `/json-prompt` answers (`max_tokens` in llm-service/main.py); it turns down a request for more. */
+export const JSON_PROMPT_MAX_TOKENS = 4096;
+
+/** The answer did not fit into `max_tokens`: asking the same again ends the same way, a shorter text may not. */
+export class AnswerCutOffError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AnswerCutOffError";
+  }
+}
+
 class PromptsNotConfiguredError extends Error {
   constructor() {
     super("llm-service: prompts not configured (412)");
@@ -275,6 +286,7 @@ async function fetchJson<T>(
   }
   if (!res.ok) {
     const detail = await safeBody(res);
+    if (res.status === 422 && detail.includes("cut off at max_tokens")) throw new AnswerCutOffError(detail);
     throw new Error(`${method} ${url} returned ${res.status}: ${detail}`);
   }
   return (await res.json()) as T;
