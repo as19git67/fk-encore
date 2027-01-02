@@ -35,9 +35,8 @@ struct LibraryPhotoFullscreenView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .foregroundStyle(.white)
-                            .padding(8)
-                            .background(.black.opacity(0.5), in: Circle())
                     }
+                    .accessibilityLabel("Schließen")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -47,9 +46,8 @@ struct LibraryPhotoFullscreenView: View {
                     } label: {
                         Image(systemName: SyncWording.sendOnceSymbol)
                             .foregroundStyle(.white)
-                            .padding(8)
-                            .background(.black.opacity(0.5), in: Circle())
                     }
+                    .accessibilityLabel(SyncWording.sendOnce)
                     .disabled(currentAsset == nil)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -58,18 +56,25 @@ struct LibraryPhotoFullscreenView: View {
                     } label: {
                         Image(systemName: "info.circle")
                             .foregroundStyle(.white)
-                            .padding(8)
-                            .background(.black.opacity(0.5), in: Circle())
                     }
+                    .accessibilityLabel("Info")
                 }
                 ToolbarItem(placement: .bottomBar) {
                     Text("\(currentIndex + 1) / \(assets.count)")
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.8))
                 }
+                .ownBackground()
             }
+            // The buttons get the toolbar's own look, like the server photo
+            // viewer: iOS 26 wraps each in glass, and a circle of our own
+            // inside it showed as a dark disc in a light capsule. Dark
+            // toolbars keep that glass dark and the glyphs white over the
+            // black backdrop; the page counter is plain text, no capsule.
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbarBackground(.hidden, for: .bottomBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .bottomBar)
             .sheet(isPresented: $showInfo) {
                 if let asset = currentAsset {
                     LibraryPhotoInfoSheet(asset: asset, serverStatus: serverStatus(for: asset))
