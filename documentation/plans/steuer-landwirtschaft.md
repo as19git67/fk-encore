@@ -90,7 +90,10 @@ over (Finanzen › Betriebe, or "Aus Dokumenten" on the farm's page).
 - **Assets** (`assetProposals` in `business-proposals.ts`): one proposal per
   asset across the registers of several years and its invoice; the register
   wins. An invoice up to 800 € net is no asset to register. Without input tax
-  deduction the gross price counts. A missing date or price stays empty and
+  deduction the gross price counts. Where a register prints no cost, it is
+  worked out (`derivedCost`): a full year's write-off over the rate, checked
+  against book value plus write-offs since the acquisition, or the latter
+  alone. It is marked as worked out and chosen only when both agree. A missing date or price stays empty and
   the user adds it.
 - **Parcels** (`parcelProposals`): the land paper gives area and use, the
   lease gives the lessee, the term and the rent. One rent for several parcels

@@ -33,6 +33,9 @@ export interface AssetFact {
   net_cents: number | null;
   rate_bp: number | null;
   disposed_on: string | null;
+  /** Write-off of the register's year and book value at its end: what the cost is worked out from where it is not printed. Absent in readings before version 3. */
+  afa_cents?: number | null;
+  book_cents?: number | null;
 }
 
 export interface ParcelFact {
@@ -62,14 +65,16 @@ export interface BusinessFacts {
   lease: LeaseFact | null;
   /** First month of the Wirtschaftsjahr, when the text prints its dates. */
   fiscal_year_start: number | null;
+  /** Last day of the year a register covers. */
+  period_end?: string | null;
   /** The document is longer than what was read. */
   cut: boolean;
   /** FACTS_VERSION at the time of reading; an older reading is done again. */
   version?: number;
 }
 
-/** Raised when a document would be read differently than before. 2: land in registers, long documents to their end. */
-export const FACTS_VERSION = 2;
+/** Raised when a document would be read differently than before. 2: land in registers, long documents to their end. 3: write-off and book value. */
+export const FACTS_VERSION = 3;
 
 // -----------------------------------------------------------------------
 // Which documents
@@ -166,7 +171,9 @@ const ASSET_FIELDS = {
   acquired_on: "Tag der Anschaffung oder Herstellung",
   cost: "Anschaffungs- oder Herstellungskosten, nicht der Buchwert, nicht die AfA",
   rate: "AfA-Satz in Prozent, z. B. „10 %“",
-  useful_life: "Nutzungsdauer in Jahren, nur die Zahl",
+  useful_life: "Nutzungsdauer in Jahren, nur die Zahl, nicht die Restnutzungsdauer",
+  afa: "AfA (Abschreibung) des Jahres in Euro, nicht die Summe aller Jahre",
+  book_value: "Buchwert (Restwert) am Ende des Jahres",
   disposed_on: "Tag des Abgangs oder Verkaufs",
 };
 const PURCHASE_FIELDS = {
@@ -188,6 +195,9 @@ const LAND_FIELDS = {
   value: "Wert dieser Fläche in Euro: die Anschaffungskosten, sonst der Buchwert; nicht der Wert je Quadratmeter oder Hektar",
   acquired_on: "Tag der Anschaffung, nur wenn gedruckt",
 };
+const REGISTER_FIELDS = {
+  period_end: "Letzter Tag des Jahres, für das das Verzeichnis gilt, als Datum, z. B. „30.06.2024“ oder „31.12.2024“",
+};
 const LEASE_FIELDS = {
   lessor: "Name des Verpächters",
   lessee: "Name des Pächters",
@@ -206,7 +216,7 @@ const SPECS: Record<BusinessSourceKind, Spec> = {
   anlagenverzeichnis: { name: "Anlagenverzeichnis oder Einnahmenüberschussrechnung eines land- und forstwirtschaftlichen Betriebs", lists: [
     { key: "assets", of: "je Wirtschaftsgut einen Eintrag, keine Summen, Zwischensummen oder Überschriften von Gruppen, keine laufenden Einnahmen oder Ausgaben und keine Grundstücke mit eigener Flurstücksnummer", fields: ASSET_FIELDS },
     { key: "parcels", of: "je Grundstück mit Flurstücksnummer einen Eintrag, keine Summen", fields: LAND_FIELDS },
-  ] },
+  ], head: REGISTER_FIELDS },
   pachtvertrag: { name: "Pachtvertrag über land- oder forstwirtschaftliche Flächen", lists: [{ key: "parcels", of: "je verpachtetem Flurstück einen Eintrag", fields: PARCEL_FIELDS }], head: LEASE_FIELDS },
   grundbesitz: { name: "Unterlage zu Grundstücken, z. B. Grundbuchauszug, Grundsteuerbescheid oder Flächenverzeichnis", lists: [{ key: "parcels", of: "je Flurstück einen Eintrag", fields: PARCEL_FIELDS }] },
   kauf: { name: "Rechnung oder Kaufvertrag eines landwirtschaftlichen Betriebs", lists: [{ key: "assets", of: "nur gekaufte Maschinen, Geräte, Fahrzeuge oder Gebäude. Reparaturen, Wartung, Ersatzteile, Öl, Miete und Arbeitslohn sind keine: dann ist die Liste leer", fields: PURCHASE_FIELDS }] },
@@ -367,12 +377,16 @@ export function checkBusinessFacts(kind: BusinessSourceKind, raw: unknown, text:
       const name = r.printed("name");
       const cost = r.amount("cost");
       const acquired = r.date("acquired_on");
-      // A heading of a group or a sum has neither.
-      if (!name || !/[a-zäöü]{3}/i.test(name) || (cost === null && acquired === null)) continue;
+      const afa = r.amount("afa");
+      const book = r.amount("book_value");
+      // A heading of a group has none of them, a sum only amounts.
+      if (!name || !/[a-zäöü]{3}/i.test(name) || /^(?:(?:zwischen|gesamt|end)?summen?|gesamt|insgesamt|übertrag)\b/i.test(name)) continue;
+      if (cost === null && acquired === null && afa === null) continue;
       const net = r.amount("net");
       out.assets.push({
         name, kind: assetKindOf(name), acquired_on: acquired, cost_cents: cost ?? net, net_cents: cost !== null && net !== null && net < cost ? net : null,
         rate_bp: rateOf(r), disposed_on: r.date("disposed_on"),
+        ...(kind === "anlagenverzeichnis" ? { afa_cents: afa, book_cents: book } : {}),
       });
     } else {
       const flurstueck = r.number("flurstueck");
@@ -391,7 +405,8 @@ export function checkBusinessFacts(kind: BusinessSourceKind, raw: unknown, text:
   }
   // Land the model listed twice, as an asset and as a parcel, is the parcel.
   out.assets = out.assets.filter((a) => a.kind !== "flaeche" || !out.parcels.some((p) => new RegExp(`(?<![\\d/])${p.flurstueck}(?![\\d/])`).test(a.name)));
-  if (spec.head) {
+  if (kind === "anlagenverzeichnis") out.period_end = reader(answer, text, haystack).date("period_end");
+  if (kind === "pachtvertrag") {
     const r = reader(answer, text, haystack);
     const lease: LeaseFact = { lessor: r.printed("lessor"), lessee: r.printed("lessee"), from: r.date("from"), to: r.date("to"), rent_cents: r.amount("rent") };
     if (Object.values(lease).some((v) => v !== null)) out.lease = lease;
@@ -408,6 +423,7 @@ export function mergeBusinessFacts(parts: readonly BusinessFacts[], cut: boolean
     parcels: parts.flatMap((p) => p.parcels),
     lease: leases.length ? { lessor: first("lessor"), lessee: first("lessee"), from: first("from"), to: first("to"), rent_cents: first("rent_cents") } : null,
     fiscal_year_start: printedYearStart(text),
+    period_end: parts.find((p) => p.period_end)?.period_end ?? null,
     cut: cut || parts.some((p) => p.cut),
     version: FACTS_VERSION,
   };
