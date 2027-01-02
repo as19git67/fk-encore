@@ -54,7 +54,7 @@
     "hyphen": "^1.14.1",
     "jszip": "^3.10.2",
     "lib-fints": "^1.7.0",
-    "marked": "^18.4.2",
+    "marked": "^18.4.5",
     "nodemailer": "^10.6.5",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "6.5.438",
