@@ -16,7 +16,9 @@ import {
   businessSchema,
   businessSourceKind,
   checkBusinessFacts,
+  EUER_CLUE,
   FACTS_TOKENS,
+  FACTS_VERSION,
   FARM_CATEGORY,
   FARM_LAND,
   FARM_WORD,
@@ -94,17 +96,18 @@ export async function queueBusinessFacts(documentId: number): Promise<boolean> {
 /** In a category of the farm. */
 export const farmCategoryWhere = (): SQL => or(eq(documentCategories.slug, FARM_CATEGORY), ilike(documentCategories.slug, `${FARM_CATEGORY}-%`))!;
 
-/** Queues the documents `where` finds that were never read, or read as another kind than they are now. */
+/** Queues the documents `where` finds that were never read, read as another kind than they are now, or by an older version. */
 async function queueOutdated(where: SQL): Promise<number> {
   const rows = await db
-    .select({ id: documents.id, text: documents.extracted_text, category: documentCategories.slug, read: documentBusinessReading.document_id, storedKind: documentBusinessReading.source_kind })
+    .select({ id: documents.id, text: documents.extracted_text, category: documentCategories.slug, read: documentBusinessReading.document_id, storedKind: documentBusinessReading.source_kind, facts: documentBusinessReading.facts })
     .from(documents)
     .leftJoin(documentCategories, eq(documentCategories.id, documents.category_id))
     .leftJoin(documentBusinessReading, eq(documentBusinessReading.document_id, documents.id))
     .where(where);
   const due = rows.filter((r) => {
     const kind = businessSourceKind(r.category, r.text ?? "");
-    return r.read === null ? kind !== null : r.storedKind !== kind;
+    if (r.read === null) return kind !== null;
+    return r.storedKind !== kind || (kind !== null && (r.facts?.version ?? 1) < FACTS_VERSION);
   });
   for (const r of due) await requeueDocument(r.id, ["business_facts"], BUSINESS_FACTS_PRIORITY);
   return due.length;
@@ -121,6 +124,7 @@ export async function queueUnreadBusinessDocuments(userId: number): Promise<numb
       farmCategoryWhere(),
       and(sql`${text} ~* ${REGISTER_CLUE}`, sql`${text} ~* ${FARM_WORD}`),
       and(sql`${text} ~* ${PARCEL_CLUE}`, sql`${text} ~* ${FARM_LAND}`),
+      and(sql`${text} ~* ${EUER_CLUE}`, sql`${text} ~* ${PARCEL_CLUE}`, sql`${text} ~* ${FARM_WORD}`),
     ),
   )!);
 }

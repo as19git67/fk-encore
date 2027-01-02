@@ -123,6 +123,7 @@ function parcelFacts(p: BusinessParcelProposal): string {
     p.lease_from && `ab ${day(p.lease_from)}`,
     p.lease_to && `bis ${day(p.lease_to)}`,
     p.annual_rent_cents !== null && `${money(p.annual_rent_cents)} im Jahr`,
+    p.value_cents !== null && `Wert ${money(p.value_cents)}${p.acquisition_date ? `, angeschafft ${day(p.acquisition_date)}` : ''}`,
   ].filter(Boolean).join(' · ')
   return p.parcel_id === null ? facts : `Schon eingetragen, wird ergänzt: ${facts}`
 }
@@ -196,7 +197,7 @@ const shown = (s: readonly BusinessProposalSource[]) => s.slice(0, MAX_SOURCES)
         Neue Vorschläge erscheinen hier von selbst. Du kannst den Dialog schließen und später weitermachen.
       </p>
       <p v-if="!loading && isEmpty && data?.pending === 0" class="hint">
-        Keine neuen Vorschläge. Gelesen werden Anlagenverzeichnisse (auch Anlage AVEÜR), Pachtverträge, Grundbuchauszüge und
+        Keine neuen Vorschläge. Gelesen werden Anlagenverzeichnisse (auch Anlage AVEÜR und Einnahmenüberschussrechnungen), Pachtverträge, Grundbuchauszüge und
         andere Unterlagen mit Flurstücken sowie Rechnungen für Maschinen aus der Kategorie „Landwirtschaft“.
         Was schon eingetragen ist, wird nicht noch einmal vorgeschlagen.
       </p>

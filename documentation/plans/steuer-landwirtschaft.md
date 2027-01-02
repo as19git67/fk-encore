@@ -81,7 +81,12 @@ over (Finanzen › Betriebe, or "Aus Dokumenten" on the farm's page).
   leases, land papers (Grundbuch, Grundsteuer, notices that list parcels) and
   invoices of the farm. The model reads, the rules keep only what the text
   prints. Documents are read when the user opens the dialog, later ones right
-  after their classification.
+  after their classification. A long document is read in parts to its end (up
+  to 40). `FACTS_VERSION` makes older readings due again.
+- **Land in a register or Einnahmenüberschussrechnung**: read parcel by parcel
+  ("Flurstück", "Flst.", "Fl.Nr.", "Flurnummer") with its value. With a date the
+  value becomes a fixed asset "Grund und Boden" linked to the parcel; without
+  one it is a note on the parcel, as no date is made up.
 - **Assets** (`assetProposals` in `business-proposals.ts`): one proposal per
   asset across the registers of several years and its invoice; the register
   wins. An invoice up to 800 € net is no asset to register. Without input tax

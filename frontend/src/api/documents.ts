@@ -1524,6 +1524,9 @@ export interface BusinessParcelProposal {
   lease_from: string | null
   lease_to: string | null
   annual_rent_cents: number | null
+  /** Its value in the register: an asset of its own, or a note while no date is printed. */
+  value_cents: number | null
+  acquisition_date: string | null
   sure: boolean
   notes: string[]
   sources: BusinessProposalSource[]
