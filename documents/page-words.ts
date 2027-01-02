@@ -324,3 +324,32 @@ function matchPhrase(words: readonly StoredWord[], i: number, phrase: readonly s
   }
   return i + phrase.length - 1;
 }
+
+// ── lines ─────────────────────────────────────────────────────────────────
+
+/**
+ * The text as it stands on the page: the words of one printed line in one
+ * line, a wide gap as three spaces. The text of a scan may come in another
+ * order, with the amounts of a table's row before its name; here a row stays
+ * whole.
+ */
+export function printedLines(pages: readonly PageWords[]): string {
+  return pages.map((page) => {
+    const lines: { middle: number; words: StoredWord[] }[] = [];
+    const middle = (w: StoredWord) => (w.top + w.bottom) / 2;
+    for (const w of [...page.words].sort((a, b) => middle(a) - middle(b))) {
+      const line = lines.at(-1);
+      if (line && middle(w) - line.middle <= (w.bottom - w.top) / 2) {
+        line.middle = (line.middle * line.words.length + middle(w)) / (line.words.length + 1);
+        line.words.push(w);
+      } else lines.push({ middle: middle(w), words: [w] });
+    }
+    return lines.map(({ words }) => {
+      words.sort((a, b) => a.left - b.left);
+      return words.map((w, i) => {
+        const before = words[i - 1];
+        return (before ? (w.left - before.right > (w.bottom - w.top) * 1.2 ? "   " : " ") : "") + w.text;
+      }).join("");
+    }).join("\n");
+  }).join("\n\n");
+}

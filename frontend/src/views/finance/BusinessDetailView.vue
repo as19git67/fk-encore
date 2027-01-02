@@ -735,7 +735,7 @@ async function removeParcel(p: BusinessParcel) {
             <Column field="name" header="Anlagegut">
               <template #body="{ data: a }">
                 <span class="cell-name">{{ a.name }}</span>
-                <span class="cell-sub">{{ assetKindLabel(a.kind) }}<template v-if="a.disposal_date"> · verkauft {{ fmtDate(a.disposal_date) }}</template></span>
+                <span class="cell-sub">{{ assetKindLabel(a.kind) }}<template v-if="a.disposal_date"> · abgegangen {{ fmtDate(a.disposal_date) }}</template></span>
               </template>
             </Column>
             <Column header="Anschaffung" class="col-num">
@@ -756,7 +756,7 @@ async function removeParcel(p: BusinessParcel) {
             <Column :header="`Buchwert ${data.period.label}`" class="col-num">
               <template #body="{ data: a }">
                 <span class="cell-name">{{ money(a.depreciation.book_value) }}</span>
-                <span v-if="a.depreciation.disposal_result !== null" class="cell-sub">Veräußerung {{ money(a.depreciation.disposal_result) }}</span>
+                <span v-if="a.depreciation.disposal_result !== null" class="cell-sub">Gewinn/Verlust beim Abgang {{ money(a.depreciation.disposal_result) }}</span>
               </template>
             </Column>
             <Column class="col-actions">
@@ -957,7 +957,9 @@ async function removeParcel(p: BusinessParcel) {
           v-if="data.parcels.length === 0"
           icon="pi pi-map"
           title="Noch keine Fläche"
-          message="Flurstücke mit Gemarkung, Größe, Nutzung, Pächter und Jahrespacht."
+          :message="landAssets.length > 1
+            ? 'Grund und Boden unter „Anlagegüter“ hält nur den Wert. Hier kommen die Flurstücke dazu: „Aus Dokumenten“ schlägt sie vor und verknüpft sie mit dem Anlagegut.'
+            : 'Flurstücke mit Gemarkung, Größe, Nutzung, Pächter und Jahrespacht.'"
         />
         <ScrollX v-else>
           <DataTable :value="data.parcels" size="small" data-key="id" class="parcels-table">
@@ -1175,8 +1177,8 @@ async function removeParcel(p: BusinessParcel) {
         <DatePicker id="a-start" v-model="assetForm.afa_start_date" date-format="dd.mm.yy" show-icon fluid show-clear />
       </div>
       <div class="field-row">
-        <div class="field"><label for="a-disposal">Veräußert am</label><DatePicker id="a-disposal" v-model="assetForm.disposal_date" date-format="dd.mm.yy" show-icon fluid show-clear /></div>
-        <div class="field"><label for="a-proceeds">Erlös</label><InputNumber id="a-proceeds" v-model="assetForm.disposal_proceeds" mode="currency" currency="EUR" locale="de-DE" :min="0" :disabled="!assetForm.disposal_date" /></div>
+        <div class="field"><label for="a-disposal">Abgang am (verkauft, verschenkt, entsorgt)</label><DatePicker id="a-disposal" v-model="assetForm.disposal_date" date-format="dd.mm.yy" show-icon fluid show-clear /></div>
+        <div class="field"><label for="a-proceeds">Erlös, beim Verschenken der aktuelle Wert</label><InputNumber id="a-proceeds" v-model="assetForm.disposal_proceeds" mode="currency" currency="EUR" locale="de-DE" :min="0" :disabled="!assetForm.disposal_date" /></div>
       </div>
       <div class="field"><label for="a-notes">Notizen</label><Textarea id="a-notes" v-model="assetForm.notes" rows="2" auto-resize /></div>
       <template #footer>
@@ -1198,7 +1200,7 @@ async function removeParcel(p: BusinessParcel) {
         <Column header="AfA" class="col-num"><template #body="{ data: r }">{{ money(r.afa) }}</template></Column>
         <Column header="kumuliert" class="col-num"><template #body="{ data: r }">{{ money(r.accumulated) }}</template></Column>
         <Column header="Buchwert" class="col-num">
-          <template #body="{ data: r }">{{ money(r.book_value) }}<span v-if="r.disposal_result !== null" class="cell-sub">Veräußerung {{ money(r.disposal_result) }}</span></template>
+          <template #body="{ data: r }">{{ money(r.book_value) }}<span v-if="r.disposal_result !== null" class="cell-sub">Gewinn/Verlust beim Abgang {{ money(r.disposal_result) }}</span></template>
         </Column>
       </DataTable>
       <template #footer>

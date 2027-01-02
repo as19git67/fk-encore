@@ -128,6 +128,19 @@ function parcelFacts(p: BusinessParcelProposal): string {
   return p.parcel_id === null ? facts : `Schon eingetragen, wird ergänzt: ${facts}`
 }
 
+/** A register prints no Gemarkung for dozens of parcels: one entry for all of them. */
+const sharedGemarkung = ref('')
+const withoutGemarkung = computed(() => (data.value?.parcels ?? []).filter((p) => p.gemarkung === null))
+function applyGemarkung() {
+  const name = sharedGemarkung.value.trim()
+  if (!name) return
+  for (const p of withoutGemarkung.value) {
+    const c = choices.value[p.key]!
+    c.take = true
+    if (!c.gemarkung.trim()) c.gemarkung = name
+  }
+}
+
 const isEmpty = computed(() => !!data.value && !data.value.farm && !data.value.assets.length && !data.value.parcels.length)
 
 const chosenAssets = computed(() => (data.value?.assets ?? []).filter((a) => choices.value[a.key]?.take))
@@ -257,6 +270,13 @@ const shown = (s: readonly BusinessProposalSource[]) => s.slice(0, MAX_SOURCES)
 
         <section v-if="data.parcels.length" class="group">
           <h3>Flächen</h3>
+          <form v-if="withoutGemarkung.length > 1" class="missing shared" @submit.prevent="applyGemarkung">
+            <div class="field">
+              <label for="gemarkung-alle">Gemarkung für {{ withoutGemarkung.length }} Flächen ohne Angabe</label>
+              <InputText id="gemarkung-alle" v-model="sharedGemarkung" />
+            </div>
+            <Button type="submit" label="Eintragen und auswählen" size="small" outlined :disabled="!sharedGemarkung.trim()" />
+          </form>
           <div v-for="p in data.parcels" :key="p.key" class="row">
             <Checkbox v-model="choices[p.key]!.take" :input-id="`take-${p.key}`" binary />
             <div class="row-body">
@@ -346,6 +366,13 @@ const shown = (s: readonly BusinessProposalSource[]) => s.slice(0, MAX_SOURCES)
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
   gap: var(--space-3);
+}
+.shared {
+  align-items: end;
+  justify-items: start;
+}
+.shared .field {
+  width: 100%;
 }
 .field {
   display: flex;

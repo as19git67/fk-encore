@@ -30,6 +30,8 @@ import {
   type BusinessSourceKind,
 } from "./business-facts";
 import { AnswerCutOffError, JSON_PROMPT_MAX_TOKENS, jsonPrompt } from "./llm-client";
+import { printedLines } from "./page-words";
+import { loadPageWords } from "./page-words-store";
 import { enqueueDocumentScan, requeueDocument } from "./scan-queue";
 import { loadUserGroupIds, visibleDocumentsWhere } from "./visibility";
 
@@ -72,7 +74,8 @@ async function readPart(kind: BusinessSourceKind, part: string, reader: Business
 export async function runBusinessFacts(documentId: number, reader: BusinessReader = modelBusinessReader): Promise<BusinessFacts | null> {
   const doc = await load(documentId);
   if (!doc) return null;
-  const text = doc.text ?? "";
+  // The rows of a register only hold together as they are printed.
+  const text = (doc.kind === "anlagenverzeichnis" && printedLines(await loadPageWords(documentId))) || (doc.text ?? "");
   const answers: BusinessFacts[] = [];
   let cut = false;
   if (doc.kind) {

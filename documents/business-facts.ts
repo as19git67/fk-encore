@@ -73,8 +73,8 @@ export interface BusinessFacts {
   version?: number;
 }
 
-/** Raised when a document would be read differently than before. 2: land in registers, long documents to their end. 3: write-off and book value. */
-export const FACTS_VERSION = 3;
+/** Raised when a document would be read differently than before. 2: land in registers, long documents to their end. 3: write-off and book value. 4: registers of a scanned profit statement (dates as month/year, codes). */
+export const FACTS_VERSION = 4;
 
 // -----------------------------------------------------------------------
 // Which documents
@@ -86,14 +86,14 @@ export const FARM_CATEGORY = "landwirtschaft";
 export const REGISTER_CLUE = "anlagenverzeichnis|anlagenspiegel|ave(ü|ue)r|abschreibungs(verzeichnis|plan|liste)|verzeichnis der anlageg(ü|ue)ter";
 /** Profit statement with its annexes: a register of the farm when it lies with the farm or lists parcels. */
 export const EUER_CLUE = "einnahmen-? ?(ü|ue)berschu(ss|ß)-? ?rechnung|einnahmen-? ?/ ?ausgaben-? ?rechnung|entwicklung des anlageverm(ö|oe)gens";
-/** Some states print "Fl.Nr." or "Flurnummer" for the Flurstück. */
-export const PARCEL_CLUE = "flurst(ü|ue)ck|flst\\.?|fl\\.? ?-?st\\.|fl\\.? ?-?nr|flurnr|flurnummer|flur-nr";
+/** Some states print "Fl.Nr." or "Flurnummer" for the Flurstück; a scan reads the l as a capital I. */
+export const PARCEL_CLUE = "flurst(ü|ue)ck|flst\\.?|fl\\.? ?-?st\\.|f[li]\\.? ?-?nr|flurnr|flurnummer|flur-nr";
 /** The form of the Grundsteuererklärung prints "Land- und Forstwirtschaft" for a house too: only the land's use counts. */
 export const FARM_LAND = "ackerland|ackerfl(ä|ae)che|gr(ü|ue)nland|landwirtschaftsfl(ä|ae)che|waldfl(ä|ae)che|landwirtschaftlich genutzt";
 export const FARM_WORD = "forstwirtschaft|landwirtschaft";
 const LEASE_CLUE = "pachtvertrag|verp(ä|ae)chter|pachtverh(ä|ae)ltnis";
 const PURCHASE_CLUE = "kaufvertrag|kaufpreis|rechnung|lieferschein";
-const MACHINE = "traktor|schlepper|m(ä|ae)hdrescher|anh(ä|ae)nger|kipper|pflug|egge|frontlader|ballenpresse|m(ä|ae)hwerk|g(ü|ue)llefass|spritze|holzspalter|seilwinde|motors(ä|ae)ge|teleskoplader|hoflader|s(ä|ae)maschine|heuwender|schwader|miststreuer";
+const MACHINE = "traktor|schlepper|m(ä|ae)hdrescher|h(ä|ae)nger|kipper|pflug|egge|frontlader|ballenpresse|m(ä|ae)hwerk|g(ü|ue)llefass|spritze|holzspalter|seilwinde|motors(ä|ae)ge|teleskoplader|hoflader|s(ä|ae)maschine|heuwender|schwader|miststreuer";
 
 const has = (clue: string, text: string) => new RegExp(clue, "i").test(text);
 
@@ -122,6 +122,8 @@ const PART = 3000;
 const MAX_PARTS = 40;
 /** What stands around a clue: the rows of a table, the sentence of a contract. */
 const AROUND = 700;
+/** A page of a register names its columns once, at its top. */
+const AROUND_REGISTER = 1500;
 
 const PART_CLUE: Record<BusinessSourceKind, string> = {
   anlagenverzeichnis: `${REGISTER_CLUE}|${PARCEL_CLUE}|entwicklung des anlageverm(ö|oe)gens|anschaffung|nutzungsdauer|buchwert|grund und boden`,
@@ -130,13 +132,28 @@ const PART_CLUE: Record<BusinessSourceKind, string> = {
   kauf: `${MACHINE}|gesamtbetrag|rechnungsbetrag|kaufpreis`,
 };
 
+/** Where a row of a register or list begins: at its inventory number or its Flurstück. */
+const ROW_START = /\n(?=\s*(?:\d{4,6}\s+(?=[A-ZÄÖÜ])|flurst(?:ü|ue)ck|flst|f[li]\.?\s?-?(?:st|nr)))/gi;
+
+/** The last place between `from` and `to` where a row begins, else where a line ends; a row spans several lines in a scan. */
+function rowBreak(text: string, from: number, to: number): number | null {
+  const start = Math.ceil(from);
+  const last = [...text.slice(start, to).matchAll(ROW_START)].at(-1);
+  if (last) return start + last.index;
+  const nl = text.lastIndexOf("\n", to);
+  return nl > from ? nl : null;
+}
+
 /** The passages to read, each answered on its own; a lease also starts with its beginning, where the parties stand. */
 export function businessParts(kind: BusinessSourceKind, text: string): { parts: string[]; cut: boolean } {
   if (text.length <= PART) return { parts: [text], cut: false };
   const spans: [number, number][] = kind === "grundbesitz" ? [] : [[0, 2000]];
+  const around = kind === "anlagenverzeichnis" ? AROUND_REGISTER : AROUND;
   for (const m of text.matchAll(new RegExp(PART_CLUE[kind], "gi"))) {
-    const from = Math.max(0, m.index - AROUND);
-    const to = Math.min(text.length, m.index + AROUND);
+    // Whole lines: half a row of a table would be read as a row.
+    const from = m.index <= around ? 0 : text.lastIndexOf("\n", m.index - around) + 1 || m.index - around;
+    const end = text.indexOf("\n", m.index + around);
+    const to = end < 0 || end > m.index + 2 * around ? Math.min(text.length, m.index + around) : end;
     const last = spans.at(-1);
     if (last && from <= last[1]) last[1] = Math.max(last[1], to);
     else spans.push([from, to]);
@@ -145,9 +162,7 @@ export function businessParts(kind: BusinessSourceKind, text: string): { parts: 
     const out: string[] = [];
     for (let at = from; at < to;) {
       let end = Math.min(to, at + PART);
-      // Between two rows, not inside one.
-      const nl = end < to ? text.lastIndexOf("\n", end) : -1;
-      if (nl > at + PART / 2) end = nl;
+      if (end < to) end = rowBreak(text, at + PART / 2, end) ?? end;
       out.push(text.slice(at, end));
       at = end;
     }
@@ -169,8 +184,7 @@ const SMALLEST_PART = 400;
 export function halves(part: string): [string, string] | null {
   if (part.length <= SMALLEST_PART) return null;
   const middle = Math.floor(part.length / 2);
-  const nl = part.lastIndexOf("\n", middle);
-  const at = nl > part.length / 4 ? nl : middle;
+  const at = rowBreak(part, part.length / 4, middle) ?? middle;
   return [part.slice(0, at), part.slice(at)];
 }
 
@@ -180,10 +194,10 @@ export function halves(part: string): [string, string] | null {
 
 const ASSET_FIELDS = {
   name: "Bezeichnung des Wirtschaftsguts wie gedruckt, z. B. „Traktor Muster 500“ oder „Maschinenhalle“",
-  acquired_on: "Tag der Anschaffung oder Herstellung",
-  cost: "Anschaffungs- oder Herstellungskosten, nicht der Buchwert, nicht die AfA",
+  acquired_on: "Tag der Anschaffung oder Herstellung, auch nur Monat und Jahr wie „04/13“",
+  cost: "Anschaffungs- oder Herstellungskosten, nicht der Buchwert, nicht die AfA; null, wenn nur Buchwerte dastehen",
   rate: "AfA-Satz in Prozent, z. B. „10 %“",
-  useful_life: "Nutzungsdauer in Jahren, nur die Zahl, nicht die Restnutzungsdauer",
+  useful_life: "Nutzungsdauer in Jahren, nur die Zahl, nicht die Restnutzungsdauer. Unter „Art ND“ steht davor die Art der AfA",
   afa: "AfA (Abschreibung) des Jahres in Euro, nicht die Summe aller Jahre",
   book_value: "Buchwert (Restwert) am Ende des Jahres",
   disposed_on: "Tag des Abgangs oder Verkaufs",
@@ -195,17 +209,17 @@ const PURCHASE_FIELDS = {
   net: "sein Preis ohne Umsatzsteuer, nur wenn gedruckt",
 };
 const PARCEL_FIELDS = {
-  gemarkung: "Gemarkung",
+  gemarkung: "Gemarkung, nur wenn sie so genannt ist; der Name eines Feldes oder einer Straße ist keine",
   flur: "Nummer der Flur, nur wenn sie neben der Nummer des Flurstücks gedruckt ist",
   flurstueck: "Nummer des Flurstücks, auch „Flst.“, „Fl.Nr.“ oder „Flurnummer“ genannt, z. B. „123/4“",
   area: "Fläche mit Einheit wie gedruckt, z. B. „1,2345 ha“, „12.345 m²“ oder „1 ha 23 a 45 m²“",
   area_unit: "Einheit der Fläche, wenn sie nur in der Überschrift der Spalte steht, z. B. „ha“, „qm“ oder „ha a qm“",
-  usage: "Nutzung wie gedruckt, z. B. „Ackerland“, „Grünland“, „Wald“, „Gebäude- und Freifläche“",
+  usage: "Nutzung wie gedruckt, z. B. „Ackerland“, „Grünland“, „Wald“, „Gebäude- und Freifläche“, auch nur das Kürzel hinter dem Namen, z. B. „A“ oder „HF“",
 };
 const LAND_FIELDS = {
   ...PARCEL_FIELDS,
   value: "Wert dieser Fläche in Euro: die Anschaffungskosten, sonst der Buchwert; nicht der Wert je Quadratmeter oder Hektar",
-  acquired_on: "Tag der Anschaffung, nur wenn gedruckt",
+  acquired_on: "Tag der Anschaffung, nur wenn gedruckt, auch nur Monat und Jahr wie „04/13“",
 };
 const REGISTER_FIELDS = {
   period_end: "Letzter Tag des Jahres, für das das Verzeichnis gilt, als Datum, z. B. „30.06.2024“ oder „31.12.2024“",
@@ -308,6 +322,8 @@ export function areaUnder(printed: string, heading: string | null): number | nul
 
 export function usageOf(printed: string | null): ParcelUsage | null {
   if (!printed) return null;
+  const code = ({ a: "acker", gr: "gruenland", gl: "gruenland", hf: "hof" } as Record<string, ParcelUsage>)[printed.trim().toLowerCase()];
+  if (code) return code;
   if (/acker/i.test(printed)) return "acker";
   if (/gr(ü|ue)nland|wiese|weide/i.test(printed)) return "gruenland";
   if (/wald|forst|holzung/i.test(printed)) return "wald";
@@ -318,7 +334,7 @@ export function usageOf(printed: string | null): ParcelUsage | null {
 /** The asset's kind by its name: a Maschinenhalle is a building, a field is land. */
 export function assetKindOf(name: string): BusinessAssetKind {
   if (/photovoltaik|solar|\bpv\b/i.test(name)) return "pv_anlage";
-  if (/halle|stall(?!besen)|scheune|schuppen|geb(ä|ae)ude|remise|wohnhaus/i.test(name)) return "gebaeude";
+  if (/halle|stall(?!besen)|scheune|schuppen|geb(ä|ae)ude|remise|garage|wohnhaus/i.test(name)) return "gebaeude";
   if (/grund und boden|acker(?!schlepper)|wiese|wald(?!schlepper)|gr(ü|ue)nland|flurst|grundst(ü|ue)ck/i.test(name)) return "flaeche";
   if (has(`${MACHINE}|maschine|ger(ä|ae)t|lader|presse`, name)) return "maschine";
   return "sonstiges";
@@ -326,8 +342,33 @@ export function assetKindOf(name: string): BusinessAssetKind {
 
 type Row = Record<string, unknown>;
 
+/** Names of the groups of a register, which print the sum of their rows. */
+const GROUP = /^(?:\d+\s+)?(?:wirtschaftsgeb(?:ä|ae)ude|(?:betriebs)?geb(?:ä|ae)ude|technische anlagen(?: und maschinen)?|maschinen(?: und ger(?:ä|ae)te)?|betriebsvorrichtungen|fuhrpark|grund und boden|grundst(?:ü|ue)cke.*|(?:sach)?anlageverm(?:ö|oe)gen)$/i;
+
+/**
+ * "04/13" in a register as the first of that month. A scan reads the slash as
+ * a 1, an I or not at all ("04113", "0413"). The century is the last one the
+ * year fits before the register's own year.
+ */
+export function monthDate(printed: string, until: number): string | null {
+  const m = /^\s*(0?[1-9]|1[0-2])\s*[/.]\s*(\d{4}|\d{2})\s*$/.exec(printed) ?? /^\s*(0[1-9]|1[0-2])[1Il|]?(\d{2})\s*$/.exec(printed);
+  if (!m) return null;
+  let year = Number(m[2]);
+  if (m[2]!.length === 2) {
+    year += Math.floor(until / 100) * 100;
+    if (year > until) year -= 100;
+  }
+  return year >= 1900 && year <= until ? `${year}-${m[1]!.padStart(2, "0")}-01` : null;
+}
+
+/** A month the text prints, also where its slash was misread. */
+function monthPrinted(month: string, text: string): boolean {
+  const [y, m] = [month.slice(0, 4), month.slice(5, 7)];
+  return new RegExp(`(?<![\\d.,/])(?:${m}|${m.replace(/^0/, "")}(?=[/.]))\\s*[/.1Il|]?\\s*(?:${y}|${y.slice(2)})(?![\\d.,/])`).test(text);
+}
+
 /** Reads the values of one object, each only as the text prints it. */
-function reader(row: Row, text: string, haystack: string) {
+function reader(row: Row, text: string, haystack: string, until = new Date().getUTCFullYear()) {
   const read = (k: string): string | null => {
     const v = row[k];
     const s = typeof v === "string" ? v.trim().replace(/\s+/g, " ") : "";
@@ -339,6 +380,14 @@ function reader(row: Row, text: string, haystack: string) {
   };
   return {
     printed,
+    /** A date of a register, which may print the month only. */
+    month: (k: string): string | null => {
+      const s = read(k);
+      if (s === null) return null;
+      const whole = printed(k) === null ? null : parsePrintedDate(s);
+      const month = whole ? null : monthDate(s, until);
+      return whole ?? (month && monthPrinted(month, text) ? month : null);
+    },
     date: (k: string): string | null => {
       const s = printed(k);
       return s === null ? null : parsePrintedDate(s);
@@ -352,7 +401,7 @@ function reader(row: Row, text: string, haystack: string) {
     },
     /** A number of its own, not the tail of a longer one. */
     number: (k: string): string | null => {
-      const s = read(k)?.replace(/^(?:(?:flurst(?:ü|ue)ck(?:snummer)?|flurnummer|flur|flst|fl|st|nr)[.\s-]*)+/i, "").replace(/\s*\/\s*/g, "/") ?? null;
+      const s = read(k)?.replace(/^(?:(?:flurst(?:ü|ue)ck(?:snummer)?|flurnummer|flur|flst|f[li]|st|nr)[.\s-]*)+/i, "").replace(/\s*\/\s*/g, "/") ?? null;
       if (s === null || !/^\d{1,6}(?:\/\d{1,5})?$/.test(s)) return null;
       const pattern = s.replace("/", "\\s*/\\s*");
       return new RegExp(`(?<![\\d/.,])${pattern}(?!\\d|\\s*/\\s*\\d|[.,]\\d)`).test(text) ? s : null;
@@ -366,8 +415,10 @@ function rateOf(r: ReturnType<typeof reader>): number | null {
     const bp = Number(pct[1]) * 100 + Number((pct[2] ?? "").padEnd(2, "0"));
     return bp > 0 ? bp : null;
   }
-  const years = Number(/^(\d{1,3})\s*(?:Jahre?|J\.?)?$/i.exec(r.printed("useful_life") ?? "")?.[1] ?? NaN);
-  return years >= 1 && years <= 100 ? Math.round(10_000 / years) : null;
+  const years = Number(/^(?:\d\s+)?(\d{1,3})\s*(?:Jahre?|J\.?)?$/i.exec(r.printed("useful_life") ?? "")?.[1] ?? NaN);
+  // "1 50" under "Art ND" is the kind of AfA and 50 years; a scan runs them together as "150".
+  const own = years > 100 ? years % 100 : years;
+  return own >= 1 ? Math.round(10_000 / own) : null;
 }
 
 export const NO_FACTS: BusinessFacts = { assets: [], parcels: [], lease: null, fiscal_year_start: null, cut: false };
@@ -378,6 +429,9 @@ export function checkBusinessFacts(kind: BusinessSourceKind, raw: unknown, text:
   const haystack = bare(text);
   const spec = SPECS[kind];
   const out: BusinessFacts = { ...NO_FACTS, assets: [], parcels: [] };
+  const register = kind === "anlagenverzeichnis";
+  if (register) out.period_end = reader(answer, text, haystack).date("period_end");
+  const until = out.period_end ? Number(out.period_end.slice(0, 4)) : undefined;
   const rows = spec.lists.flatMap(({ key }) => {
     const list = Array.isArray(answer[key]) ? (answer[key] as unknown[]) : [];
     // A full list may have lost its last rows.
@@ -385,21 +439,26 @@ export function checkBusinessFacts(kind: BusinessSourceKind, raw: unknown, text:
     return list.filter((r): r is Row => !!r && typeof r === "object").slice(0, maxRows(spec)).map((row) => ({ key, row }));
   });
   for (const { key, row } of rows) {
-    const r = reader(row, text, haystack);
+    const r = reader(row, text, haystack, until);
+    const acquired = register ? r.month("acquired_on") : r.date("acquired_on");
     if (key === "assets") {
-      const name = r.printed("name");
-      const cost = r.amount("cost");
-      const acquired = r.date("acquired_on");
+      const name = r.printed("name")?.replace(/^\d{1,6}\s+(?=[a-zäöü]{3})/i, "") ?? null;
       const afa = r.amount("afa");
       const book = r.amount("book_value");
+      const read = r.amount("cost");
+      // Book value plus the year's write-off is the book value at the start of the year, unless it was bought in it.
+      const opening = register && read !== null && afa !== null && book !== null && read === book + afa
+        && acquired !== null && out.period_end != null && Number(acquired.slice(0, 7).replace("-", "")) + 100 <= Number(out.period_end.slice(0, 7).replace("-", ""));
+      const cost = opening ? null : read;
       // A heading of a group has none of them, a sum only amounts.
       if (!name || !/[a-zäöü]{3}/i.test(name) || /^(?:(?:zwischen|gesamt|end)?summen?|gesamt|insgesamt|übertrag)\b/i.test(name)) continue;
       if (cost === null && acquired === null && afa === null) continue;
+      if (register && acquired === null && GROUP.test(name)) continue;
       const net = r.amount("net");
       out.assets.push({
         name, kind: assetKindOf(name), acquired_on: acquired, cost_cents: cost ?? net, net_cents: cost !== null && net !== null && net < cost ? net : null,
         rate_bp: rateOf(r), disposed_on: r.date("disposed_on"),
-        ...(kind === "anlagenverzeichnis" ? { afa_cents: afa, book_cents: book } : {}),
+        ...(register ? { afa_cents: afa, book_cents: book } : {}),
       });
     } else {
       const flurstueck = r.number("flurstueck");
@@ -407,18 +466,18 @@ export function checkBusinessFacts(kind: BusinessSourceKind, raw: unknown, text:
       const area = r.printed("area");
       const flur = r.number("flur");
       out.parcels.push({
-        gemarkung: r.printed("gemarkung")?.replace(/^gemarkung\s+/i, "") ?? null,
+        // A register that never says "Gemarkung" prints the name of the field.
+        gemarkung: register && !/gemarkung/i.test(text) ? null : r.printed("gemarkung")?.replace(/^gemarkung\s+/i, "") ?? null,
         // "Flurnummer 123" read twice: the same number is a Flur only where one is printed.
         flur: flur === flurstueck && !new RegExp(`flur\\s+0*${flur}(?!\\d)`, "i").test(text) ? null : flur,
         flurstueck,
         area_m2: area === null ? null : areaUnder(area, r.printed("area_unit")), usage: usageOf(r.printed("usage")),
-        ...(kind === "anlagenverzeichnis" ? { value_cents: r.amount("value"), acquired_on: r.date("acquired_on") } : {}),
+        ...(register ? { value_cents: r.amount("value"), acquired_on: acquired } : {}),
       });
     }
   }
   // Land the model listed twice, as an asset and as a parcel, is the parcel.
   out.assets = out.assets.filter((a) => a.kind !== "flaeche" || !out.parcels.some((p) => new RegExp(`(?<![\\d/])${p.flurstueck}(?![\\d/])`).test(a.name)));
-  if (kind === "anlagenverzeichnis") out.period_end = reader(answer, text, haystack).date("period_end");
   if (kind === "pachtvertrag") {
     const r = reader(answer, text, haystack);
     const lease: LeaseFact = { lessor: r.printed("lessor"), lessee: r.printed("lessee"), from: r.date("from"), to: r.date("to"), rent_cents: r.amount("rent") };

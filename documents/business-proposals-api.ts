@@ -31,6 +31,7 @@ import { businessSourceKind, FACTS_VERSION, isFarmCategory } from "./business-fa
 import { farmCategoryWhere, queueUnreadBusinessDocuments, unreadBusinessDocuments } from "./business-facts-job";
 import {
   assetProposals,
+  matchLand,
   parcelProposals,
   yearStartOf,
   type AssetProposal,
@@ -277,16 +278,24 @@ export const takeBusinessProposals = api(
         }).returning({ id: financeBusinessAsset.id });
         link(p.sources, "asset", row!.id);
       }
+      const landEntered = await tx.select({ id: financeBusinessAsset.id, name: financeBusinessAsset.name, cost: financeBusinessAsset.acquisition_cost }).from(financeBusinessAsset)
+        .where(and(eq(financeBusinessAsset.business_id, businessId), eq(financeBusinessAsset.kind, "flaeche"),
+          sql`NOT EXISTS (SELECT 1 FROM finance_business_parcel p WHERE p.asset_id = ${financeBusinessAsset.id})`));
+      const known = matchLand(parcels.map((x) => x.proposal).filter((p) => p.parcel_id === null || p.value_cents !== null), landEntered.map((a) => ({ ...a, cost_cents: toCents(a.cost)! })));
       for (const { proposal: p, gemarkung } of parcels) {
         const found = { lessee: p.lessee, lease_from: p.lease_from, lease_to: p.lease_to, annual_rent: p.annual_rent_cents === null ? null : fromCents(p.annual_rent_cents), flur: p.flur, area_m2: p.area_m2 };
         const value: { asset_id?: number; notes?: string } = {};
-        if (p.value_cents !== null && p.acquisition_date !== null) {
-          const [land] = await tx.insert(financeBusinessAsset).values({
+        const land = known.get(p.key);
+        if (typeof land === "number") {
+          value.asset_id = land;
+          link(p.sources, "asset", land);
+        } else if (p.value_cents !== null && p.acquisition_date !== null && land !== "unclear") {
+          const [created] = await tx.insert(financeBusinessAsset).values({
             business_id: businessId, name: `Grund und Boden ${gemarkung}, Flst. ${p.flurstueck}`, kind: "flaeche",
             acquisition_date: p.acquisition_date, acquisition_cost: fromCents(p.value_cents), afa_rate_pct: DEFAULT_RATE.flaeche,
           }).returning({ id: financeBusinessAsset.id });
-          value.asset_id = land!.id;
-          link(p.sources, "asset", land!.id);
+          value.asset_id = created!.id;
+          link(p.sources, "asset", created!.id);
         } else if (p.value_cents !== null) {
           const [entered] = p.parcel_id === null ? [] : await tx.select({ notes: financeBusinessParcel.notes }).from(financeBusinessParcel).where(eq(financeBusinessParcel.id, p.parcel_id));
           const amount = (p.value_cents / 100).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

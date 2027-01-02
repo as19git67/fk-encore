@@ -6,10 +6,12 @@ import { inArray, sql } from "drizzle-orm";
 import { getAuthData } from "~encore/auth";
 import db from "../db/database";
 import { documentCategories, documents, financeBusiness, financeBusinessAsset, financeBusinessDocument, financeBusinessParcel } from "../db/schema";
-import { areaUnder, assetKindOf, buildBusinessPrompt, businessParts, businessSchema, businessSourceKind, checkBusinessFacts, FACTS_VERSION, NO_FACTS, parseArea, printedYearStart, usageOf, type AssetFact, type BusinessFacts, type ParcelFact } from "./business-facts";
+import { areaUnder, assetKindOf, buildBusinessPrompt, businessParts, businessSchema, businessSourceKind, checkBusinessFacts, monthDate, FACTS_VERSION, NO_FACTS, parseArea, printedYearStart, usageOf, type AssetFact, type BusinessFacts, type ParcelFact } from "./business-facts";
 import { modelBusinessReader, queueBusinessFacts, runBusinessFacts } from "./business-facts-job";
+import { printedLines, type PageWords } from "./page-words";
+import { replacePageWords } from "./page-words-store";
 import { AnswerCutOffError } from "./llm-client";
-import { assetProposals, derivedCost, parcelProposals, type BusinessReading, type KnownParcel } from "./business-proposals";
+import { assetProposals, derivedCost, matchLand, parcelProposals, type BusinessReading, type KnownParcel } from "./business-proposals";
 import { dismissBusinessProposal, getBusinessProposals, readBusinessDocuments, takeBusinessProposals } from "./business-proposals-api";
 
 describe("businessSourceKind", () => {
@@ -99,6 +101,62 @@ describe("reading", () => {
       { gemarkung: "Musterfeld", flur: null, flurstueck: "123/4", area_m2: 12345, usage: "acker", value_cents: 2_000_000, acquired_on: "1998-07-01" },
       { gemarkung: "Musterfeld", flur: null, flurstueck: "56", area_m2: 800, usage: "wald", value_cents: 150_000, acquired_on: null },
     ]);
+  });
+
+  const SCAN = [
+    "Anlagenverzeichnis zum 30.06.2021", "InvNr. Bezeichnung   Datum Art ND   kosten   (Anfang)   (Ende)",
+    "900001 FI. Nr. 123/4 Beispielfeld A   04113   20.000,00   20.000,00   20.000,00", "Fläche WJ Anfang   1,2345 ha",
+    "900002 FI. Nr. 9", "Musterweg 1 HF   0413   1.500,00   1.500,00", "Fläche WJ Anfang   0,0800 ha",
+    "900003 FI. Nr. 77 Beispielfeld A   043   300,00   300,00   300,00",
+    "300 Wirtschaftsgebäude", "1 Remise   07/10 150   10.000,00   7.400,00   200,00   7.200,00", "18.000,00   7.400,00   200,00   7.200,00",
+    "40001 Pflug   05/68 110   1,00   1,00   1,00",
+  ].join("\n");
+
+  it("reads a scanned register with months, codes and misread slashes", () => {
+    const a = (r: object) => ({ name: null, acquired_on: null, cost: null, rate: null, useful_life: null, afa: null, book_value: null, disposed_on: null, ...r });
+    const shed = { name: "1 Remise", acquired_on: "07/10", useful_life: "150", afa: "200,00", book_value: "7.200,00" };
+    const facts = checkBusinessFacts("anlagenverzeichnis", {
+      period_end: "30.06.2021",
+      assets: [
+        a({ ...shed, cost: "10.000,00" }), a({ ...shed, cost: "7.400,00" }),
+        a({ name: "Wirtschaftsgebäude", cost: "18.000,00", afa: "200,00", book_value: "7.200,00" }),
+        a({ name: "Pflug", acquired_on: "05/68", cost: "1,00", useful_life: "1 10", book_value: "1,00" }),
+      ],
+      parcels: [
+        land({ gemarkung: "Beispielfeld", flurstueck: "FI. Nr. 123/4", area: "1,2345 ha", usage: "A", value: "20.000,00", acquired_on: "04/13" }),
+        land({ flurstueck: "9", area: "0,0800 ha", usage: "HF", value: "1.500,00", acquired_on: "0413" }),
+        land({ flurstueck: "77", value: "300,00", acquired_on: "043" }),
+      ],
+    }, SCAN);
+    expect(facts.assets.map((x) => [x.name, x.kind, x.acquired_on, x.cost_cents, x.rate_bp])).toEqual([
+      ["Remise", "gebaeude", "2010-07-01", 1_000_000, 200],
+      // The book value at the start of the year is not the cost.
+      ["Remise", "gebaeude", "2010-07-01", null, 200],
+      ["Pflug", "maschine", "1968-05-01", 100, 1000],
+    ]);
+    expect(facts.parcels.map((p) => [p.gemarkung, p.flurstueck, p.area_m2, p.usage, p.value_cents, p.acquired_on])).toEqual([
+      [null, "123/4", 12345, "acker", 2_000_000, "2013-04-01"],
+      [null, "9", 800, "hof", 150_000, "2013-04-01"],
+      // A date the scan lost a digit of stays open.
+      [null, "77", null, null, 30_000, null],
+    ]);
+    expect([monthDate("13/10", 2024), monthDate("07/2010", 2024), monthDate("07/30", 2024), monthDate("77", 2024)]).toEqual([null, "2010-07-01", "1930-07-01", null]);
+  });
+
+  it("cuts a register where a row begins, and never inside a line", () => {
+    const rows = Array.from({ length: 120 }, (_, i) => `${900001 + i} FI. Nr. ${i + 1}\nBeispielfeld A   04/13   1.000,00\nBuchwert   1,00 Euro/qm`);
+    const { parts } = businessParts("anlagenverzeichnis", ["Anlagenverzeichnis", ...rows].join("\n"));
+    expect(parts.length).toBeGreaterThan(1);
+    for (const p of parts.slice(1)) expect(p.trim()).toMatch(/^9\d{5} FI/);
+    for (const p of parts) expect(p.trim()).toMatch(/Euro\/qm$/);
+  });
+
+  it("puts the words of a printed line in one line", () => {
+    const w = (text: string, left: number, top: number) => ({ text, left, top, right: left + text.length * 5, bottom: top + 10 });
+    const page: PageWords = { page: 1, width: 600, height: 800, unit: "pt", rotation: 0, words: [
+      w("07/10", 200, 101), w("10.000,00", 300, 99), w("Remise", 20, 100), w("1", 10, 100), w("Pflug", 20, 120), w("1,00", 300, 121),
+    ] };
+    expect(printedLines([page, { ...page, page: 2, words: [w("Ende", 10, 10)] }])).toBe("1 Remise   07/10   10.000,00\nPflug   1,00\n\nEnde");
   });
 
   it("takes the unit of an area from the heading of its column", () => {
@@ -272,6 +330,17 @@ async function cleanup() {
   await db.execute(sql`DELETE FROM finance_business_dismissal WHERE user_id IN (${USER}, ${OTHER})`);
 }
 
+describe("land already entered as a fixed asset", () => {
+  const p = (flurstueck: string, value_cents: number | null) => ({ key: flurstueck, flurstueck, value_cents });
+  const l = (id: number, name: string, cost_cents: number) => ({ id, name, cost_cents });
+  it("is found by its number, then by a value only it has", () => {
+    const found = matchLand([p("12", 500_00), p("12/1", 700_00), p("30", 900_00), p("31", 900_00), p("40", 1_000_00), p("50", 3_000_00)],
+      [l(1, "Fl.Nr. 12/1", 700_00), l(2, "Boden Flst. 12", 499_00), l(3, "Wiese", 900_00), l(4, "Acker", 1_000_40)]);
+    // Two parcels of one value: which of them the meadow is, nobody guesses.
+    expect([...found]).toEqual([["12", 2], ["12/1", 1], ["30", "unclear"], ["31", "unclear"], ["40", 4]]);
+  });
+});
+
 describe("end to end", () => {
   const REGISTER = "Anlagenverzeichnis Wirtschaftsjahr vom 01.05.2024 bis 30.04.2025 Traktor Muster 500 12.03.2018 45.000,00 10 % Scheune 50.000,00";
   const LAND = "Grundbuch Gemarkung Musterfeld Flurstück 123/4 Ackerland 1,5000 ha";
@@ -349,6 +418,16 @@ describe("end to end", () => {
     expect((await readBusinessDocuments()).queued).toBe(1);
   });
 
+  it("reads a register line by line as it is printed", async () => {
+    const seen: string[] = [];
+    const reader = { read: async (_: unknown, text: string) => (seen.push(text), { assets: [], parcels: [] }) };
+    await runBusinessFacts(DOCS[0]!, reader);
+    const w = (text: string, left: number, top: number) => ({ text, left, top, right: left + 30, bottom: top + 10 });
+    await db.transaction((tx) => replacePageWords(tx, DOCS[0]!, [{ page: 1, width: 600, height: 800, unit: "pt", rotation: 0, words: [w("45.000,00", 300, 50), w("Traktor", 10, 50)] }]));
+    await runBusinessFacts(DOCS[0]!, reader);
+    expect(seen).toEqual([REGISTER, "Traktor   45.000,00"]);
+  });
+
   it("reads a passage in halves when its answer does not fit, and takes a repeating answer for what it is", async () => {
     const numbers = Array.from({ length: 50 }, (_, i) => String(i + 101));
     await db.execute(sql`UPDATE documents SET extracted_text = ${numbers.map((n) => `Flurstück ${n} Ackerland`).join("\n")} WHERE id = ${DOCS[1]!}`);
@@ -394,6 +473,20 @@ describe("end to end", () => {
     expect((await getBusinessProposals({})).notes.join(" ")).toMatch(/Konnte nicht gelesen werden: „Grundbuch“/);
     await readBusinessDocuments();
     expect((await getBusinessProposals({})).notes).toEqual([]);
+  });
+
+  it("links a parcel to the land the user entered by hand instead of entering it twice", async () => {
+    await db.execute(sql`UPDATE documents SET extracted_text = ${"Anlagenverzeichnis Gemarkung Musterfeld Flurstück 7 04/13 20.000,00 Flurstück 8 04/13 1.500,00"} WHERE id = ${DOCS[0]!}`);
+    const parcels = [["7", "20.000,00"], ["8", "1.500,00"]].map(([flurstueck, value]) => ({ gemarkung: "Musterfeld", flur: null, flurstueck, area: null, area_unit: null, usage: null, value, acquired_on: "04/13" }));
+    await runBusinessFacts(DOCS[0]!, { read: async () => ({ assets: [], parcels }) });
+    const [farm] = await db.insert(financeBusiness).values({ owner_user_id: USER, name: "Hof", kind: "landwirtschaft", tax_section: "anlage-l" }).returning();
+    const [land] = await db.insert(financeBusinessAsset).values({ business_id: farm!.id, name: "Acker am Bach", kind: "flaeche", acquisition_date: "2013-04-15", acquisition_cost: "20000.00", afa_rate_pct: "0" }).returning();
+    const found = (await getBusinessProposals({ business: farm!.id })).parcels;
+    await takeBusinessProposals({ business_id: farm!.id, assets: [], parcels: found.map((p) => ({ key: p.key })) });
+    const assets = await db.select().from(financeBusinessAsset).where(inArray(financeBusinessAsset.business_id, [farm!.id]));
+    expect(assets.map((a) => a.name).sort()).toEqual(["Acker am Bach", "Grund und Boden Musterfeld, Flst. 8"]);
+    const rows = await db.select().from(financeBusinessParcel).where(inArray(financeBusinessParcel.business_id, [farm!.id]));
+    expect(rows.find((r) => r.flurstueck === "7")!.asset_id).toBe(land!.id);
   });
 
   it("remembers what is turned down and keeps to the user's own farms and rights", async () => {
